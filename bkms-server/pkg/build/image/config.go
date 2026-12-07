@@ -19,8 +19,14 @@
 package build
 
 import (
+	"maps"
+	"slices"
+	"strings"
 	"time"
 
+	"github.com/pkg/errors"
+
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/config"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/utils/credentials"
 )
 
@@ -85,15 +91,11 @@ func (c TagConfig) IsAutoGenerateEnabled() bool {
 	return c.Type == VersionTypeSemver || c.Type == VersionTypeCustom
 }
 
-// RepositoryType 代码库类型
+// RepositoryType 代码源名称
 type RepositoryType string
 
-const (
-	// RepositoryTypeTGit TGit（工蜂）仓库
-	RepositoryTypeTGit RepositoryType = "TGit"
-	// RepositoryTypeGitHub GitHub 仓库
-	RepositoryTypeGitHub RepositoryType = "GitHub"
-)
+// RepositoryTypeTGit 历史取值，即 bkci_git 代码源 TGit
+const RepositoryTypeTGit RepositoryType = config.LegacySourceProviderName
 
 // ImageBuildMode 镜像构建方式。
 type ImageBuildMode string
@@ -107,12 +109,16 @@ const (
 
 // RepositoryConfig 代码库配置
 type RepositoryConfig struct {
-	// Type 代码库类型
+	// Type 代码源名称，即配置 sourceProviders 中的 name
 	Type RepositoryType `bson:"type"`
 	// RepoAlias 代码库别名
 	RepoAlias string `bson:"repoAlias"`
 	// RepoURL 代码仓库地址
 	RepoURL string `bson:"repoURL"`
+	// Username 仓库账号，只随请求传递，不落库
+	Username string `json:"-" bson:"-"`
+	// Password 仓库密码，只随请求传递，不落库
+	Password string `json:"-" bson:"-"`
 	// DefaultBranch 默认分支，指构建时不手动挑选任何分支时的默认值
 	DefaultBranch string `bson:"defaultBranch"`
 	// SourceDir 应用源码目录（构建目录），为空表示仓库根目录；非空时必须是仓库内相对路径
@@ -152,15 +158,39 @@ func (c *RepositoryConfig) EffectiveImageBuildMode() ImageBuildMode {
 	return ImageBuildModeRepositoryDockerfile
 }
 
+// ValidateDockerBuildArgs 校验构建参数能按行安全传给流水线
+//
+// 流水线参数把 KEY=VALUE 按换行拼接，构建脚本再逐行拆回 --build-arg：键或值含换行会拆错参数，
+// 还会提前闭合脚本中承接参数的 heredoc，让后续内容被当作命令执行；键为空或含 = 时无法区分键值
+func (c *RepositoryConfig) ValidateDockerBuildArgs() error {
+	if c == nil {
+		return nil
+	}
+
+	// 按键排序遍历，同一份配置总是报同一个错误
+	for _, key := range slices.Sorted(maps.Keys(c.DockerBuildArgs)) {
+		if key == "" || strings.ContainsAny(key, "=\r\n") {
+			return errors.Errorf("key %q must be non-empty and must not contain '=' or line breaks", key)
+		}
+		if strings.ContainsAny(c.DockerBuildArgs[key], "\r\n") {
+			return errors.Errorf("value of %s must not contain line breaks", key)
+		}
+	}
+	return nil
+}
+
 // PlatformBuildConfig 平台通用构建配置。
 type PlatformBuildConfig struct {
 	// BuilderImage 构建阶段基础镜像
 	BuilderImage string `bson:"builderImage"`
 	// RunnerImage 运行阶段基础镜像
 	RunnerImage string `bson:"runnerImage"`
+	// ArtifactDir 构建产物目录，保存的是规范化后的值；为空表示未配置，由 Dockerfile 生成器按语言默认值处理
+	ArtifactDir string `bson:"artifactDir,omitempty"`
 	// Commands 命令配置
 	Commands *BuildCommands `bson:"commands,omitempty"`
-	// ExtraFiles 相对构建目录的额外文件路径，runner 阶段从构建上下文 COPY 到 /app
+	// ExtraFiles 相对构建目录的额外文件路径。go / cpp 的 runner 阶段从构建上下文 COPY 到 /app；
+	// python 单阶段模板整体拷贝源码到产物目录，不再单独拷贝这些文件
 	ExtraFiles []string `bson:"extraFiles,omitempty"`
 }
 
@@ -184,7 +214,7 @@ type ImageConfig struct {
 	// Username 用户名
 	Username string `bson:"username"`
 	// Password 密码
-	Password string `bson:"password"`
+	Password string `bson:"password" audit:"mask"`
 }
 
 // PipelineConfig 蓝盾流水线配置
@@ -199,6 +229,8 @@ type PipelineConfig struct {
 type Config struct {
 	// AppID 应用 ID
 	AppID string `bson:"appID"`
+	// TenantID 所属租户，由 store 层自动写入
+	TenantID string `json:"-" bson:"tenantID"`
 
 	// SourceType 应用来源 类型
 	SourceType SourceType `bson:"sourceType"`

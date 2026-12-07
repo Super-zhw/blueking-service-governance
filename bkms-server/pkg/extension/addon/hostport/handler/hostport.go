@@ -20,9 +20,8 @@
 package handler
 
 import (
-	"errors"
-
 	"github.com/gin-gonic/gin"
+	"github.com/pkg/errors"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/hostport"
@@ -31,6 +30,7 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/perm"
 	storereg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 )
 
 // Handler handles Gin HostPort API requests.
@@ -44,7 +44,7 @@ func New(registry *storereg.Registry) *Handler {
 }
 
 func (h *Handler) service() *hostport.Service {
-	return hostport.NewService(h.registry.HostPortStore, h.registry.EnvStore)
+	return hostport.NewService(h.registry.DB)
 }
 
 // ListHostPorts 获取应用 HostPort 列表及联邦环境待部署状态。
@@ -75,7 +75,7 @@ func (h *Handler) ListHostPorts(c *gin.Context) {
 
 	result, err := h.service().GetHostPorts(ctx, app)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get hostports"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "get hostports"))
 		return
 	}
 	ginutils.OK(c, new(serializer.HostPortsOutput).FromModel(result))
@@ -111,20 +111,21 @@ func (h *Handler) PutHostPorts(c *gin.Context) {
 	}
 
 	var before *hostport.HostPortConfig
-	if existing, gErr := h.registry.HostPortStore.Get(ctx, app.ID); gErr == nil {
+	existing, gErr := store.Of(h.registry.DB, hostport.HostPortConfigMeta).Get(ctx, hostport.ByApp(app.ID))
+	if gErr == nil {
 		before = existing
 	} else if !errors.Is(gErr, hostport.ErrConfigNotFound) {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(gErr, bkerrs.ErrCodeInternalServerError, "get hostports"))
+		bkerrs.AbortInternal(c, errors.Wrap(gErr, "get hostports"))
 		return
 	}
 
 	if _, err = h.service().ReplacePorts(ctx, app.ID, input.Ports); err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "put hostports"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "put hostports"))
 		return
 	}
 	result, err := h.service().GetHostPorts(ctx, app)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get hostports"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "get hostports"))
 		return
 	}
 

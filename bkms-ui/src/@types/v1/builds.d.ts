@@ -64,7 +64,15 @@ export interface GetRecommendedImageTagRequest {
    */
   appID: string;
   /**
-   * 分支/Tag（仅 custom 类型使用）
+   * 代码来源类型 branch / tag / commit（仅 custom 类型使用）
+   */
+  revisionType?: string;
+  /**
+   * 分支名 / Tag 名 / CommitID（仅 custom 类型使用）
+   */
+  revision?: string;
+  /**
+   * 兼容字段：按分支检出，revision 为空时生效
    */
   branch?: string;
 }
@@ -108,13 +116,21 @@ export interface ListBuildRecordsOutput {
 
 export interface CreateBuildInput {
   /**
-   * 构建分支或标签
+   * 兼容字段：按分支检出，仅在 revision 为空且 revisionType 为空或 branch 时生效
    */
   branch?: string;
   /**
    * 本次构建使用的镜像 Tag
    */
   imageTag?: string;
+  /**
+   * 代码修订：分支名、Tag 名或 CommitID（7–40 位十六进制）
+   */
+  revision?: string;
+  /**
+   * 代码来源类型（branch / tag / commit），缺省为 branch
+   */
+  revisionType?: "branch" | "tag" | "commit";
 }
 
 export interface CreateBuildOutput {
@@ -176,6 +192,10 @@ export interface BuildRecordOutputObj {
    * 代码版本
    */
   revision?: string;
+  /**
+   * 代码来源类型（branch / tag / commit），本功能上线前的记录为 branch
+   */
+  revisionType?: string;
   /**
    * 开始时间
    */
@@ -318,6 +338,10 @@ export interface CustomTagOptsOutput {
 
 export interface PlatformBuildConfigOutputObj {
   /**
+   * 构建产物目录，原样返回存储值；未配置时为空串，生效值为语言默认值
+   */
+  artifactDir?: string;
+  /**
    * 构建阶段基础镜像
    */
   builderImage?: string;
@@ -372,13 +396,17 @@ export interface RepositoryBuildConfigInput {
    */
   imageBuildMode?: "platform" | "repositoryDockerfile";
   /**
+   * 仓库密码，仅 bare_git 代码源使用，账号不变时不传则沿用已保存的
+   */
+  password?: string;
+  /**
    * PlatformBuildConfig 平台通用构建配置，仅 imageBuildMode=platform 时有效；Dockerfile 是流水线内部中间产物
    */
   platformBuildConfig?: PlatformBuildConfigInput;
   /**
-   * 蓝盾侧仓库别名
+   * 代码库别名，仅 bkci_git 代码源使用
    */
-  repoAlias: string;
+  repoAlias?: string;
   /**
    * 代码仓库地址
    */
@@ -388,9 +416,13 @@ export interface RepositoryBuildConfigInput {
    */
   sourceDir?: string;
   /**
-   * 代码仓库类型：TGit 或 GitHub
+   * 代码源名称，取值见前端开关 sourceProviders
    */
-  type: "TGit" | "GitHub";
+  type: string;
+  /**
+   * 仓库账号，仅 bare_git 代码源使用，公开仓库不填
+   */
+  username?: string;
 }
 
 export interface ImageBuildConfigInput {
@@ -447,7 +479,15 @@ export interface CustomTagOptsInput {
 
 export interface PlatformBuildConfigInput {
   /**
-   * 构建阶段基础镜像
+   * 构建产物目录，可选，构建命令可通过 ${BKMS_ARTIFACT_DIR} 引用。
+   * go / cpp：为空时默认 /out，目录内全部内容会拷贝到运行镜像的 /app。
+   * python：为空时默认 /app，源码整体拷入该目录并以它作为工作目录。
+   * 必须是绝对路径、不能是根目录、不能包含 .. 路径段，
+   * 只允许字母、数字和 . _ - /，最长 128；保存时会去掉末尾 / 等冗余写法
+   */
+  artifactDir?: string;
+  /**
+   * 构建阶段基础镜像；python 只有运行阶段，可留空
    */
   builderImage?: string;
   /**
@@ -455,7 +495,8 @@ export interface PlatformBuildConfigInput {
    */
   commands?: BuildCommandsInput;
   /**
-   * 打包额外文件路径，相对构建目录；空列表表示不额外拷贝
+   * 打包额外文件路径，相对构建目录；空列表表示不额外拷贝。
+   * python 会把源码整体拷入产物目录，额外文件随源码落在产物目录下，不再单独拷贝
    */
   extraFiles?: string[];
   /**
@@ -478,7 +519,7 @@ export interface BuildCommandsInput {
    */
   runtimeEnv?: string[];
   /**
-   * 启动命令
+   * 启动命令。留空时镜像入口为 /app/<镜像名>；填写后入口为 shell 形式
    */
   start?: string;
 }

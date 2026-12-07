@@ -27,21 +27,33 @@ import (
 
 	"github.com/TencentBlueKing/gopkg/stringx"
 	"github.com/pkg/errors"
+	"github.com/samber/lo"
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	log "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/logging"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris/accesspoint"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/depservice"
 	depsvcmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/depservice/model"
+	depprovider "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/depservice/provider"
 	polarisprovider "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/depservice/provider/polaris"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
 	polarisInfra "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/polaris"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 )
 
-// 默认等待服务就绪的超时时间
-const defaultWaitReadyTimeout = 60 * time.Second
+const (
+	// 默认等待服务就绪的超时时间
+	defaultWaitReadyTimeout = 60 * time.Second
+	// 导入服务联通性校验超时：需求要求 10s 内返回成功或失败
+	importedServiceCheckTimeout = 10 * time.Second
+	polarisDepServicePlan       = "default"
+)
 
 // CreatePolarisServiceParams 创建北极星服务的参数
 type CreatePolarisServiceParams struct {
+	// AccessPoint 服务所在的北极星接入点
+	AccessPoint        *accesspoint.AccessPoint
 	PolarisName        string
 	PolarisNamespace   string
 	Operator           string // 北极星负责人/操作人
@@ -64,24 +76,18 @@ type UpdateServiceParams struct {
 	EnableWeightFactor *bool
 }
 
-// PolarisPlatformManager 北极星平台服务管理器，封装创建和删除能力
+// PolarisPlatformManager 北极星平台服务管理器，封装创建和删除能力。
+//
+// 北极星 OpenAPI 请求都发往服务所在的接入点：创建与导入由调用方传入接入点，
+// 平台创建服务的更新与删除按依赖服务实例上记录的接入点解析，不按环境当前的集群绑定解析
 type PolarisPlatformManager struct {
-	svcStore           depsvcmodel.ServiceStore
-	instStore          depsvcmodel.ServiceInstanceStore
-	polarisConfigStore PolarisConfigStore
+	db       *mongo.Database
+	resolver accesspoint.Resolver
 }
 
 // NewPolarisPlatformManager 创建北极星平台管理器。
-func NewPolarisPlatformManager(
-	svcStore depsvcmodel.ServiceStore,
-	instStore depsvcmodel.ServiceInstanceStore,
-	polarisConfigStore PolarisConfigStore,
-) *PolarisPlatformManager {
-	return &PolarisPlatformManager{
-		svcStore:           svcStore,
-		instStore:          instStore,
-		polarisConfigStore: polarisConfigStore,
-	}
+func NewPolarisPlatformManager(db *mongo.Database) *PolarisPlatformManager {
+	return &PolarisPlatformManager{db: db, resolver: accesspoint.NewResolver(db)}
 }
 
 // CreateService 由平台创建北极星服务
@@ -95,7 +101,7 @@ func (m *PolarisPlatformManager) CreateService(
 	}
 
 	// 按需创建 ServiceManager
-	svcMgr := depservice.New(m.svcStore, m.instStore, nil, nil)
+	svcMgr := depservice.New(m.db)
 
 	var metadata map[string]string
 	if params.EnableWeightFactor {
@@ -116,8 +122,9 @@ func (m *PolarisPlatformManager) CreateService(
 			PolarisNamespace: params.PolarisNamespace,
 			Owners:           params.Operator,
 			Metadata:         metadata,
+			AccessPointID:    params.AccessPoint.ID,
 		},
-	})
+	}, depservice.WithPlanConfig(planConfigOf(params.AccessPoint)))
 	if err != nil {
 		return nil, errors.Wrap(err, "create polaris service instance")
 	}
@@ -142,7 +149,163 @@ func (m *PolarisPlatformManager) CreateService(
 	}, nil
 }
 
-// waitForInstanceReady 等待服务实例就绪
+// DeleteServiceParams 删除北极星服务的参数
+type DeleteServiceParams struct {
+	ServiceInstanceID bson.ObjectID
+	AppID             string
+}
+
+// DeleteService 删除由平台创建的北极星服务
+func (m *PolarisPlatformManager) DeleteService(
+	ctx context.Context,
+	params *DeleteServiceParams,
+) error {
+	if params.ServiceInstanceID.IsZero() {
+		return nil // 没有关联的服务实例，无需删除
+	}
+
+	// 按需创建 ServiceManager
+	svcMgr := depservice.New(m.db)
+
+	ap, err := m.resolveInstanceAccessPoint(ctx, svcMgr, params.ServiceInstanceID)
+	if err != nil {
+		return err
+	}
+	if err = svcMgr.DeleteServiceInstance(
+		ctx, params.ServiceInstanceID, depservice.WithPlanConfig(planConfigOf(ap)),
+	); err != nil {
+		return errors.Wrap(err, "delete polaris service instance")
+	}
+
+	return nil
+}
+
+// UpdateService 将平台创建的北极星服务字段同步到北极星侧，一次 PUT。
+func (m *PolarisPlatformManager) UpdateService(
+	ctx context.Context,
+	config *PolarisConfig,
+	params *UpdateServiceParams,
+) error {
+	svcMgr := depservice.New(m.db)
+	ap, err := m.resolveInstanceAccessPoint(ctx, svcMgr, config.DepSvcInstID)
+	if err != nil {
+		return err
+	}
+	if err = svcMgr.UpdateServiceInstance(
+		ctx, config.DepSvcInstID, toPolarisUpdateParams(params), depservice.WithPlanConfig(planConfigOf(ap)),
+	); err != nil {
+		return errors.Wrap(err, "update polaris service")
+	}
+	return nil
+}
+
+// GetService 只读查询接入点上的北极星线上服务信息，不校验 Token。
+func (m *PolarisPlatformManager) GetService(
+	ctx context.Context,
+	ap *accesspoint.AccessPoint,
+	name, namespace string,
+) (*RemotePolarisService, error) {
+	ctx, cancel := context.WithTimeout(ctx, importedServiceCheckTimeout)
+	defer cancel()
+
+	p, err := m.importedProvider(ctx, ap)
+	if err != nil {
+		return nil, err
+	}
+	svc, err := p.GetService(ctx, name, namespace)
+	if err != nil {
+		return nil, errors.Wrap(err, "get polaris service")
+	}
+	return toRemotePolarisService(svc), nil
+}
+
+// GetImportedService 查询接入点上要导入的北极星服务并返回线上服务信息。
+// 接入点要求服务 Token 时同时校验 Token 可写；不要求时只检查服务存在，平台用接入点 Token 访问
+func (m *PolarisPlatformManager) GetImportedService(
+	ctx context.Context,
+	ap *accesspoint.AccessPoint,
+	name, namespace, token string,
+) (*RemotePolarisService, error) {
+	ctx, cancel := context.WithTimeout(ctx, importedServiceCheckTimeout)
+	defer cancel()
+
+	p, err := m.importedProvider(ctx, ap)
+	if err != nil {
+		return nil, err
+	}
+	var svc *polarisprovider.RemoteService
+	if ap.Capabilities.ServiceTokenRequired {
+		svc, err = p.GetAndValidateService(ctx, name, namespace, token)
+	} else {
+		svc, err = p.GetService(ctx, name, namespace)
+	}
+	if err != nil {
+		return nil, errors.Wrap(err, "get imported polaris service")
+	}
+	return toRemotePolarisService(svc), nil
+}
+
+// UpdateImportedService 用用户 Token 把权重因子等字段写回接入点上已有的北极星服务。
+func (m *PolarisPlatformManager) UpdateImportedService(
+	ctx context.Context,
+	ap *accesspoint.AccessPoint,
+	name, namespace, token string,
+	params *UpdateServiceParams,
+) error {
+	p, err := m.importedProvider(ctx, ap)
+	if err != nil {
+		return err
+	}
+	if err = p.UpdateInstance(
+		ctx,
+		"",
+		nil,
+		map[string]any{
+			"polarisName":      name,
+			"polarisNamespace": namespace,
+			"token":            token,
+		},
+		toPolarisUpdateParams(params),
+	); err != nil {
+		return errors.Wrap(err, "update imported polaris service")
+	}
+	return nil
+}
+
+// ListPolarisServiceInstances 根据应用和环境获取所有生效北极星服务的实例。
+func (m *PolarisPlatformManager) ListPolarisServiceInstances(
+	ctx context.Context,
+	appID, envName string,
+) ([]*PolarisServiceInstances, error) {
+	activeConfigs, err := ListByEnv(ctx, m.db, appID, envName)
+	if err != nil {
+		return nil, errors.Wrap(err, "list polaris configs")
+	}
+
+	result := make([]*PolarisServiceInstances, 0, len(activeConfigs))
+	for _, config := range activeConfigs {
+		instances, err := polarisInfra.GetInstances(ctx, config.PolarisNamespace, config.PolarisName)
+		if err != nil {
+			return nil, errors.Wrapf(
+				err,
+				"get polaris instances for service %s/%s",
+				config.PolarisNamespace,
+				config.PolarisName,
+			)
+		}
+		if len(instances) == 0 {
+			continue
+		}
+		result = append(result, &PolarisServiceInstances{
+			ServiceNamespace: config.PolarisNamespace,
+			ServiceName:      config.PolarisName,
+			ServicePort:      config.ServicePort,
+			Instances:        instances,
+		})
+	}
+	return result, nil
+}
+
 func (m *PolarisPlatformManager) waitForInstanceReady(
 	ctx context.Context,
 	svcMgr *depservice.ServiceManager,
@@ -183,7 +346,6 @@ func (m *PolarisPlatformManager) waitForInstanceReady(
 	}
 }
 
-// extractToken 从服务实例中提取 token
 func (m *PolarisPlatformManager) extractToken(inst *depsvcmodel.ServiceInstance) string {
 	if token, ok := inst.Credentials["token"].(string); ok && token != "" {
 		return token
@@ -191,38 +353,78 @@ func (m *PolarisPlatformManager) extractToken(inst *depsvcmodel.ServiceInstance)
 	return ""
 }
 
-// DeleteServiceParams 删除北极星服务的参数
-type DeleteServiceParams struct {
-	ServiceInstanceID bson.ObjectID
-	AppID             string
+// importedProvider 构造访问接入点 OpenAPI 的 provider，方案配置按接入点覆盖，见 planConfigOf
+func (m *PolarisPlatformManager) importedProvider(
+	ctx context.Context, ap *accesspoint.AccessPoint,
+) (*polarisprovider.Provider, error) {
+	svc, err := store.Of(m.db, depsvcmodel.ServiceMeta).Get(ctx, depsvcmodel.ByName(depprovider.ServiceNamePolaris))
+	if err != nil {
+		return nil, errors.Wrap(err, "get polaris dependency service")
+	}
+	plan, err := svc.GetPlanByName(polarisDepServicePlan)
+	if err != nil {
+		return nil, errors.Wrap(err, "get polaris dependency service plan")
+	}
+	p, err := polarisprovider.NewProvider(lo.Assign(plan.Config, planConfigOf(ap)))
+	if err != nil {
+		return nil, errors.Wrapf(err, "create polaris provider for access point %s", ap.ID)
+	}
+	return p, nil
 }
 
-// DeleteService 删除由平台创建的北极星服务
-func (m *PolarisPlatformManager) DeleteService(
-	ctx context.Context,
-	params *DeleteServiceParams,
-) error {
-	if params.ServiceInstanceID.IsZero() {
-		return nil // 没有关联的服务实例，无需删除
+// resolveInstanceAccessPoint 按依赖服务实例上记录的接入点解析，存量实例没有记录，按平台托管接入点处理
+func (m *PolarisPlatformManager) resolveInstanceAccessPoint(
+	ctx context.Context, svcMgr *depservice.ServiceManager, instID bson.ObjectID,
+) (*accesspoint.AccessPoint, error) {
+	inst, err := svcMgr.GetServiceInstance(ctx, instID)
+	if err != nil {
+		return nil, errors.Wrapf(err, "get polaris service instance %s", instID.Hex())
 	}
-
-	// 按需创建 ServiceManager
-	svcMgr := depservice.New(m.svcStore, m.instStore, nil, nil)
-
-	if err := svcMgr.DeleteServiceInstance(ctx, params.ServiceInstanceID); err != nil {
-		return errors.Wrap(err, "delete polaris service instance")
+	instCfg, err := polarisprovider.ParseInstConfig(inst.Config)
+	if err != nil {
+		return nil, errors.Wrapf(err, "parse config of polaris service instance %s", instID.Hex())
 	}
-
-	return nil
+	accessPointID := lo.CoalesceOrEmpty(instCfg.AccessPointID, accesspoint.PlatformID)
+	ap, err := m.resolver.ResolveByID(ctx, inst.WorkspaceID, accessPointID)
+	if err != nil {
+		return nil, errors.Wrapf(err, "resolve polaris access point of service instance %s", instID.Hex())
+	}
+	return ap, nil
 }
 
-// UpdateService 将平台创建的北极星服务字段同步到北极星侧，一次 PUT。
-func (m *PolarisPlatformManager) UpdateService(
-	ctx context.Context,
-	config *PolarisConfig,
-	params *UpdateServiceParams,
-) error {
+// planConfigOf 按接入点覆盖 depservice 北极星方案的配置：OpenAPI 地址、鉴权 Token 与地址是否可信。
+// 平台托管接入点的 OpenAPI 地址就取自该方案、没有 Token，覆盖后与原方案配置一致
+func planConfigOf(ap *accesspoint.AccessPoint) map[string]any {
+	cfg := &polarisprovider.Config{BaseURL: ap.OpenAPIBaseURL, Token: ap.Token, Untrusted: ap.Untrusted()}
+	return cfg.ToMap()
+}
+
+func toRemotePolarisService(svc *polarisprovider.RemoteService) *RemotePolarisService {
+	if svc == nil {
+		return nil
+	}
+	metadata := svc.Metadata
+	if metadata == nil {
+		metadata = map[string]string{}
+	}
+	return &RemotePolarisService{
+		Name:               svc.Name,
+		Namespace:          svc.Namespace,
+		Owners:             svc.Owners,
+		Metadata:           metadata,
+		Ctime:              svc.Ctime,
+		Mtime:              svc.Mtime,
+		Revision:           svc.Revision,
+		PlatformID:         svc.PlatformID,
+		EnableWeightFactor: enableWeightFactorFromMetadata(metadata),
+	}
+}
+
+func toPolarisUpdateParams(params *UpdateServiceParams) *polarisprovider.UpdateParams {
 	update := &polarisprovider.UpdateParams{}
+	if params == nil {
+		return update
+	}
 	if params.Owners != nil {
 		update.Owners = *params.Owners
 	}
@@ -233,44 +435,5 @@ func (m *PolarisPlatformManager) UpdateService(
 			update.MetadataKeysToDelete = weightFactorMetadataKeys()
 		}
 	}
-
-	svcMgr := depservice.New(m.svcStore, m.instStore, nil, nil)
-	if err := svcMgr.UpdateServiceInstance(ctx, config.DepSvcInstID, update); err != nil {
-		return errors.Wrap(err, "update polaris service")
-	}
-	return nil
-}
-
-// ListPolarisServiceInstances 根据应用和环境获取所有生效北极星服务的实例。
-func (m *PolarisPlatformManager) ListPolarisServiceInstances(
-	ctx context.Context,
-	appID, envName string,
-) ([]*PolarisServiceInstances, error) {
-	activeConfigs, err := m.polarisConfigStore.ListByEnv(ctx, appID, envName)
-	if err != nil {
-		return nil, errors.Wrap(err, "list polaris configs")
-	}
-
-	result := make([]*PolarisServiceInstances, 0, len(activeConfigs))
-	for _, config := range activeConfigs {
-		instances, err := polarisInfra.GetInstances(ctx, config.PolarisNamespace, config.PolarisName)
-		if err != nil {
-			return nil, errors.Wrapf(
-				err,
-				"get polaris instances for service %s/%s",
-				config.PolarisNamespace,
-				config.PolarisName,
-			)
-		}
-		if len(instances) == 0 {
-			continue
-		}
-		result = append(result, &PolarisServiceInstances{
-			ServiceNamespace: config.PolarisNamespace,
-			ServiceName:      config.PolarisName,
-			ServicePort:      config.ServicePort,
-			Instances:        instances,
-		})
-	}
-	return result, nil
+	return update
 }

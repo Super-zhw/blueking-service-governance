@@ -28,6 +28,8 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/spf13/cast"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -43,8 +45,8 @@ type PodClient interface {
 	List(ctx context.Context, namespace string, opts metav1.ListOptions) (*unstructured.UnstructuredList, error)
 }
 
-// PodClientFactory 基于集群 ID 创建 PodClient。
-type PodClientFactory func(clusterID string) PodClient
+// PodClientFactory 基于工作空间 ID、集群 ID 创建 PodClient。
+type PodClientFactory func(ctx context.Context, workspaceID, clusterID string) (PodClient, error)
 
 // StreamOpener 打开目标 Pod 端口转发字节流。
 type StreamOpener func(ctx context.Context, target Target) (io.ReadWriteCloser, error)
@@ -63,6 +65,9 @@ var defaultTargetDialer = net.Dialer{
 	KeepAlive: 30 * time.Second,
 }
 
+// ErrPodNotFound means the requested instance does not exist in the current app environment.
+var ErrPodNotFound = errors.New("port-forward target pod not found")
+
 // DefaultStreamOpener 使用普通 TCP 直连目标 Pod IP 和端口。
 func DefaultStreamOpener(ctx context.Context, target Target) (io.ReadWriteCloser, error) {
 	address := net.JoinHostPort(target.PodIP, cast.ToString(target.RemotePort))
@@ -71,9 +76,9 @@ func DefaultStreamOpener(ctx context.Context, target Target) (io.ReadWriteCloser
 
 // Service 应用实例端口转发服务。
 type Service struct {
-	deployRecordStore appmodeldeploy.RecordStore
-	podClientFactory  PodClientFactory
-	streamOpener      StreamOpener
+	db               *mongo.Database
+	podClientFactory PodClientFactory
+	streamOpener     StreamOpener
 }
 
 // Option Service 选项。
@@ -94,11 +99,15 @@ func WithStreamOpener(opener StreamOpener) Option {
 }
 
 // NewService 创建端口转发服务。
-func NewService(deployRecordStore appmodeldeploy.RecordStore, opts ...Option) *Service {
+func NewService(db *mongo.Database, opts ...Option) *Service {
 	s := &Service{
-		deployRecordStore: deployRecordStore,
-		podClientFactory: func(clusterID string) PodClient {
-			return k8sclient.NewPodClient(cluster.NewConfig(clusterID))
+		db: db,
+		podClientFactory: func(ctx context.Context, workspaceID, clusterID string) (PodClient, error) {
+			clusterCfg, err := cluster.NewConfigForWorkspace(ctx, workspaceID, clusterID)
+			if err != nil {
+				return nil, errors.Wrap(err, "build cluster config")
+			}
+			return k8sclient.NewPodClient(clusterCfg), nil
 		},
 		streamOpener: DefaultStreamOpener,
 	}
@@ -112,19 +121,26 @@ func NewService(deployRecordStore appmodeldeploy.RecordStore, opts ...Option) *S
 func (s *Service) GetDeployedPod(
 	ctx context.Context, appID, envName, instanceID string,
 ) (*unstructured.Unstructured, *appmodeldeploy.Record, error) {
-	record, err := s.deployRecordStore.GetLatest(ctx, appID, envName, "")
+	record, err := appmodeldeploy.GetLatestRecord(ctx, s.db, appID, envName, "")
 	if err != nil {
 		return nil, nil, errors.Wrap(err, "deploy record not found")
 	}
 
-	pod, err := s.podClientFactory(record.ClusterID).Get(ctx, record.Namespace, instanceID, metav1.GetOptions{})
+	podClient, err := s.podClientFactory(ctx, record.WorkspaceID, record.ClusterID)
 	if err != nil {
+		return nil, nil, err
+	}
+	pod, err := podClient.Get(ctx, record.Namespace, instanceID, metav1.GetOptions{})
+	if err != nil {
+		if k8serrors.IsNotFound(err) {
+			return nil, nil, errors.Wrapf(ErrPodNotFound, "pod %s in namespace %s", instanceID, record.Namespace)
+		}
 		return nil, nil, errors.Wrapf(err, "get pod '%s' in namespace '%s'", instanceID, record.Namespace)
 	}
 
 	// 校验 Pod labels 是否匹配部署记录的 LabelSelector，确保实例属于当前应用环境。
 	if !matchesLabelSelector(pod, record.LabelSelector) {
-		return nil, nil, errors.New("pod does not belong to current application environment")
+		return nil, nil, errors.Wrapf(ErrPodNotFound, "pod %s does not belong to current app environment", instanceID)
 	}
 
 	return pod, record, nil

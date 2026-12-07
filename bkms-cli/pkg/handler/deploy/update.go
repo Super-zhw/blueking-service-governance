@@ -31,6 +31,7 @@ import (
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/client"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/constant"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/utils/apptype"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/utils/clierr"
 )
 
@@ -61,6 +62,9 @@ const (
 	rollingUpdateStrategy strategy = "RollingUpdate"
 )
 
+// errNotDeployed 环境未部署（无部署记录或已卸载），更新时跳过
+var errNotDeployed = errors.New("app is not deployed in env")
+
 // appModelUpdateSpec AppModel 更新配置
 type appModelUpdateSpec struct {
 	// UpdateMode 更新模式
@@ -81,23 +85,18 @@ type appModelUpdateSpec struct {
 
 	// podNames 实例名称，最终提交给后端的字段
 	podNames []string
-
-	// appType 应用类型 [trpc, taf]
-	appType string
 }
 
-// UpdateDeploy 更新部署，支持多环境（逗号分隔）
-func UpdateDeploy(ctx context.Context, workspaceID, appID, envName, updateSpecFilePath string) error {
-	// 解析多环境名称
-	envNames := parseEnvNames(envName)
-	if len(envNames) == 0 {
-		return errors.New("env name is required")
-	}
-
+// UpdateDeploy 更新部署，支持多环境（逗号分隔名称）或按环境类型批量部署
+func UpdateDeploy(
+	ctx context.Context,
+	workspaceID, appID, envName, envType, updateSpecFilePath string,
+) error {
 	cli := client.New()
 
-	// 校验所有环境名称合法性
-	if err := validateEnvNames(ctx, cli, appID, envNames); err != nil {
+	// 解析并校验部署目标环境：envName 与 envType 二选一
+	envNames, err := ResolveAndValidateEnvNames(ctx, cli, appID, envName, envType)
+	if err != nil {
 		return err
 	}
 
@@ -117,27 +116,30 @@ func UpdateDeploy(ctx context.Context, workspaceID, appID, envName, updateSpecFi
 		return errors.Wrapf(err, "read update spec file %s", updateSpecFilePath)
 	}
 
-	switch app.Type {
-	case constant.AppTypeHelm:
+	switch {
+	case app.Type == constant.AppTypeHelm:
 		return errors.New("helm app type is not supported yet")
 
-	case constant.AppTypeTrpc, constant.AppTypeTaf:
+	case apptype.IsAppModel(app.Type):
 		spec := new(appModelUpdateSpec)
 		if err = yaml.Unmarshal(fileContent, spec); err != nil {
 			return errors.Wrapf(err, "parse update spec file %s", updateSpecFilePath)
 		}
-		spec.appType = app.Type
 		if err = spec.Validate(); err != nil {
 			return err
 		}
 
-		// 对每个环境依次执行更新
+		// 对每个环境依次执行更新，未部署的环境跳过
 		var errs []string
 		for _, env := range envNames {
-			if updateErr := spec.handler(ctx, appID, env); updateErr != nil {
+			updateErr := spec.handler(ctx, cli, appID, env)
+			switch {
+			case errors.Is(updateErr, errNotDeployed):
+				fmt.Printf("- Deploy update skipped for env: %s (not deployed)\n", env)
+			case updateErr != nil:
 				errs = append(errs, fmt.Sprintf("env %s: %v", env, updateErr))
 				fmt.Printf("✗ Deploy update failed for env: %s (%v)\n", env, updateErr)
-			} else {
+			default:
 				fmt.Printf("✓ Deploy updated successfully for env: %s\n", env)
 			}
 		}
@@ -157,24 +159,14 @@ func UpdateDeploy(ctx context.Context, workspaceID, appID, envName, updateSpecFi
 // 2. 配置更新，走发布接口重新发布一次，参数：config；对应页面的仅配置更新功能（全量更新）
 // 3. 镜像更新，走实例更新接口，参数：imageTag、strategy；对应页面的仅镜像更新功能（全量更新）
 // 4. 灰度更新，走实例更新接口，参数：imageTag、instanceIDs(pod名称)；对应页面的灰度更新功能（灰度更新）
-// NOTE: 目前通过 switch-case 来处理不同 appType 的差异，后续如果还有新增 AppType， 考虑在下层抽象一层来屏蔽差异。
-func (s *appModelUpdateSpec) handler(ctx context.Context, appID, envName string) error {
-	var records []client.AppModelDeployRecord
-	var err error
-
-	switch s.appType {
-	case constant.AppTypeTrpc:
-		records, err = client.New().ListTrpcDeployRecords(ctx, appID, envName, "", "")
-	case constant.AppTypeTaf:
-		records, err = client.New().ListTafDeployRecords(ctx, appID, envName, "", "")
-	default:
-		return errors.Errorf("unknown app type: %s", s.appType)
-	}
+func (s *appModelUpdateSpec) handler(ctx context.Context, cli client.Client, appID, envName string) error {
+	records, err := cli.ListBKMSAppDeployRecords(ctx, appID, envName, "", "")
 	if err != nil {
 		return err
 	}
-	if len(records) == 0 {
-		return errors.Errorf("app %s has no deploy record in env %s", appID, envName)
+	// 从未部署或已卸载的环境不做更新
+	if len(records) == 0 || records[0].Status == constant.DeployStatusUninstalled {
+		return errNotDeployed
 	}
 	release := records[0]
 
@@ -184,34 +176,20 @@ func (s *appModelUpdateSpec) handler(ctx context.Context, appID, envName string)
 			ImageTag: s.ImageTag,
 			Replicas: cast.ToUint64(release.Replicas),
 		}
-		switch s.appType {
-		case constant.AppTypeTrpc:
-			return client.New().CreateAppTrpcDeploy(ctx, appID, envName, opts)
-		case constant.AppTypeTaf:
-			return client.New().CreateAppTafDeploy(ctx, appID, envName, opts)
-		default:
-			return errors.Errorf("unknown app type: %s", s.appType)
-		}
+		return cli.CreateBKMSAppDeploy(ctx, appID, envName, opts)
 
 	case configUpdateMode:
 		opts := client.AppModelDeployOptions{
 			ImageTag: release.ImageTag,
 			Replicas: cast.ToUint64(release.Replicas),
 		}
-		switch s.appType {
-		case constant.AppTypeTrpc:
-			return client.New().CreateAppTrpcDeploy(ctx, appID, envName, opts)
-		case constant.AppTypeTaf:
-			return client.New().CreateAppTafDeploy(ctx, appID, envName, opts)
-		default:
-			return errors.Errorf("unknown app type: %s", s.appType)
-		}
+		return cli.CreateBKMSAppDeploy(ctx, appID, envName, opts)
 
 	case imageUpdateMode:
-		return client.New().BatchUpdateInstance(ctx, appID, envName, s.ImageTag, string(s.Strategy))
+		return cli.BatchUpdateInstance(ctx, appID, envName, s.ImageTag, string(s.Strategy))
 
 	case grayscaleUpdateMode:
-		return client.New().GrayscaleUpdateInstance(ctx, appID, envName, s.ImageTag, s.podNames,
+		return cli.GrayscaleUpdateInstance(ctx, appID, envName, s.ImageTag, s.podNames,
 			string(inplaceUpdateStrategy))
 
 	default:

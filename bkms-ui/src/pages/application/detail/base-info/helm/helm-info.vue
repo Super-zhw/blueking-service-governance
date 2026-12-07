@@ -19,7 +19,7 @@
 <template>
   <div>
     <Skeleton
-      class="bg-[#fff] pb-[18px]"
+      class="bkms-bg-card pb-[18px]"
       :full-height="false"
       :loading="isLoading || appDetailStore.loading"
     >
@@ -58,10 +58,10 @@
       </template>
       <div class="flex flex-col gap-[16px]">
         <BkmsContent
-          class="info-title shadow-[0_2px_4px_0_#1919290d]"
+          class="info-title shadow-[0_2px_4px_0_var(--bkms-shadow-card)]"
           :title="$t('基础信息')"
         >
-          <div class="grid grid-cols-[minmax(0,40%)_minmax(0,60%)] gap-[12px] gap-y-2 text-[12px] py-[16px] bg-[#fff]">
+          <div class="grid grid-cols-[minmax(0,40%)_minmax(0,60%)] gap-[12px] gap-y-2 text-[12px] py-[16px] bkms-bg-card">
             <DetailItem
               class="!h-[20px]"
               :label="$t('类型')"
@@ -69,7 +69,7 @@
             >
               <TypeIcon :type="isAgones ? 'agones' : 'helm'">
                 <template #label>
-                  <span class="text-[#313238] leading-[20px] ml-[6px]">
+                  <span class="bkms-text-title leading-[20px] ml-[6px]">
                     {{ $t(isAgones ? 'Agones 应用' : 'Helm 应用') }}
                   </span>
                 </template>
@@ -99,12 +99,12 @@
           </div>
         </BkmsContent>
         <BkmsContent
-          class="info-title shadow-[0_2px_4px_0_#1919290d]"
+          class="info-title shadow-[0_2px_4px_0_var(--bkms-shadow-card)]"
           show-edit-icon
           :title="$t('Helm chart 配置')"
           @edit="showSourceConfig = true"
         >
-          <div class="grid grid-cols-[minmax(0,40%)_minmax(0,60%)] gap-[12px] gap-y-2 text-[12px] py-[16px] bg-[#fff]">
+          <div class="grid grid-cols-[minmax(0,40%)_minmax(0,60%)] gap-[12px] gap-y-2 text-[12px] py-[16px] bkms-bg-card">
             <DetailItem
               class="!h-[20px]"
               :label="$t('Helm Chart 来源')"
@@ -119,14 +119,14 @@
                 :label-width="100"
               >
                 <div class="flex items-center">
-                  <span>{{ appData?.helmSpec?.helmSource?.gitRepoConfig?.repoURL }}</span>
+                  <span>{{ appData?.helmSpec?.helmSource?.gitRepoConfig?.repoURL || $t('未填写') }}</span>
                   <Button
                     class="ml-[6px]"
                     text
                     @click="copyText(appData?.helmSpec?.helmSource?.gitRepoConfig?.repoURL || '')"
                   >
                     <Copy
-                      class="hover:text-[#3A84FF]"
+                      class="hover:bkms-text-brand"
                       :title="$t('复制')"
                     />
                   </Button>
@@ -144,6 +144,13 @@
                 :label-width="100"
                 :value="appData?.helmSpec?.helmSource?.gitRepoConfig?.sourceDir"
               />
+              <DetailItem
+                v-if="chartGitProvider?.spec === 'bare_git'"
+                class="!h-[20px]"
+                :label="$t('仓库账号')"
+                :label-width="160"
+                :value="savedChartRepository?.hasCredential ? savedChartRepository.username : undefined"
+              />
             </template>
             <template v-else-if="appData?.helmSpec?.helmSource?.repoType === 'HelmRepo'">
               <DetailItem
@@ -160,7 +167,7 @@
                     @click="copyText(appData?.helmSpec?.helmSource?.helmRepoConfig?.repoURL || '')"
                   >
                     <Copy
-                      class="hover:text-[#3A84FF]"
+                      class="hover:bkms-text-brand"
                       :title="$t('复制')"
                     />
                   </Button>
@@ -177,12 +184,12 @@
           </div>
         </BkmsContent>
         <BkmsContent
-          class="info-title shadow-[0_2px_4px_0_#1919290d]"
+          class="info-title shadow-[0_2px_4px_0_var(--bkms-shadow-card)]"
           show-edit-icon
           :title="$t('构建配置')"
           @edit="showBuildConfig = true"
         >
-          <div class="grid grid-cols-[minmax(0,40%)_minmax(0,60%)] gap-[12px] gap-y-2 text-[12px] py-[16px] bg-[#fff]">
+          <div class="grid grid-cols-[minmax(0,40%)_minmax(0,60%)] gap-[12px] gap-y-2 text-[12px] py-[16px] bkms-bg-card">
             <DetailItem
               class="!h-[20px]"
               :label="$t('应用镜像来源')"
@@ -206,12 +213,12 @@
                   @click="copyText(repoURL)"
                 >
                   <Copy
-                    class="hover:text-[#3A84FF]"
+                    class="hover:bkms-text-brand"
                     :title="$t('复制')"
                   />
                 </Button>
               </div>
-              <span v-else>--</span>
+              <span v-else>{{ appData?.buildConfig?.sourceType === 'codeRepository' ? $t('未填写') : '--' }}</span>
             </DetailItem>
             <template v-if="appData?.buildConfig?.sourceType === 'codeRepository'">
               <DetailItem
@@ -251,6 +258,13 @@
                   </Tag>
                 </div>
               </DetailItem>
+              <DetailItem
+                v-if="buildGitProvider?.spec === 'bare_git'"
+                class="!h-[20px]"
+                :label="$t('仓库账号')"
+                :label-width="160"
+                :value="savedBuildRepository?.hasCredential ? savedBuildRepository.username : undefined"
+              />
             </template>
             <DetailItem
               v-if="appData?.buildConfig?.sourceType !== 'imageRegistry'"
@@ -269,8 +283,8 @@
             {{ $t('删除应用') }}
           </Button>
           <div class="flex items-center gap-[4px] text-[12px]">
-            <ExclamationCircleShape class="text-[14px] text-[#F59500]" />
-            <span class="text-[#4D4F56]">
+            <ExclamationCircleShape class="text-[14px] text-bkms-warning-2" />
+            <span class="bkms-text-body">
               {{ $t('删除应用后，所有相关的配置、部署信息和操作记录将永久丢失，此操作不可恢复。') }}
             </span>
           </div>
@@ -306,10 +320,12 @@
   import { copyText } from '~/common/util';
   import Layout from '~/components/skeleton/skeleton-layout';
   import { useAgonesFromAppDetail } from '~/composables/use-agones';
+  import { resolveGitRepositoryProvider, useSavedGitRepository } from '~/composables/use-git-repository-credentials';
   import { getTagConfigDisplayText } from '~/composables/use-tag-config';
   import DeleteAppDialog from '~/pages/application/components/delete-app-dialog.vue';
   import TypeIcon from '~/pages/application/components/type-icon.vue';
   import { useAppDetail } from '~/stores/app-detail';
+  import { useFrontendFeaturesStore } from '~/stores/frontend-features';
 
   import HelmBuildConfigSideslider from './helm-build-config.vue';
   import HelmSourceConfigSideslider from './helm-source-config.vue';
@@ -318,6 +334,29 @@
   const appDetailStore = useAppDetail();
 
   const appData = ref<AppDetailOutputObj>({} as AppDetailOutputObj);
+  const features = useFrontendFeaturesStore();
+  const chartGitConfig = computed(() => {
+    const source = appData.value?.helmSpec?.helmSource;
+    return source?.repoType === 'GitRepo' ? source.gitRepoConfig : undefined;
+  });
+  const buildGitConfig = computed(() => {
+    const build = appData.value?.buildConfig;
+    return build?.sourceType === 'codeRepository' ? build.repoBuildConfig : undefined;
+  });
+  const chartGitProvider = computed(() =>
+    resolveGitRepositoryProvider(chartGitConfig.value?.type, features.sourceProviders),
+  );
+  const buildGitProvider = computed(() =>
+    resolveGitRepositoryProvider(buildGitConfig.value?.type, features.sourceProviders),
+  );
+  const { repository: savedChartRepository } = useSavedGitRepository(
+    () => appData.value?.workspaceID,
+    () => chartGitConfig.value,
+  );
+  const { repository: savedBuildRepository } = useSavedGitRepository(
+    () => appData.value?.workspaceID,
+    () => buildGitConfig.value,
+  );
 
   // 使用 Agones Hook 获取应用类型相关信息
   const { isAgones } = useAgonesFromAppDetail(appData);
@@ -376,6 +415,6 @@
 
 <style lang="postcss" scoped>
   .info-title :deep(.bkms-content-title) {
-    background-color: #eaebf0;
+    background-color: var(--bkms-neutral-6);
   }
 </style>

@@ -55,6 +55,8 @@
           class="w-full"
           :class="{ 'pointer-events-none opacity-60': confirmLoading }"
           :columns="2"
+          enable-visible-env-settings
+          filter-visible-envs
           :show-env-prefix="false"
           :show-only-deployed-filter="false"
           :sync-env-store="false"
@@ -68,9 +70,11 @@
       <QuicklyDeployForm
         :key="targetEnv?.name || '__pending__'"
         ref="deployFormRef"
+        :active="!!isShow"
         :effective-replicas="targetEffectiveReplicas"
         :env-name="targetEnv?.name"
         :env-type="targetEnv?.type"
+        :is-federation-env="isFederationEnv(targetEnv)"
         :is-prod-env="targetIsProdEnv"
         :precheck-before-submit="hasTargetSelector"
         :use-provided-env="hasTargetSelector"
@@ -100,7 +104,9 @@
 
   import { Button, Form, Message, Sideslider } from 'bkui-vue';
   import { useI18n } from 'vue-i18n';
-  import EnvSelectPanel from '~/components/env-select-panel.vue';
+  import { RELEASE_MODE } from '~/common/enums/deploy';
+  import EnvSelectPanel from '~/components/env-select-panel/env-select-panel.vue';
+  import { isFederationEnv } from '~/composables/use-is-federation-env';
   import { useAppDetail } from '~/stores/app-detail';
   import { useTrpcDeployStore } from '~/stores/trpc-deploy';
 
@@ -118,6 +124,8 @@
   const emits = defineEmits<{
     update: [envName?: string];
     'update:deployStatusList': [list: AppDeployedEnvOutputObj[]];
+    /** 灰度发布提交后：由父组件切换到发布详情（无论发布结果成功或失败都跳转） */
+    viewReleaseDetail: [envName: string];
   }>();
   const props = defineProps<{
     effectiveReplicas?: number;
@@ -191,8 +199,26 @@
       if (!env?.name) return;
 
       confirmLoading.value = true;
-      const submitted = await deployFormRef.value?.submit(env.name, env);
-      if (!submitted) return;
+      const result = await deployFormRef.value?.submit(env);
+      // 表单校验 / 环境预检查未通过：留在侧栏让用户修正，不跳转。
+      if (!result?.submitted) return;
+
+      // 灰度发布：无论发布结果成功还是失败，都关闭侧栏并进入发布详情查看批次进度。
+      if (result.releaseMode === RELEASE_MODE.CANARY) {
+        if (result.ok) {
+          Message({
+            theme: 'success',
+            message: t('操作成功'),
+          });
+        }
+        deployFormRef.value?.reset(1);
+        isShow.value = false;
+        emits('viewReleaseDetail', env.name);
+        return;
+      }
+
+      // 非灰度发布失败时保留侧栏，便于用户修正后重试。
+      if (!result.ok) return;
 
       Message({
         theme: 'success',
@@ -228,6 +254,9 @@
       nextTick(() => {
         targetEnvFormRef.value?.clearValidate?.();
         deployFormRef.value?.reset(getInitialReplicas(targetEffectiveReplicas.value));
+        // 侧栏复用不会重挂表单，进度 / 资格可能已过期（如上一次打开时回滚刚开始，
+        // 本次打开时回滚已结束），打开时重跑一次资格检查，避免提示停留在旧状态。
+        deployFormRef.value?.refreshEligibility?.();
       });
     }
   });

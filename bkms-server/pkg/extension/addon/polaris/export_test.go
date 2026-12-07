@@ -18,4 +18,7 @@
 
 package polaris
 
-var WeightFactorMetadata = weightFactorMetadata
+var (
+	WeightFactorMetadata           = weightFactorMetadata
+	EnableWeightFactorFromMetadata = enableWeightFactorFromMetadata
+)

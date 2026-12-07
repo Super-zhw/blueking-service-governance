@@ -22,6 +22,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -36,15 +37,65 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/observability/metrics"
 )
 
+var (
+	// ErrUnauthorized Token 无效或没有写权限。
+	ErrUnauthorized = errors.New("polaris token is invalid or has no write permission")
+	// ErrServiceNotFound 北极星上不存在对应服务。
+	ErrServiceNotFound = errors.New("polaris service not found")
+)
+
 // Provider implements ServiceProvider for Polaris
 type Provider struct {
 	httpCli *http.Client
 	config  *Config
 }
 
+const (
+	polarisTokenHeader = "X-Polaris-Token"
+	// maxUntrustedResponseBytes 访问用户填写的地址时响应体的读取上限
+	maxUntrustedResponseBytes = 4 << 20
+	// maxUntrustedInfoLen 访问用户填写的地址时错误信息中回显的北极星 info 的最大长度（按字符计）
+	maxUntrustedInfoLen = 200
+)
+
 // Config represents the Polaris provider configuration
+//
+// 方案配置只有 baseUrl；Token 与 Untrusted 由调用方按北极星接入点覆盖（见 depservice.WithPlanConfig）
 type Config struct {
 	BaseURL string `mapstructure:"baseUrl"`
+	// Token 北极星 OpenAPI 鉴权 Token，非空时随请求携带 X-Polaris-Token 请求头
+	Token string `mapstructure:"token"`
+	// Untrusted 地址由用户填写（如空间自建接入点）：使用 httpcli.NewUntrustedClient 访问，
+	// 限制响应体大小，错误信息不回显非北极星的响应
+	Untrusted bool `mapstructure:"isUntrusted"`
+}
+
+// ToMap 转换为方案配置的形式，供 depservice.WithPlanConfig 覆盖方案配置
+func (c *Config) ToMap() map[string]any {
+	return map[string]any{
+		"baseUrl":     c.BaseURL,
+		"token":       c.Token,
+		"isUntrusted": c.Untrusted,
+	}
+}
+
+// RemoteService 北极星 GET /naming/v1/services 返回的服务对象。
+type RemoteService struct {
+	Name       string            `json:"name"`
+	Namespace  string            `json:"namespace"`
+	Metadata   map[string]string `json:"metadata"`
+	Ports      string            `json:"ports"`
+	Business   string            `json:"business"`
+	Department string            `json:"department"`
+	Comment    string            `json:"comment"`
+	Owners     string            `json:"owners"`
+	Ctime      string            `json:"ctime"`
+	Mtime      string            `json:"mtime"`
+	Revision   string            `json:"revision"`
+	PlatformID string            `json:"platform_id"`
+	CmdbMod1   string            `json:"cmdb_mod1"`
+	CmdbMod2   string            `json:"cmdb_mod2"`
+	CmdbMod3   string            `json:"cmdb_mod3"`
 }
 
 // parseConfig parses the plan config into Polaris Config
@@ -66,13 +117,12 @@ func NewProvider(planConfig map[string]any) (*Provider, error) {
 		return nil, err
 	}
 
-	return &Provider{
-		httpCli: &http.Client{
-			Timeout:   30 * time.Second,
-			Transport: httpcli.NewTransport(),
-		},
-		config: cfg,
-	}, nil
+	httpCli := &http.Client{Transport: httpcli.NewTransport()}
+	if cfg.Untrusted {
+		httpCli = httpcli.NewUntrustedClient(httpcli.AddressPolicy{})
+	}
+	httpCli.Timeout = 30 * time.Second
+	return &Provider{httpCli: httpCli, config: cfg}, nil
 }
 
 // CreateInstance creates a Polaris service instance
@@ -106,6 +156,7 @@ func (p *Provider) CreateInstance(
 		PolarisName:      createParams.PolarisName,
 		PolarisNamespace: createParams.PolarisNamespace,
 		Token:            token,
+		AccessPointID:    createParams.AccessPointID,
 	})
 	if err != nil {
 		return nil, errors.Wrap(err, "marshal inst config")
@@ -253,8 +304,26 @@ func (p *Provider) updateService(
 	return err
 }
 
-// getServiceMetadata 查询北极星服务当前 metadata，供更新时合并。
-func (p *Provider) getServiceMetadata(ctx context.Context, name, namespace string) (map[string]string, error) {
+// GetAndValidateService 拉取北极星线上服务并验证 Token 是否合法，不会实际修改服务内容
+func (p *Provider) GetAndValidateService(ctx context.Context, name, namespace, token string) (*RemoteService, error) {
+	if token == "" {
+		return nil, errors.New("token is required")
+	}
+	svc, err := p.GetService(ctx, name, namespace)
+	if err != nil {
+		return nil, err
+	}
+	if err = p.updateService(ctx, name, namespace, token, "", nil, false); err != nil {
+		return nil, errors.Wrap(err, "verify polaris token")
+	}
+	return svc, nil
+}
+
+// GetService 只读查询北极星服务完整对象，不校验 Token。
+func (p *Provider) GetService(ctx context.Context, name, namespace string) (*RemoteService, error) {
+	if name == "" || namespace == "" {
+		return nil, errors.New("name and namespace are required")
+	}
 	query := url.Values{}
 	query.Set("name", name)
 	query.Set("namespace", namespace)
@@ -265,7 +334,19 @@ func (p *Provider) getServiceMetadata(ctx context.Context, name, namespace strin
 	if err != nil {
 		return nil, err
 	}
-	return parseServiceMetadata(respBody, name, namespace)
+	return parseMatchingService(respBody, name, namespace)
+}
+
+// getServiceMetadata 查询北极星服务当前 metadata，供更新时合并。
+func (p *Provider) getServiceMetadata(ctx context.Context, name, namespace string) (map[string]string, error) {
+	svc, err := p.GetService(ctx, name, namespace)
+	if err != nil {
+		return nil, err
+	}
+	if svc.Metadata == nil {
+		return map[string]string{}, nil
+	}
+	return svc.Metadata, nil
 }
 
 // deleteService calls Polaris API to delete a service
@@ -300,6 +381,9 @@ func (p *Provider) doRequest(ctx context.Context, method, path string, body any)
 	}
 
 	req.Header.Set("Content-Type", "application/json")
+	if p.config.Token != "" {
+		req.Header.Set(polarisTokenHeader, p.config.Token)
+	}
 
 	resp, err := p.httpCli.Do(req)
 	if err != nil {
@@ -307,23 +391,52 @@ func (p *Provider) doRequest(ctx context.Context, method, path string, body any)
 	}
 	defer resp.Body.Close() // nolint
 
-	respBody, err := io.ReadAll(resp.Body)
+	var bodyReader io.Reader = resp.Body
+	if p.config.Untrusted {
+		bodyReader = io.LimitReader(resp.Body, maxUntrustedResponseBytes)
+	}
+	respBody, err := io.ReadAll(bodyReader)
 	if err != nil {
 		return nil, errors.Wrap(err, "read response body")
 	}
 
-	// 非 200 状态码，尝试从 info 字段获取错误信息
 	if resp.StatusCode != http.StatusOK {
-		if info := gjson.GetBytes(respBody, "info"); info.Exists() && info.String() != "" {
-			return nil, errors.Errorf("polaris api error: %s", info.String())
-		}
-		return nil, errors.Errorf("polaris api error: status %d, body: %s", resp.StatusCode, string(respBody))
+		return nil, p.apiError(resp.StatusCode, respBody)
 	}
-
 	return respBody, nil
 }
 
-func parseServiceMetadata(respBody []byte, name, namespace string) (map[string]string, error) {
+// apiError 把北极星的非 200 响应转换为错误：401/403 包装 ErrUnauthorized，其余为普通错误
+func (p *Provider) apiError(status int, body []byte) error {
+	text := p.apiErrorText(status, body)
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		return errors.Wrap(ErrUnauthorized, text)
+	}
+	return errors.New(text)
+}
+
+// apiErrorText 北极星请求失败时的错误信息。
+//
+// 地址由用户填写时可能指向内网的其他服务，不是北极星的响应时不回显响应体，避免通过错误信息读取内网内容
+func (p *Provider) apiErrorText(status int, body []byte) string {
+	if p.config.Untrusted {
+		code := gjson.GetBytes(body, "code")
+		if !gjson.ValidBytes(body) || code.Type != gjson.Number {
+			return fmt.Sprintf("polaris api error: status %d, not a polaris response", status)
+		}
+		info := []rune(gjson.GetBytes(body, "info").String())
+		if len(info) > maxUntrustedInfoLen {
+			info = append(info[:maxUntrustedInfoLen], []rune("...")...)
+		}
+		return fmt.Sprintf("polaris api error: status %d, code %d, info %s", status, code.Int(), string(info))
+	}
+	if info := gjson.GetBytes(body, "info"); info.Exists() && info.String() != "" {
+		return "polaris api error: " + info.String()
+	}
+	return fmt.Sprintf("polaris api error: status %d, body: %s", status, string(body))
+}
+
+func parseMatchingService(respBody []byte, name, namespace string) (*RemoteService, error) {
 	services := gjson.GetBytes(respBody, "services")
 	if !services.IsArray() {
 		return nil, errors.New("invalid polaris services response")
@@ -332,21 +445,16 @@ func parseServiceMetadata(respBody []byte, name, namespace string) (map[string]s
 		if svc.Get("name").String() != name || svc.Get("namespace").String() != namespace {
 			continue
 		}
-		return gjsonObjectToStringMap(svc.Get("metadata")), nil
+		var parsed RemoteService
+		if err := json.Unmarshal([]byte(svc.Raw), &parsed); err != nil {
+			return nil, errors.Wrap(err, "decode polaris service")
+		}
+		if parsed.Metadata == nil {
+			parsed.Metadata = map[string]string{}
+		}
+		return &parsed, nil
 	}
-	return nil, errors.New("polaris service not found")
-}
-
-func gjsonObjectToStringMap(obj gjson.Result) map[string]string {
-	result := make(map[string]string)
-	if !obj.IsObject() {
-		return result
-	}
-	obj.ForEach(func(key, value gjson.Result) bool {
-		result[key.String()] = value.String()
-		return true
-	})
-	return result
+	return nil, ErrServiceNotFound
 }
 
 // mergeServiceMetadata 以 existing 为底，先写入 overlay，再删除指定键。

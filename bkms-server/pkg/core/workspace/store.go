@@ -20,244 +20,167 @@ package workspace
 
 import (
 	"context"
-	"regexp"
-	"time"
 
 	"github.com/pkg/errors"
-	"github.com/samber/lo"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
-	"go.mongodb.org/mongo-driver/v2/mongo/options"
-)
 
-// 存储工作空间数据的 MongoDB 集合名称
-const workspaceCollectionName = "workspaces"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
+)
 
 // ErrWorkspaceNotFound 工作空间未找到时, 返回固定错误
 var ErrWorkspaceNotFound = errors.New("workspace not found")
 
-// ListOptions 工作空间查询参数
-type ListOptions struct {
-	// Keywork 模糊搜索, 匹配 id、displayName, 忽视大小写
-	Keyword string `json:"keyword"`
-	State   *State `json:"state"`
-	// Sort 自定义排序规则，如果为空则使用函数内默认排序
-	Sort bson.D `json:"-"`
+// ErrWorkspaceAlreadyExists 工作空间 ID 已被占用
+var ErrWorkspaceAlreadyExists = errors.New("workspace already exists")
+
+// ErrWorkspaceConflict 写入时撞上唯一索引：工作空间 ID 或绑定的 BCS 项目已被占用。
+// 创建前已分别预检查两者，这里只兜底并发写入
+var ErrWorkspaceConflict = errors.New("workspace id or bcs project already used")
+
+// ErrBCSProjectAlreadyBound BCS 项目已被其他工作空间绑定
+var ErrBCSProjectAlreadyBound = errors.New("bcs project already bound by another workspace")
+
+// ErrBCSProjectAlreadyExists 自动创建使用的 BCS 项目 code 已存在，且不能作为本次重试复用
+var ErrBCSProjectAlreadyExists = errors.New("bcs project already exists")
+
+// ErrIndependentWorkspaceBizRequired 独立 BCS 模式下新建容器项目必须提供业务 ID
+var ErrIndependentWorkspaceBizRequired = errors.New("bizID is required when creating an independent bcs project")
+
+// ErrIndependentWorkspaceBizInvalid 独立 BCS 模式下业务不存在或当前用户无权访问
+var ErrIndependentWorkspaceBizInvalid = errors.New("biz not found or not accessible by current user")
+
+// ErrBoundBCSProjectInvalid 绑定的 BCS 项目不存在、不是 k8s 项目或未关联业务
+var ErrBoundBCSProjectInvalid = errors.New("bound bcs project is invalid")
+
+// WorkspaceStore 工作空间存储
+type WorkspaceStore = store.GenericStore[Workspace]
+
+// Meta 工作空间的存储元数据。模型没有 _id 字段，工作空间 ID 存在 id 字段中，按 ID 查询须用 ByWorkspaceID。
+//
+// 集合按租户划分：租户默认取自 ctx，平台管理与运维命令用 TenantAll / TenantOf 改变范围。
+// id 目前仍是全局唯一，即不同租户不能使用同一个工作空间 ID。
+//
+// 索引（由 golang-migrate 维护）：
+// - 唯一：id
+// - 唯一（partial）：bkSystems.bkBcsProjectCode。存的是 BCS 返回的 projectCode，本身全局唯一（多租户下为 {tenantID}-{code}），
+// 索引不需要带 tenantID
+// - 普通：tenantID
+var Meta = store.Meta[Workspace]{
+	Collection:   "workspaces",
+	TenantScoped: true,
+	NotFound:     ErrWorkspaceNotFound,
+	Duplicate:    ErrWorkspaceConflict,
 }
 
-// ListPageOptions 工作空间分页查询参数。
-type ListPageOptions struct {
-	ListOptions
-	// Page 页码，从 1 开始。
-	Page int64
-	// PageSize 每页数量。
-	PageSize int64
+// ByWorkspaceID 按工作空间 ID 匹配
+func ByWorkspaceID(id string) store.Opt {
+	return store.Where("id", id)
 }
 
-// WorkspaceStore 是用于管理工作空间的存储接口
-type WorkspaceStore interface {
-	// List 获取工作空间列表，由于每个用户的工作空间数量有限，不设分页
-	List(ctx context.Context, opts *ListOptions) ([]Workspace, error)
-
-	// ListWithPagination 获取工作空间分页列表，同时返回满足条件的总数，获取当前所有的workspace，需分页拉取
-	ListWithPagination(ctx context.Context, opts *ListPageOptions) ([]Workspace, int64, error)
-
-	// Get 通过 ID 获取工作空间
-	Get(ctx context.Context, id string) (*Workspace, error)
-
-	// Create 创建新的工作空间
-	Create(ctx context.Context, workspace *Workspace) error
-
-	// Update 更新已经存在的工作空间
-	Update(ctx context.Context, workspace *Workspace) error
-
-	// Delete 删除已经存在的工作空间
-	Delete(ctx context.Context, id string) error
-
-	// CountByState returns workspace counts grouped by lifecycle state for the matched filter.
-	CountByState(ctx context.Context, opts *ListOptions) (map[State]int64, error)
+// ByBCSProject 按绑定的 BCS 项目匹配，projectID 与 projectCode 任一命中即可，为空的一方不参与匹配。
+// 两者都为空时不匹配任何工作空间。
+//
+// BCS 项目跨租户唯一，检查是否已被绑定时调用方应传 store.TenantAll()，否则其他租户的绑定会被漏掉
+func ByBCSProject(projectID, projectCode string) store.Opt {
+	conds := make(bson.A, 0, 2)
+	if projectID != "" {
+		conds = append(conds, bson.M{"bkSystems.bkBcsProjectID": projectID})
+	}
+	if projectCode != "" {
+		conds = append(conds, bson.M{"bkSystems.bkBcsProjectCode": projectCode})
+	}
+	if len(conds) == 0 {
+		return store.Where("bkSystems.bkBcsProjectCode", bson.M{"$in": bson.A{}})
+	}
+	return store.Where("$or", conds)
 }
 
-var _ WorkspaceStore = &WorkspaceStoreMongo{}
-
-// WorkspaceStoreMongo 是 WorkspaceStore 接口的 MongoDB 实现
-type WorkspaceStoreMongo struct {
-	collection *mongo.Collection
+// InState 按工作空间状态匹配
+func InState(state State) store.Opt {
+	return store.Where("state", state)
 }
 
-func (s *WorkspaceStoreMongo) buildListFilter(opts *ListOptions) bson.M {
-	filter := bson.M{}
-	if opts == nil {
-		return filter
-	}
-	if opts.Keyword != "" {
-		// 转义正则表达式特殊字符，防止注入攻击和语法错误
-		keyword := regexp.QuoteMeta(opts.Keyword)
-		filter["$or"] = []bson.M{
-			{"id": bson.M{"$regex": keyword, "$options": "i"}}, // i 表示不区分大小写
-			{"displayName": bson.M{"$regex": keyword, "$options": "i"}},
-		}
-	}
-	if opts.State != nil {
-		filter["state"] = *opts.State
-	}
-	return filter
+// InTenant 按所属租户匹配，须与 store.TenantAll() 一起使用，否则 store 会拒绝调用方自带的 tenantID 条件
+func InTenant(tenantID string) store.Opt {
+	return store.Where("tenantID", tenantID)
 }
 
-// NewWorkspaceStoreMongo ...
-func NewWorkspaceStoreMongo(client *mongo.Client, dbName string) (*WorkspaceStoreMongo, error) {
-	coll := client.Database(dbName).Collection(workspaceCollectionName)
-	// 索引（由 golang-migrate 维护）：
-	// - 唯一：id
-	return &WorkspaceStoreMongo{collection: coll}, nil
+// KeywordMatches 模糊搜索，匹配 id、displayName，忽视大小写；关键字为空时不过滤
+func KeywordMatches(keyword string) store.Opt {
+	return store.ContainsIgnoreCase(keyword, "id", "displayName")
 }
 
-// List 获取工作空间列表
-func (s *WorkspaceStoreMongo) List(ctx context.Context, opts *ListOptions) ([]Workspace, error) {
-	filter := s.buildListFilter(opts)
-	cursor, err := s.collection.Find(ctx, filter)
-	if err != nil {
-		return nil, errors.Wrap(err, "find workspaces")
-	}
-	defer cursor.Close(ctx)
-
-	var workspaces []Workspace
-	if err = cursor.All(ctx, &workspaces); err != nil {
-		return nil, errors.Wrap(err, "decode workspaces")
-	}
-	return workspaces, nil
+// DefaultOrder 默认工作空间排序：按更新时间降序，相同则按 ID 升序（保证分页稳定）
+func DefaultOrder() store.Opt {
+	return store.Combine(store.Desc("updatedAt"), store.Asc("id"))
 }
 
-// ListWithPagination 获取工作空间分页列表，同时返回满足条件的总数
-func (s *WorkspaceStoreMongo) ListWithPagination(
-	ctx context.Context,
-	opts *ListPageOptions,
-) ([]Workspace, int64, error) {
-	if opts == nil {
-		opts = &ListPageOptions{}
-	}
-	filter := s.buildListFilter(&opts.ListOptions)
-
-	total, err := s.collection.CountDocuments(ctx, filter)
-	if err != nil {
-		return nil, 0, errors.Wrap(err, "count workspaces")
-	}
-
-	// 使用自定义排序，如果未指定则使用默认排序
-	sort := opts.Sort
-	// 默认工作空间排序：按更新时间降序，相同则按 ID 升序（保证分页稳定）
-	if sort == nil {
-		sort = bson.D{
-			{Key: "updatedAt", Value: -1},
-			{Key: "id", Value: 1},
-		}
-	}
-
-	findOpts := options.Find().
-		SetSort(sort).
-		SetSkip((opts.Page - 1) * opts.PageSize).
-		SetLimit(opts.PageSize)
-	cursor, err := s.collection.Find(ctx, filter, findOpts)
-	if err != nil {
-		return nil, 0, errors.Wrap(err, "find workspaces with pagination")
-	}
-	defer cursor.Close(ctx)
-
-	var workspaces []Workspace
-	if err = cursor.All(ctx, &workspaces); err != nil {
-		return nil, 0, errors.Wrap(err, "decode paginated workspaces")
-	}
-	return workspaces, total, nil
-}
-
-// Get 通过 ID 获取工作空间
-func (s *WorkspaceStoreMongo) Get(ctx context.Context, id string) (*Workspace, error) {
-	var workspace Workspace
-	if err := s.collection.FindOne(ctx, bson.M{"id": id}).Decode(&workspace); err != nil {
-		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, ErrWorkspaceNotFound
-		}
-		return nil, err
-	}
-	return &workspace, nil
-}
-
-// Create 创建新的工作空间
-func (s *WorkspaceStoreMongo) Create(ctx context.Context, workspace *Workspace) error {
-	// 设置创建 / 更新时间
-	timeNow := time.Now()
-	// FIXME: 完成数据迁移后，可以移除该兼容逻辑，即创建时候直接设置 CreatedAt = timeNow
-	if workspace.CreatedAt.IsZero() {
-		workspace.CreatedAt = timeNow
-	}
-	workspace.UpdatedAt = timeNow
-
-	if _, err := s.collection.InsertOne(ctx, workspace); err != nil {
-		return err
+// Create 创建工作空间。工作空间 ID 或绑定的 BCS 项目已被占用时返回 ErrWorkspaceConflict
+func Create(ctx context.Context, workspaces *WorkspaceStore, ws *Workspace) error {
+	if err := workspaces.Create(ctx, ws); err != nil {
+		return errors.Wrapf(err, "create workspace %s", ws.ID)
 	}
 	return nil
 }
 
-// Update 更新已经存在的工作空间
-func (s *WorkspaceStoreMongo) Update(ctx context.Context, workspace *Workspace) error {
-	if _, err := s.collection.UpdateOne(
+// EnsureIDAvailable 确认工作空间 ID 未被占用，被占用时返回 ErrWorkspaceAlreadyExists。
+// ID 全局唯一，因此跨租户查询；创建流程须在创建任何外部资源之前调用
+func EnsureIDAvailable(ctx context.Context, workspaces *WorkspaceStore, id string) error {
+	_, err := workspaces.Get(ctx, store.TenantAll(), ByWorkspaceID(id))
+	if err == nil {
+		return errors.Wrapf(ErrWorkspaceAlreadyExists, "workspace %s", id)
+	}
+	if errors.Is(err, ErrWorkspaceNotFound) {
+		return nil
+	}
+	return errors.Wrapf(err, "check workspace %s exists", id)
+}
+
+// Update 更新已经存在的工作空间的可变字段，不存在时返回 ErrWorkspaceNotFound。
+// scope 选择租户范围，不传时使用 ctx 中的租户；运维命令跨租户更新时传 store.TenantAll()。
+// 写操作只接受 TenantAll / TenantOf，传 TenantWithPlatform 会返回错误
+func Update(ctx context.Context, workspaces *WorkspaceStore, ws *Workspace, scope ...store.TenantOpt) error {
+	mutable := store.UpdateSelected("displayName", "description", "bkSystems", "imageRegistryType", "state", "updater")
+	if err := workspaces.Update(
 		ctx,
-		bson.M{"id": workspace.ID},
-		bson.M{"$set": bson.M{
-			"displayName":       workspace.DisplayName,
-			"description":       workspace.Description,
-			"bkSystems":         workspace.BkSystems,
-			"imageRegistryType": workspace.ImageRegistryType,
-			"state":             workspace.State,
-			"updater":           workspace.Updater,
-			"updatedAt":         time.Now(),
-		}},
-	); err != nil {
-		return err
+		ws,
+		append(store.ScopeOpts(scope), mutable, ByWorkspaceID(ws.ID))...); err != nil {
+		return errors.Wrapf(err, "update workspace %s", ws.ID)
 	}
 	return nil
 }
 
-// Delete 删除一个工作空间
-func (s *WorkspaceStoreMongo) Delete(ctx context.Context, id string) error {
+// Delete 依次执行已注册的删除前钩子并删除工作空间，工作空间不存在时不报错
+func Delete(ctx context.Context, workspaces *WorkspaceStore, id string) error {
 	if err := runPreDeleteHooks(ctx, id); err != nil {
-		return err
+		return errors.Wrapf(err, "before deleting workspace %s", id)
 	}
-	_, err := s.collection.DeleteOne(ctx, bson.M{"id": id})
-	return err
+	if err := workspaces.DeleteIfExists(ctx, ByWorkspaceID(id)); err != nil {
+		return errors.Wrapf(err, "delete workspace %s", id)
+	}
+	return nil
 }
 
-// workspaceCountByState is the decoded row from MongoDB $group aggregation by state.
-type workspaceCountByState struct {
-	// State decodes MongoDB $group output field "_id", which holds the grouping key "$state".
+type stateCount struct {
 	State State `bson:"_id"`
-	// Count is the number of workspaces in this state.
 	Count int64 `bson:"count"`
 }
 
-// CountByState returns workspace counts grouped by lifecycle state for the matched filter.
-func (s *WorkspaceStoreMongo) CountByState(ctx context.Context, opts *ListOptions) (map[State]int64, error) {
-	filter := s.buildListFilter(opts)
-	pipeline := mongo.Pipeline{
-		{{Key: "$match", Value: filter}},
-		{{Key: "$group", Value: bson.M{
-			"_id":   "$state",
-			"count": bson.M{"$sum": 1},
-		}}},
-	}
-	cursor, err := s.collection.Aggregate(ctx, pipeline)
+// CountByState 按生命周期状态统计满足 opts 条件的工作空间数量。结果固定包含已定义的三个状态（可为 0），
+// 其它状态值忽略。必须用一次聚合完成：分状态多次计数时，期间切换状态的工作空间会被重复计入或漏计
+func CountByState(ctx context.Context, workspaces *WorkspaceStore, opts ...store.Opt) (map[State]int64, error) {
+	rows, err := store.Aggregate[stateCount](ctx, workspaces, mongo.Pipeline{
+		{{Key: "$group", Value: bson.M{"_id": "$state", "count": bson.M{"$sum": 1}}}},
+	}, opts...)
 	if err != nil {
-		return nil, errors.Wrap(err, "aggregate workspace counts by state")
+		return nil, errors.Wrap(err, "count workspaces by state")
 	}
-	defer cursor.Close(ctx)
-
-	var results []workspaceCountByState
-	if err := cursor.All(ctx, &results); err != nil {
-		return nil, errors.Wrap(err, "decode workspace counts by state")
+	counts := map[State]int64{StateReady: 0, StateProcessing: 0, StateDisabled: 0}
+	for _, r := range rows {
+		if _, ok := counts[r.State]; ok {
+			counts[r.State] = r.Count
+		}
 	}
-
-	counts := lo.SliceToMap(results, func(item workspaceCountByState) (State, int64) {
-		return item.State, item.Count
-	})
 	return counts, nil
 }

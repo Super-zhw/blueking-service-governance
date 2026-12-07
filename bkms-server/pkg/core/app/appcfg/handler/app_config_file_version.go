@@ -19,11 +19,11 @@
 package handler
 
 import (
-	"errors"
-
 	"github.com/gin-gonic/gin"
+	pkgerrors "github.com/pkg/errors"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app/appcfg"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app/appcfg/serializer"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
@@ -67,30 +67,26 @@ func (h *Handler) ListAppConfigFileVersions(c *gin.Context) {
 		return
 	}
 
-	opts, err := queryInput.ToVersionListOptions(app.ID)
+	filter, err := queryInput.ToVersionListOpt()
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidArgument, "parse appConfigFileID"))
+		bkerrs.AbortInvalidArg(c, err, i18n.Msg("invalid config file ID"))
 		return
 	}
 
-	acfService := appcfg.NewAppConfigFileService(
-		h.registry.AppConfigFileStore,
-		h.registry.AppConfigFileDefStore,
-		h.registry.AppConfigFileVersionStore,
-	)
-	versions, total, err := acfService.ListVersions(ctx, opts)
+	acfService := appcfg.NewAppConfigFileService(h.registry.DB)
+	versions, err := acfService.ListVersions(ctx, app.ID, queryInput.Page, queryInput.PageSize, filter)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "list app config file versions"))
+		bkerrs.AbortInternal(c, pkgerrors.Wrap(err, "list app config file versions"))
 		return
 	}
 
-	items := make([]*serializer.AppConfigFileVersionOutputObj, 0, len(versions))
-	for _, version := range versions {
+	items := make([]*serializer.AppConfigFileVersionOutputObj, 0, len(versions.Items))
+	for _, version := range versions.Items {
 		items = append(items, new(serializer.AppConfigFileVersionOutputObj).FromModel(version))
 	}
 	ginutils.OK(c, serializer.ListAppConfigFileVersionsOutput{
 		Data: &serializer.PaginatedAppConfigFileVersionOutputObjs{
-			Count:   total,
+			Count:   versions.Total,
 			Results: items,
 		},
 	})
@@ -125,18 +121,16 @@ func (h *Handler) GetAppConfigFileVersion(c *gin.Context) {
 
 	id, err := uriInput.VersionObjectID()
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidArgument, "parse version ID"))
+		bkerrs.AbortInvalidArg(c, err, i18n.Msg("invalid version ID"))
 		return
 	}
 
 	acfService := appcfg.NewAppConfigFileService(
-		h.registry.AppConfigFileStore,
-		h.registry.AppConfigFileDefStore,
-		h.registry.AppConfigFileVersionStore,
+		h.registry.DB,
 	)
 	version, err := acfService.GetVersionByAppAndID(ctx, app.ID, id)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeNotFound, "get app config file version"))
+		bkerrs.AbortWithErr(c, pkgerrors.Wrap(err, "get app config file version"))
 		return
 	}
 	ginutils.OK(c, serializer.GetAppConfigFileVersionOutput{
@@ -175,26 +169,29 @@ func (h *Handler) CompareAppConfigFileVersions(c *gin.Context) {
 
 	previousID, currentID, err := input.VersionIDs()
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidArgument, "parse compare version IDs"))
+		bkerrs.AbortInvalidArg(c, err, i18n.Msg("invalid version ID"))
 		return
 	}
 
 	acfService := appcfg.NewAppConfigFileService(
-		h.registry.AppConfigFileStore,
-		h.registry.AppConfigFileDefStore,
-		h.registry.AppConfigFileVersionStore,
+		h.registry.DB,
 	)
 	previous, current, err := acfService.CompareVersions(ctx, app.ID, previousID, currentID)
 	if err != nil {
-		if errors.Is(err, appcfg.ErrAppCfgFileVersionNotFound) {
-			bkerrs.AbortWithErr(c, bkerrs.New(bkerrs.ErrCodeNotFound, err.Error()))
-			return
-		}
-		if errors.Is(err, appcfg.ErrComparedVersionsBelongToDifferentFiles) {
-			bkerrs.AbortWithErr(c, bkerrs.New(bkerrs.ErrCodeInvalidArgument, err.Error()))
-			return
-		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "compare app config file versions"))
+		bkerrs.AbortWithErr(
+			c,
+			bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "compare app config file versions"),
+			bkerrs.WhenIs(
+				appcfg.ErrAppCfgFileVersionNotFound,
+				bkerrs.ErrCodeNotFound,
+				i18n.Msg("config file version not found"),
+			),
+			bkerrs.WhenIs(
+				appcfg.ErrComparedVersionsBelongToDifferentFiles,
+				bkerrs.ErrCodeInvalidArgument,
+				i18n.Msg("the selected versions must belong to the same config file"),
+			),
+		)
 		return
 	}
 	ginutils.OK(c, serializer.CompareAppConfigFileVersionsOutput{
@@ -235,23 +232,21 @@ func (h *Handler) RollbackAppConfigFileVersion(c *gin.Context) {
 
 	id, err := uriInput.VersionObjectID()
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidArgument, "parse version ID"))
+		bkerrs.AbortInvalidArg(c, err, i18n.Msg("invalid version ID"))
 		return
 	}
 
 	acfService := appcfg.NewAppConfigFileService(
-		h.registry.AppConfigFileStore,
-		h.registry.AppConfigFileDefStore,
-		h.registry.AppConfigFileVersionStore,
+		h.registry.DB,
 	)
 	targetVersion, err := acfService.GetVersionByAppAndID(ctx, app.ID, id)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeNotFound, "get rollback target version"))
+		bkerrs.AbortWithErr(c, pkgerrors.Wrap(err, "get rollback target config file version"))
 		return
 	}
-	acf, err := h.registry.AppConfigFileStore.GetByID(ctx, targetVersion.AppConfigFileID)
+	acf, err := h.configFiles().GetByID(ctx, targetVersion.AppConfigFileID)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get app config file"))
+		bkerrs.AbortInternal(c, pkgerrors.Wrap(err, "get app config file"))
 		return
 	}
 	oldAcf := *acf
@@ -269,11 +264,20 @@ func (h *Handler) RollbackAppConfigFileVersion(c *gin.Context) {
 		rollbackDescription,
 		input.CurrentVersion,
 	); err != nil {
-		if errors.Is(err, appcfg.ErrAppConfigFileVersionConflict) {
-			bkerrs.AbortWithErr(c, bkerrs.WrapAppConfigFileVersionConflict(err, app.ID, id.Hex()))
-			return
-		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "create rollback version"))
+		bkerrs.AbortWithErr(
+			c,
+			bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "create rollback version"),
+			bkerrs.WhenIs(
+				appcfg.ErrInvalidConfigSpec,
+				bkerrs.ErrCodeInvalidArgument,
+				i18n.Msg(
+					"the target version has a different file type from the current config file and cannot be rolled back",
+				),
+			),
+			bkerrs.WhenIsFunc(appcfg.ErrAppConfigFileVersionConflict, func(err error) *bkerrs.Error {
+				return bkerrs.WrapAppConfigFileVersionConflict(err, app.ID, id.Hex())
+			}),
+		)
 		return
 	}
 
@@ -319,38 +323,40 @@ func (h *Handler) DeleteAppConfigFileVersion(c *gin.Context) {
 
 	id, err := uriInput.VersionObjectID()
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidArgument, "parse version ID"))
+		bkerrs.AbortInvalidArg(c, err, i18n.Msg("invalid version ID"))
 		return
 	}
 
 	deleter := auth.MustGetUser(ctx).ID
 	acfService := appcfg.NewAppConfigFileService(
-		h.registry.AppConfigFileStore,
-		h.registry.AppConfigFileDefStore,
-		h.registry.AppConfigFileVersionStore,
+		h.registry.DB,
 	)
 	version, _, err := acfService.DeleteVersion(ctx, app.ID, id, deleter)
 	if err != nil {
-		if errors.Is(err, appcfg.ErrAppCfgFileVersionNotFound) {
-			bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeNotFound, "get app config file version"))
-			return
-		}
-		if errors.Is(err, appcfg.ErrUsingVersionCannotBeDeleted) {
-			bkerrs.AbortWithErr(c, bkerrs.New(bkerrs.ErrCodeInvalidArgument, err.Error()))
-			return
-		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "delete app config file version"))
+		bkerrs.AbortWithErr(
+			c,
+			bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "delete app config file version"),
+			bkerrs.WhenIs(
+				appcfg.ErrAppCfgFileVersionNotFound,
+				bkerrs.ErrCodeNotFound,
+				i18n.Msg("config file version not found"),
+			),
+			bkerrs.WhenIs(
+				appcfg.ErrUsingVersionCannotBeDeleted,
+				bkerrs.ErrCodeInvalidArgument,
+				i18n.Msg("the current active version cannot be deleted"),
+			),
+		)
 		return
 	}
 
-	go audit.AddOperationRecordAsync(
+	h.addAppConfigFileAudit(
 		ctx,
+		app,
+		version.EnvName,
 		audit.OperationTypeDelete,
-		audit.ResourceTypeApp,
-		app.ID,
-		audit.WithWorkspaceID(app.WorkspaceID),
-		audit.WithAppID(app.ID),
-		audit.WithDataBefore(new(serializer.AppConfigFileVersionOutputObj).FromModel(*version)),
+		new(serializer.AppConfigFileVersionOutputObj).FromModel(*version),
+		nil,
 	)
 	ginutils.OK(c, serializer.AppConfigFileEmptyOutput{})
 }

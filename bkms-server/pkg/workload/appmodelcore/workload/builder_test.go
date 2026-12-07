@@ -23,20 +23,23 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 	corev1 "k8s.io/api/core/v1"
 
 	build "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/image"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/testutil"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/testutil/dbfactory"
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app/appcfg"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env"
 	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/secret"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris"
 	polarisenvvars "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris/envvars"
 	depenvvars "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/depservice/envvars"
-	depmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/depservice/model"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/kubernetes/kind"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appmodel"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appspec"
@@ -47,63 +50,61 @@ import (
 var _ = Describe("Builder", func() {
 	var ctx context.Context
 	var diApp *fxtest.App
-	var appStore bkmsapp.ApplicationStore
-	var appModelStore appmodel.AppModelStore
-	var appSpecStore appspec.AppSpecStore
-	var buildConfigStore build.ConfigStore
+	var appStore *bkmsapp.ApplicationStore
+	var buildConfigStore *build.ConfigStore
 	var envSvc *env.EnvService
-	var scopedEnvVarStore envvars.ScopedEnvVarStore
+	var db *mongo.Database
 	var builderSvc *workload.BuilderService
 
 	BeforeEach(func() {
-		ctx = context.Background()
+		ctx = testutil.NewDefaultTenantContext()
+		appStore = testutil.NewStore(GinkgoT(), bkmsapp.AppMeta)
 		diApp = fxtest.New(
 			GinkgoT(),
-			bkmsapp.FxModule,
-			appmodel.FxModule,
-			appspec.FxModule,
+			appcfg.FxModule,
 			workload.FxModule,
 			env.FxModule,
 			envvars.FxModule,
-			build.FxModule,
-			depmodel.FxModule,
 			depenvvars.FxModule,
 			polarisenvvars.FxModule,
 			polaris.FxModule,
 			fx.Populate(
-				&appStore,
-				&appModelStore,
-				&appSpecStore,
-				&buildConfigStore,
 				&envSvc,
-				&scopedEnvVarStore,
 				&builderSvc,
 			),
 		)
 		diApp.RequireStart()
+		db = testutil.NewDB(GinkgoT())
+		buildConfigStore = testutil.NewStore(GinkgoT(), build.ConfigMeta)
 	})
 
 	AfterEach(func() {
+		cleanupWorkspaces(ctx)
 		diApp.RequireStop()
 	})
 
-	Context("standard workload", func() {
+	Context("blank framework workload", func() {
 		var app *bkmsapp.Application
 		var envObj *envmodel.Environment
 		var appModel *appmodel.AppModel
 		var builder *workload.Builder
 
 		BeforeEach(func() {
-			app = dbfactory.Application(ctx, appStore)
+			// blank 没有框架插件，只渲染公共部分
+			app = dbfactory.ApplicationWithOpts(ctx, appStore, &dbfactory.ApplicationOpts{
+				WorkspaceID: newWorkspaceID(ctx),
+				Type:        bkmsapp.AppTypeBKMSApp,
+				Framework:   appruntime.FrameworkBlank,
+				Language:    appruntime.LanguageGo,
+			})
 			envObj = dbfactory.Env(ctx, envSvc, app.WorkspaceID)
 
-			_, err := scopedEnvVarStore.CreateSimpleEnvScopeVar(ctx, *envObj, "ENV_VAR", "env_var", "")
+			_, err := envvars.CreateSimpleEnvScopeVar(ctx, db, *envObj, "ENV_VAR", "env_var", "")
 			Expect(err).NotTo(HaveOccurred())
 
 			appModel = &appmodel.AppModel{
 				AppID: app.ID,
 				Workload: appmodel.Workload{
-					Type:  appmodel.WorkloadTypeStandard,
 					Name:  app.Name,
 					Image: "nginx:latest",
 					EnvVars: []appmodel.Variable{
@@ -111,7 +112,7 @@ var _ = Describe("Builder", func() {
 					},
 				},
 			}
-			err = appModelStore.CreateAppModel(ctx, appModel)
+			err = appmodel.CreateAppModel(ctx, db, appModel)
 			Expect(err).NotTo(HaveOccurred())
 
 			By("seed build config")
@@ -144,6 +145,25 @@ var _ = Describe("Builder", func() {
 			Expect(gd.Spec.Template.Spec.Containers[0].VolumeMounts).To(BeEmpty())
 		})
 
+		It("should pick the plugin by framework and ignore workload.type", func() {
+			// workload.type 写成 trpc，blank 应用仍不走插件，不挂 trpc 资源
+			appModel.Workload.Type = appmodel.WorkloadTypeTrpc
+			result, err := workload.NewBuilder(builderSvc, app, appModel).Build(ctx, envObj)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.ExtraObjects).To(BeEmpty())
+			Expect(asGameDeployment(result).Spec.Template.Spec.InitContainers).To(BeEmpty())
+		})
+
+		It("should fail to render when the app tech stack is invalid", func() {
+			// type 与 framework 冲突，取不到框架
+			conflicted := *app
+			conflicted.Type = bkmsapp.AppTypeTAF
+			conflicted.Framework = appruntime.FrameworkTRPC
+			_, err := workload.NewBuilder(builderSvc, &conflicted, appModel).Build(ctx, envObj)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("resolving workload plugin"))
+		})
+
 		It("should build native Deployment when the env is a federation host", func() {
 			fedEnv := *envObj
 			fedEnv.Cluster.IsFederation = true
@@ -166,10 +186,10 @@ var _ = Describe("Builder", func() {
 				MaxUnavailable: &maxUnavailable,
 				MaxSurge:       &maxSurge,
 			}
-			Expect(appModelStore.UpdateAppModel(ctx, appModel)).To(Succeed())
+			Expect(appmodel.UpdateAppModel(ctx, db, appModel)).To(Succeed())
 
 			overriddenMaxSurge := "50%"
-			err := appspec.SetEnv(ctx, appSpecStore, &appspec.AppSpec{
+			err := appspec.SetEnv(ctx, db, &appspec.AppSpec{
 				AppID:   app.ID,
 				EnvName: envObj.Name,
 				UpdateStrategy: &appspec.UpdateStrategySpec{
@@ -218,7 +238,7 @@ var _ = Describe("Builder", func() {
 		It("should inject custom labels/annotations into the pod template metadata only", func() {
 			appModel.Labels = map[string]string{"team": "sre", "region": "sh"}
 			appModel.Annotations = map[string]string{"note": "hello", "owner": "bkms"}
-			Expect(appModelStore.UpdateAppModel(ctx, appModel)).NotTo(HaveOccurred())
+			Expect(appmodel.UpdateAppModel(ctx, db, appModel)).NotTo(HaveOccurred())
 
 			result, err := builder.Build(ctx, envObj)
 			Expect(err).NotTo(HaveOccurred())
@@ -251,7 +271,7 @@ var _ = Describe("Builder", func() {
 
 		It("should inject tkeRouteEni annotation when appspec tkeRouteEni is enabled", func() {
 			enabled := true
-			err := appspec.SetDefault(ctx, appSpecStore, appModelStore, app.ID, &appspec.AppSpec{
+			err := appspec.SetDefault(ctx, db, app.ID, &appspec.AppSpec{
 				TkeRouteEni: &appspec.TkeRouteEniSpec{Enabled: &enabled},
 			})
 			Expect(err).NotTo(HaveOccurred())
@@ -267,7 +287,7 @@ var _ = Describe("Builder", func() {
 
 		It("should not inject tkeRouteEni annotation when appspec tkeRouteEni is disabled", func() {
 			disabled := false
-			err := appspec.SetDefault(ctx, appSpecStore, appModelStore, app.ID, &appspec.AppSpec{
+			err := appspec.SetDefault(ctx, db, app.ID, &appspec.AppSpec{
 				TkeRouteEni: &appspec.TkeRouteEniSpec{Enabled: &disabled},
 			})
 			Expect(err).NotTo(HaveOccurred())

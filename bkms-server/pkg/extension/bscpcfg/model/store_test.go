@@ -24,177 +24,87 @@ import (
 	"github.com/TencentBlueKing/gopkg/stringx"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"go.uber.org/fx"
-	"go.uber.org/fx/fxtest"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/testutil"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/bscpcfg/model"
 )
 
-var _ = Describe("Store", func() {
-	var store model.Store
-	var ctx context.Context
-	var testAppID string
-	var diApp *fxtest.App
+var _ = Describe("GetSnapshot", func() {
+	var (
+		ctx       context.Context
+		db        *mongo.Database
+		metas     *model.MetadataStore
+		bindings  *model.EnvBindingStore
+		testAppID string
+	)
 
 	BeforeEach(func() {
-		diApp = fxtest.New(
-			GinkgoT(),
-			model.FxModule,
-			fx.Populate(&store),
-		)
-		diApp.RequireStart()
-
-		ctx = context.Background()
+		ctx = testutil.NewDefaultTenantContext()
+		db = testutil.NewDB(GinkgoT())
+		metas = testutil.NewStore(GinkgoT(), model.MetadataMeta)
+		bindings = testutil.NewStore(GinkgoT(), model.EnvBindingMeta)
 		testAppID = "test-app-" + stringx.Random(5)
 	})
 
 	AfterEach(func() {
-		_ = store.DeleteMetadata(ctx, testAppID)
-		_ = store.DeleteEnvBindingsByApp(ctx, testAppID)
-		diApp.RequireStop()
+		_, _ = bindings.DeleteMany(ctx, model.ByApp(testAppID))
+		_ = metas.DeleteIfExists(ctx, model.ByApp(testAppID))
 	})
 
-	// === Metadata Delete 边界测试 ===
-	Describe("DeleteMetadata", func() {
-		Context("when meta exists", func() {
-			BeforeEach(func() {
-				meta := &model.Metadata{
-					AppID:     testAppID,
-					BscpBizID: "12345",
-					MountPath: "/data/bscp",
-					Operator:  "tester",
-				}
-				err := store.CreateMetadata(ctx, meta)
-				Expect(err).NotTo(HaveOccurred())
-			})
-
-			It("should delete successfully", func() {
-				err := store.DeleteMetadata(ctx, testAppID)
-				Expect(err).NotTo(HaveOccurred())
-
-				// 验证已删除
-				_, err = store.GetMetadata(ctx, testAppID)
-				Expect(err).To(MatchError(model.ErrMetadataNotFound))
-			})
-		})
-
-		Context("when meta does not exist", func() {
-			It("should return ErrMetadataNotFound", func() {
-				err := store.DeleteMetadata(ctx, "non-existent-app")
-				Expect(err).To(MatchError(model.ErrMetadataNotFound))
-			})
+	Context("when metadata does not exist", func() {
+		It("should return nil, nil", func() {
+			snap, err := model.GetSnapshot(ctx, db, testAppID, "dev")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(snap).To(BeNil())
 		})
 	})
 
-	// === Metadata Get 边界测试 ===
-	Describe("GetMetadata", func() {
-		Context("when meta does not exist", func() {
-			It("should return ErrMetadataNotFound", func() {
-				_, err := store.GetMetadata(ctx, "non-existent-app")
-				Expect(err).To(MatchError(model.ErrMetadataNotFound))
-			})
+	Context("when metadata exists but env binding does not", func() {
+		It("should return nil, nil", func() {
+			createTestMetadata(ctx, metas, testAppID)
+
+			snap, err := model.GetSnapshot(ctx, db, testAppID, "dev")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(snap).To(BeNil())
 		})
 	})
 
-	// === Env 级 Delete 边界测试 ===
-	Describe("DeleteEnvBinding", func() {
-		Context("when binding exists", func() {
-			BeforeEach(func() {
-				binding := &model.EnvBinding{
-					AppID:    testAppID,
-					EnvName:  "dev",
-					Services: []model.ServiceRef{{ID: "svc-1", Name: "file-svc"}},
-				}
-				err := store.CreateEnvBinding(ctx, binding)
-				Expect(err).NotTo(HaveOccurred())
-			})
+	Context("when both metadata and env binding exist", func() {
+		It("should return the aggregated snapshot", func() {
+			createTestMetadata(ctx, metas, testAppID)
+			createTestEnvBinding(ctx, bindings, testAppID, "dev")
 
-			It("should delete successfully", func() {
-				err := store.DeleteEnvBinding(ctx, testAppID, "dev")
-				Expect(err).NotTo(HaveOccurred())
-
-				// 验证已删除
-				_, err = store.GetEnvBinding(ctx, testAppID, "dev")
-				Expect(err).To(MatchError(model.ErrEnvBindingNotFound))
-			})
-		})
-
-		Context("when binding does not exist", func() {
-			It("should return ErrEnvBindingNotFound", func() {
-				err := store.DeleteEnvBinding(ctx, testAppID, "non-existent-env")
-				Expect(err).To(MatchError(model.ErrEnvBindingNotFound))
-			})
-		})
-	})
-
-	// === Env 级 Get 边界测试 ===
-	Describe("GetEnvBinding", func() {
-		Context("when binding does not exist", func() {
-			It("should return ErrEnvBindingNotFound", func() {
-				_, err := store.GetEnvBinding(ctx, testAppID, "non-existent-env")
-				Expect(err).To(MatchError(model.ErrEnvBindingNotFound))
-			})
-		})
-	})
-
-	// === GetSnapshot 边界测试 ===
-	Describe("GetSnapshot", func() {
-		Context("when metadata does not exist", func() {
-			It("should return nil, nil", func() {
-				detail, err := store.GetSnapshot(ctx, "non-existent-app", "dev")
-				Expect(err).NotTo(HaveOccurred())
-				Expect(detail).To(BeNil())
-			})
-		})
-
-		Context("when metadata exists but env binding does not", func() {
-			BeforeEach(func() {
-				meta := &model.Metadata{
-					AppID:     testAppID,
-					BscpBizID: "12345",
-					MountPath: "/data/bscp",
-				}
-				err := store.CreateMetadata(ctx, meta)
-				Expect(err).NotTo(HaveOccurred())
-			})
-
-			It("should return nil, nil", func() {
-				detail, err := store.GetSnapshot(ctx, testAppID, "non-existent-env")
-				Expect(err).NotTo(HaveOccurred())
-				Expect(detail).To(BeNil())
-			})
-		})
-
-		Context("when both metadata and env binding exist", func() {
-			BeforeEach(func() {
-				meta := &model.Metadata{
-					AppID:     testAppID,
-					BscpBizID: "12345",
-					MountPath: "/data/bscp",
-					Token:     "test-token",
-					FeedAddr:  "bscp-feed.example.com:9500",
-				}
-				err := store.CreateMetadata(ctx, meta)
-				Expect(err).NotTo(HaveOccurred())
-
-				binding := &model.EnvBinding{
-					AppID:    testAppID,
-					EnvName:  "dev",
-					Services: []model.ServiceRef{{ID: "svc-1", Name: "file-svc"}},
-				}
-				err = store.CreateEnvBinding(ctx, binding)
-				Expect(err).NotTo(HaveOccurred())
-			})
-
-			It("should return aggregated detail", func() {
-				detail, err := store.GetSnapshot(ctx, testAppID, "dev")
-				Expect(err).NotTo(HaveOccurred())
-				Expect(detail).NotTo(BeNil())
-				Expect(detail.Metadata).NotTo(BeNil())
-				Expect(detail.Metadata.BscpBizID).To(Equal("12345"))
-				Expect(detail.EnvBinding).NotTo(BeNil())
-				Expect(detail.EnvBinding.Services).To(HaveLen(1))
-			})
+			snap, err := model.GetSnapshot(ctx, db, testAppID, "dev")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(snap).NotTo(BeNil())
+			Expect(snap.Metadata.AppID).To(Equal(testAppID))
+			Expect(snap.EnvBinding.EnvName).To(Equal("dev"))
+			Expect(snap.EnvBinding.BscpAppID).To(Equal("1001"))
 		})
 	})
 })
+
+// createTestMetadata 创建一个满足 MetadataStore 校验的 Metadata。
+func createTestMetadata(ctx context.Context, metas *model.MetadataStore, appID string) {
+	err := metas.Create(ctx, &model.Metadata{
+		AppID:        appID,
+		MountPath:    "/data/bscp",
+		WorkloadName: "test-workload",
+		Operator:     "tester",
+	})
+	Expect(err).NotTo(HaveOccurred())
+}
+
+// createTestEnvBinding 创建一个满足 EnvBindingStore 校验的 EnvBinding。
+func createTestEnvBinding(ctx context.Context, bindings *model.EnvBindingStore, appID, envName string) {
+	err := bindings.Create(ctx, &model.EnvBinding{
+		AppID:       appID,
+		EnvName:     envName,
+		BscpEnvID:   "1",
+		BscpEnvName: "dev",
+		BscpAppID:   "1001",
+		Operator:    "tester",
+	})
+	Expect(err).NotTo(HaveOccurred())
+}

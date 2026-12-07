@@ -23,14 +23,17 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/pkg/errors"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
 	httpresp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/http"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
+	appmodeldeploy "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/appmodel"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/observability/instancelog"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/perm"
 	_ "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/validators" // register global validators
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
+	storereg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
 )
 
 // downloadAppInstanceLogsURIInput is the path input for downloading app instance logs.
@@ -98,27 +101,21 @@ func (h *Handler) DownloadAppInstanceLogs(c *gin.Context) {
 
 	mgr, err := instancelog.NewLogManager(
 		ctx,
-		h.registry.AppModelDeployRecordStore,
+		h.registry.DB,
 		app,
 		env,
 		queryInput.TrafficLaneName,
 		uriInput.InstanceID,
 	)
 	if err != nil {
-		bkerrs.AbortWithErr(c, instancelog.WrapManagerError(
-			err,
-			uriInput.AppID,
-			uriInput.EnvName,
-			uriInput.InstanceID))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "new instance log manager"),
+			logManagerRules(uriInput.AppID, uriInput.EnvName, uriInput.InstanceID))
 		return
 	}
 
 	result, err := mgr.PrepareDownload(ctx, uriInput.InstanceID, queryInput.Previous)
 	if err != nil {
-		bkerrs.AbortWithErr(
-			c,
-			bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "prepare download app instance logs"),
-		)
+		bkerrs.AbortInternal(c, errors.Wrap(err, "prepare download app instance logs"))
 		return
 	}
 	defer result.Reader.Close()
@@ -132,5 +129,15 @@ func (h *Handler) DownloadAppInstanceLogs(c *gin.Context) {
 		map[string]string{
 			"Content-Disposition": httpresp.BuildAttachmentDisposition(result.Filename),
 		},
+	)
+}
+
+// logManagerRules 把创建实例日志管理器时的业务错误映射为接口错误，其他错误由错误出口处理。
+func logManagerRules(appID, envName, instanceID string) bkerrs.Rule {
+	return bkerrs.Rules(
+		bkerrs.WhenIs(appmodeldeploy.ErrDeployRecordNotFound, bkerrs.ErrCodeNotFound,
+			i18n.Msg("deploy record not found for app %s in environment %s"), appID, envName),
+		bkerrs.WhenIs(instancelog.ErrInstanceNotFound, bkerrs.ErrCodeNotFound,
+			i18n.Msg("instance %s not found in app %s and environment %s"), instanceID, appID, envName),
 	)
 }

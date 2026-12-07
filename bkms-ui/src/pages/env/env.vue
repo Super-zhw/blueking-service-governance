@@ -63,12 +63,12 @@
           <div class="flex items-center justify-end">
             <SearchSelect
               v-model="searchValue"
-              class="w-[520px] bg-[#fff] relative z-[10]"
+              class="w-[520px] bkms-bg-card relative z-[10]"
               :data="envSearchData"
               :placeholder="
                 createPlaceholder({
                   type: 'searchSelect',
-                  labels: ['环境名称', '环境ID', '环境分类'],
+                  labels: ['环境展示名', '环境名称', '环境分类'],
                 })
               "
               unique-select
@@ -103,13 +103,13 @@
       class="!h-[calc(100%-48px)]"
     >
       <Table
-        ref="EnvTableRef"
+        ref="envTableRef"
         class="env-table"
         :data="tableDataMatchSearch"
         :filter-config="{ remote: true }"
         :max-height="envTableContentHeight"
         :pagination="pagination"
-        :row-class-name="getRowActiveClass"
+        row-class-name="cursor-pointer"
         :row-config="{
           keyField: 'name',
           isHover: true,
@@ -117,8 +117,14 @@
         }"
         :row-height="56"
         :sort-config="sortConfig"
+        @cell-click="handleCellClick"
         @filter-change="filterChangeEvent"
-        @row-click="handleRowClick"
+        @page-limit-change="
+          pagination.limit = $event;
+          pagination.current = 1;
+        "
+        @page-value-change="pagination.current = $event"
+        @scroll="handleScroll"
       >
         <template #empty>
           <TableException
@@ -130,7 +136,7 @@
         </template>
         <TableColumn
           field="name"
-          :label="$t('环境名称/ID')"
+          :label="$t('环境展示名/环境名称')"
           :min-width="200"
           show-overflow="tooltip"
         >
@@ -142,7 +148,7 @@
                 @click.stop="handleShowEnvDetail(row)"
                 >{{ row.displayName }}</Button
               >
-              <div class="text-[#979BA5]">{{ row.name }}</div>
+              <div class="bkms-text-secondary">{{ row.name }}</div>
             </div>
           </template>
         </TableColumn>
@@ -154,14 +160,19 @@
           show-overflow="tooltip"
         >
           <template #header>
-            <span class="inline-flex items-center gap-[4px] mr-[4px]">
-              {{ $t('环境分类') }}
+            <span class="inline-flex items-center gap-[4px]">
+              <CustomFilter
+                field="type"
+                :filters="filterOptions.type"
+                :label="$t('环境分类')"
+                :table-ref="envTableRef"
+              />
               <EnvCategoryDescription />
             </span>
           </template>
           <template #default="{ row }">
             <span
-              class="env-normal inline-flex items-center justify-center min-w-[40px] px-[8px] rounded-[2px]"
+              class="env-normal inline-flex items-center justify-center min-w-[40px] px-[8px] rounded-bkms-base"
               :class="envTypeTagClassMap[row.type]"
             >
               {{ envTypeMap(row.type) || '--' }}
@@ -179,10 +190,10 @@
               v-if="row?.status === 'Ready'"
               class="flex items-center gap-[8px]"
             >
-              <div class="bg-[#CBF0DA] rounded-[50%] flex items-center justify-center w-[14px] h-[14px]">
+              <div class="bg-bkms-success-5 rounded-bkms-full flex items-center justify-center w-[14px] h-[14px]">
                 <Done
+                  fill="var(--bkms-success-2)"
                   :height="12"
-                  text="#2CAF5E"
                   :width="12"
                 />
               </div>
@@ -192,83 +203,30 @@
               v-else
               class="flex items-center gap-[8px]"
             >
-              <i class="bkms-icon bkms-icon-time-circle-fill text-[#C4C6CC] text-[14px]"></i>
+              <i class="bkms-icon bkms-icon-time-circle-fill text-bkms-navy-5 text-[14px]"></i>
               {{ $t('未配置') }}
             </div>
           </template>
         </TableColumn>
         <TableColumn
-          align="right"
           field="appIDs"
           :label="$t('应用')"
           show-overflow="tooltip"
-          :width="60"
         >
           <template #default="{ row }: { row: EnvOutput }">
             <Button
               v-if="row?.appIDs?.length"
               text
               theme="primary"
-              @click.stop="handleGoAppByEnv(row)"
             >
               {{ row.appIDs.length }}
             </Button>
             <span v-else>--</span>
           </template>
         </TableColumn>
-        <!-- 空列占位-->
-        <TableColumn
-          label=""
-          show-overflow="tooltip"
-          :width="50"
-        >
-        </TableColumn>
-        <TableColumn
-          :fixed="'right'"
-          :label="$t('操作')"
-          :width="150"
-        >
-          <template #default="{ row }: { row: EnvOutput }">
-            <Button
-              class="mr-[16px]"
-              text
-              theme="primary"
-              @click.stop="handleShowEnvDetail(row)"
-            >
-              {{ $t('编辑') }}
-            </Button>
-            <Button
-              text
-              theme="primary"
-              @click.stop="handleDeleteEnv(row)"
-              >{{ $t('删除') }}</Button
-            >
-          </template>
-        </TableColumn>
       </Table>
     </div>
   </Skeleton>
-  <EnvDetail
-    v-if="curRow"
-    ref="envDetailRef"
-    :data="curRow"
-    @delete="handleDeleteEnv"
-    @update="handleUpdate"
-  />
-  <!-- 无法删除环境（有部署应用） -->
-  <DeployedAppsWarning
-    v-model:is-show="showDeployedWarning"
-    :deployed-apps="deployedApps"
-    :dialog-title="$t('无法删除环境')"
-    :tips-text="$t('该环境已部署应用，请先卸载后再删除环境')"
-  />
-  <!-- 确认删除环境（无部署应用） -->
-  <DeleteEnvDialog
-    v-model:is-show="isShowDeleteEnvDialog"
-    :env-display-name="deleteEnvRow?.displayName || ''"
-    :env-name="deleteEnvRow?.name || ''"
-    @confirm="confirmDeleteEnv"
-  />
   <CreateEnv
     v-model:is-show="isShowCreateEnv"
     @confirm="handleGetEnvList"
@@ -280,33 +238,33 @@
   ></PublicEnvVarsSideslider>
 </template>
 <script lang="ts" setup>
-  import { computed, nextTick, onBeforeMount, ref, shallowRef, watch } from 'vue';
-  import { provide } from 'vue';
+  import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 
   import { Table, TableColumn } from '@blueking/table';
   import { useDebounce } from '@vueuse/core';
   import { Button, Message, SearchSelect, Select } from 'bkui-vue';
   import { Done, Plus } from 'bkui-vue/lib/icon';
   import { useI18n } from 'vue-i18n';
-  import { useRoute, useRouter } from 'vue-router';
-  import { EnvAppDeployStatusOutput, EnvOutput } from '~/@types/v1/env';
+  import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
+  import { EnvOutput } from '~/@types/v1/env';
   import { EnvService } from '~/api/modules/v1';
+  import CustomFilter from '~/components/custom-filter.vue';
   import Layout from '~/components/skeleton/skeleton-layout';
   import { useElementHeight } from '~/composables/use-element-height';
-  import { envTypeTagClassMap } from '~/composables/use-env-manager';
+  import { envDetailLocation, envTypeTagClassMap } from '~/composables/use-env-manager';
   import { useTableSearchSelect } from '~/composables/use-search';
   import { useSearchPlaceholder } from '~/composables/use-search-placeholder';
   import useTableEmpty from '~/composables/use-table-empty';
+  import { useEnvDetailStore } from '~/stores/env-detail';
+  import { useEnvListStateStore } from '~/stores/env-list-state';
   import { useSpaceStore } from '~/stores/space';
 
   import EnvCategoryDescription from './components/env-category-description.vue';
-  import DeployedAppsWarning from './components/project-selector/deployed-apps-warning.vue';
   import CreateEnv from './create-env.vue';
-  import DeleteEnvDialog from './delete-env-dialog.vue';
-  import EnvDetail from './detail.vue';
   import PublicEnvVarsSideslider from './public-env-vars/public-env-vars-sideslider.vue';
 
   import type { VxeTableDefines } from '@blueking/vxe-table';
+  import type { FilterItem } from '~/components/custom-filter.vue';
 
   interface IProps {
     space: string;
@@ -314,23 +272,24 @@
 
   defineProps<IProps>();
 
-  // 通过 provide 向子组件注入当前环境名称
-  provide(
-    'envName',
-    computed(() => curRow.value?.name || ''),
-  );
-
   const router = useRouter();
   const route = useRoute();
   const spaceStore = useSpaceStore();
   const { createPlaceholder } = useSearchPlaceholder();
+  const envDetailStore = useEnvDetailStore();
 
-  const envDetailRef = ref<InstanceType<typeof EnvDetail>>();
+  const listStateStore = useEnvListStateStore();
+  const listSpace = String(route.params.space);
+  const savedState = listStateStore.get(listSpace);
+  let restoring = true;
+  let disposed = false;
+  let scrollTop = savedState?.scrollTop || 0;
+  let scrollLeft = savedState?.scrollLeft || 0;
 
   const isLoading = ref(false);
   const envList = ref<EnvOutput[]>([]);
-  const pagination = ref({ count: 0, limit: 20, current: 1 });
-  const curRow = ref<EnvOutput>();
+  let listLoaded = false;
+  const pagination = ref({ count: 0, limit: savedState?.limit || 20, current: savedState?.current || 1 });
   const sortConfig = ref({
     multiple: false,
     trigger: 'cell',
@@ -356,7 +315,12 @@
 
   // ref
   const envTableContentRef = ref<HTMLElement>();
-  const EnvTableRef = ref<HTMLElement>();
+  const envTableRef = ref<{
+    getVxeTableInstance: () => {
+      scrollTo: (left: number, top: number) => Promise<unknown>;
+      setFilter?: (field: string, filters: FilterItem[], checked?: boolean) => void;
+    };
+  }>();
 
   // 使用 useElementHeight hook 获取表格容器高度
   const { height: envTableContentHeight } = useElementHeight(envTableContentRef, {
@@ -369,18 +333,18 @@
   // 环境列表
   const envSearchData = shallowRef([
     {
-      name: t('环境名称'),
+      name: t('环境展示名'),
       id: 'displayName',
       multiple: false,
-      placeholder: t('环境名称'),
+      placeholder: t('环境展示名'),
       field: 'displayName',
       fuzzy: true,
     },
     {
-      name: t('环境ID'),
+      name: t('环境名称'),
       id: 'name',
       multiple: false,
-      placeholder: t('环境ID'),
+      placeholder: t('环境名称'),
       field: 'name',
       fuzzy: true,
     },
@@ -421,7 +385,7 @@
     tableDataMatchSearch: rawTableDataMatchSearch,
     filterOptions,
   } = useTableSearchSelect(envList, envSearchData, {
-    tableRef: EnvTableRef,
+    tableRef: envTableRef,
   });
 
   // 应用排序后的表格数据
@@ -447,8 +411,8 @@
   };
 
   // 排序配置
-  const curEnvOption = ref('type');
-  const sortOrder = ref<'asc' | 'desc'>('asc');
+  const curEnvOption = ref(savedState?.sortField || 'type');
+  const sortOrder = ref<'asc' | 'desc'>(savedState?.sortOrder || 'asc');
   const envOptions = ref([
     { label: t('环境分类'), value: 'type' },
     { label: t('环境 ID'), value: 'name' },
@@ -456,8 +420,18 @@
   ]);
   const ENV_TYPE_ORDER: Record<string, number> = { development: 1, test: 2, staging: 3, production: 4 };
 
-  function getRowActiveClass({ row }: { row: EnvOutput }) {
-    return router.currentRoute.value.query?.active === row.name ? 'row--current cursor-pointer' : 'cursor-pointer';
+  // 仅点击 环境名称/ID、环境分类、集群资源 三列时进入环境详情页；点击 应用 列跳转应用管理页面。
+  function handleCellClick({ row, column }: VxeTableDefines.CellClickEventParams) {
+    switch (column?.field) {
+      case 'name':
+      case 'type':
+      case 'defaultNamespace':
+        handleShowEnvDetail(row);
+        break;
+      case 'appIDs':
+        if (row.appIDs?.length) handleGoAppByEnv(row);
+        break;
+    }
   }
 
   // 获取环境列表
@@ -472,14 +446,17 @@
     )
       .then(data => {
         clearErrorType();
+        listLoaded = true;
         return data;
       })
       .catch(() => {
         setTypeToError();
         return [];
       });
-    pagination.value.count = envList.value.length;
+    pagination.value.count = tableDataMatchSearch.value.length;
+    if (!restoring) clampPage();
     isLoading.value = false;
+    if (!disposed) resolveLegacyDetail();
   }
 
   // 跳转到应用管理页面，按当前环境筛选
@@ -493,22 +470,10 @@
     });
   }
 
-  // 点击环境行时切换当前环境；操作列按钮通过 .stop 保持各自的行为。
-  function handleRowClick(_event: Event, row: EnvOutput) {
-    handleShowEnvDetail(row);
-  }
-
-  // env详情：行点击同步 URL（active 定位当前环境，供刷新/直达恢复）
-  // apmQuery 为上一环境的观测参数快照，切换环境必须一并清除，避免刷新后误用旧环境观测状态
-  // 必须先 await router.replace 完成再更新 curRow：EnvDetail 挂载时 useUrlQuerySync 的 onMounted 会无条件 replace，
-  // 若 active 尚未写入 URL，会以旧 query 快照覆盖导致 active 丢失（切行后 URL 无 active 参数）
-  async function handleShowEnvDetail(row: EnvOutput) {
-    const { apmQuery: _apmQuery, ...restQuery } = route.query;
-    await router.replace({ query: { ...restQuery, active: row.name } });
-    curRow.value = row;
-    nextTick(() => {
-      envDetailRef.value?.show();
-    });
+  function handleShowEnvDetail(row: EnvOutput) {
+    if (!row.id) return;
+    envDetailStore.primeCurrentEnv(row, spaceStore.currentSpace);
+    router.push(envDetailLocation(row.id));
   }
 
   // 排序
@@ -534,59 +499,39 @@
   // 是否展示新建环境
   const isShowCreateEnv = ref(false);
 
-  // 删除环境
-  const isShowDeleteEnvDialog = ref(false);
-  const showDeployedWarning = ref(false);
-  const deployedApps = ref<EnvAppDeployStatusOutput[]>([]);
-  const deleteEnvRow = ref<EnvOutput>();
-
-  // 确认删除环境
-  async function confirmDeleteEnv() {
-    if (!deleteEnvRow.value) return;
-    const result = await EnvService.deleteEnv({
-      envID: deleteEnvRow.value?.id || '',
-    })
-      .then(() => true)
-      .catch(() => false);
-    if (result) {
-      isShowDeleteEnvDialog.value = false;
-      Message({
-        message: t('删除成功'),
-        theme: 'success',
-      });
-      await handleGetEnvList();
-    }
-  }
-  async function handleDeleteEnv(row: EnvOutput) {
-    deleteEnvRow.value = row;
-    // 获取环境详情，检查是否有部署应用
-    let envDetail;
-    try {
-      envDetail = await EnvService.getEnv({ envID: row?.id || '' });
-    } catch (error) {
-      console.error('获取环境详情失败:', error);
-      Message({
-        message: t('获取环境详情失败，无法验证部署状态'),
-        theme: 'error',
-      });
-      return;
-    }
-    if (envDetail?.appDeployStatuses?.length) {
-      deployedApps.value = envDetail.appDeployStatuses;
-      showDeployedWarning.value = true;
-      return;
-    }
-    isShowDeleteEnvDialog.value = true;
+  function clampPage() {
+    pagination.value.current = Math.max(
+      1,
+      Math.min(pagination.value.current, Math.ceil(tableDataMatchSearch.value.length / pagination.value.limit)),
+    );
   }
 
-  // 更新环境详情后，同步详情抽屉数据并重新获取列表
-  async function handleUpdate(row: EnvOutput) {
-    curRow.value = row;
-    await handleGetEnvList();
+  function handleScroll(event: VxeTableDefines.ScrollEventParams) {
+    if (restoring) return;
+    scrollTop = event.scrollTop;
+    scrollLeft = event.scrollLeft;
   }
+
+  function saveListState() {
+    if (restoring) return;
+    listStateStore.save(listSpace, {
+      search: searchValue.value,
+      sortField: curEnvOption.value,
+      sortOrder: sortOrder.value,
+      current: pagination.value.current,
+      limit: pagination.value.limit,
+      scrollTop,
+      scrollLeft,
+    });
+  }
+  onBeforeRouteLeave(saveListState);
+  onBeforeUnmount(() => {
+    saveListState();
+    disposed = true;
+  });
 
   watch(searchValue, () => {
-    pagination.value.current = 1;
+    if (!restoring) pagination.value.current = 1;
   });
 
   // 搜索（防抖）
@@ -600,14 +545,38 @@
     pagination.value.count = newValue?.length || 0;
   });
 
-  onBeforeMount(async () => {
-    await handleGetEnvList();
-    curRow.value = envList.value.find(item => item.name === router.currentRoute.value.query?.active);
-    if (router.currentRoute.value.query?.active && curRow.value) {
-      nextTick(() => {
-        envDetailRef.value?.show();
-      });
+  // Skeleton 动画结束后表格才挂载；在真实表格可用时恢复滚动。
+  watch(
+    [envTableRef, isLoading],
+    async ([table, loading]) => {
+      if (!table || loading || !restoring) return;
+      await nextTick();
+      if (disposed) return;
+      await table.getVxeTableInstance().scrollTo(scrollLeft, scrollTop);
+      restoring = false;
+    },
+    { flush: 'post' },
+  );
+
+  async function resolveLegacyDetail() {
+    if (!listLoaded || isLoading.value || disposed) return;
+    const { active, activeTab, ...restQuery } = route.query;
+    if (typeof active !== 'string' || !active || curExceptionType.value === 'error') return;
+    const env = envList.value.find(item => item.name === active);
+    if (env?.id) {
+      await router.replace(envDetailLocation(env.id, typeof activeTab === 'string' ? activeTab : undefined, restQuery));
+    } else {
+      Message({ message: t('环境不存在或已被删除'), theme: 'warning' });
+      await router.replace({ query: restQuery });
     }
+  }
+  watch(() => [route.query.active, route.query.activeTab], resolveLegacyDetail);
+
+  onMounted(async () => {
+    if (savedState) searchValue.value = savedState.search;
+    await handleGetEnvList();
+    if (disposed) return;
+    clampPage();
   });
 </script>
 <style lang="postcss" scoped>
@@ -617,11 +586,12 @@
     }
 
     .row--current .env-normal.env-tag-development {
-      background-color: #cddffe !important;
+      background-color: var(--bkms-bg-active-hover) !important;
     }
   }
+
   .env-normal {
-    color: #63656e;
-    background-color: #f0f1f5;
+    color: var(--bkms-text-body);
+    background-color: var(--bkms-neutral-6);
   }
 </style>

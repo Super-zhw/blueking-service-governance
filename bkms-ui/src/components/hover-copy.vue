@@ -19,19 +19,30 @@
 <template>
   <div class="w-full flex items-center gap-[4px] content-hover">
     <div
-      v-bk-tooltips="{ content: tooltip, disabled: !tooltip }"
+      v-bk-tooltips="{ content: tooltip, disabled: disableOverflowTooltip || !tooltip }"
       class="max-w-[calc(100%-20px)]"
-      :class="{ 'border-b border-dashed border-[#979ba5] cursor-pointer': tooltip }"
+      :class="{
+        'border-b border-dashed border-b-bkms-neutral-3 cursor-pointer': tooltip && !disableOverflowTooltip,
+      }"
     >
-      <OverflowTitle :type="tooltip ? undefined : 'tips'">
+      <div
+        v-if="disableOverflowTooltip"
+        class="text-ov"
+      >
+        {{ text || emptyPlaceholder }}
+      </div>
+      <OverflowTitle
+        v-else
+        :type="tooltip ? undefined : 'tips'"
+      >
         {{ text || emptyPlaceholder }}
       </OverflowTitle>
     </div>
     <slot />
     <Copy
       v-if="copyValue"
-      class="cursor-pointer content-item hover:text-[#3A84FF]"
-      fill="#3a84ff"
+      class="cursor-pointer content-item hover:bkms-text-brand"
+      fill="var(--bkms-brand-2)"
       height="16"
       :title="$t('复制')"
       width="16"
@@ -46,6 +57,8 @@
   import { copyText } from '~/common/util';
   interface IProps {
     copyValue: string;
+    /** 由外层统一处理 tooltip 时，关闭当前文本自身的提示。 */
+    disableOverflowTooltip?: boolean;
     emptyPlaceholder?: string;
     text: number | string;
     tooltip?: string;
@@ -53,5 +66,6 @@
 
   withDefaults(defineProps<IProps>(), {
     emptyPlaceholder: '--',
+    disableOverflowTooltip: false,
   });
 </script>

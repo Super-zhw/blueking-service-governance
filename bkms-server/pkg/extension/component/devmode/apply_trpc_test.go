@@ -26,7 +26,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
+	devmodecap "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime/capability/devmode"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/component/devmode"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/workload/defaults"
 )
@@ -81,10 +81,9 @@ var _ = Describe("PatchGameDeployment TRPC", func() {
 			validConfig = &devmode.Config{
 				Enabled:        true,
 				EnvType:        devmode.EnvTypeDevelopment,
-				AppType:        bkmsapp.AppTypeTRPC,
+				Props:          trpcProps(),
 				AppName:        "test-app",
 				StartupCommand: "./test-app",
-				TrpcBinaryPath: "/usr/local/trpc/bin",
 			}
 		})
 
@@ -123,10 +122,8 @@ var _ = Describe("PatchGameDeployment TRPC", func() {
 			config := &devmode.Config{
 				Enabled:        true,
 				EnvType:        devmode.EnvTypeDevelopment,
-				AppType:        bkmsapp.AppTypeTRPC,
+				Props:          trpcProps(),
 				AppName:        "my-service",
-				TrpcBinaryPath: "/usr/local/trpc/bin",
-				WorkPath:       "/data/bkms/dev-mode/trpc",
 				StartupCommand: "./my-service --config=/etc/config.yaml",
 			}
 
@@ -162,7 +159,7 @@ var _ = Describe("PatchGameDeployment TRPC", func() {
 			for _, m := range mainContainer.VolumeMounts {
 				if m.Name == devmode.ConfigMapResourceName("my-service") {
 					mountFound = true
-					Expect(m.MountPath).To(Equal(devmode.TrpcMountPath))
+					Expect(m.MountPath).To(Equal(devmodecap.TrpcMountPath))
 					break
 				}
 			}
@@ -177,9 +174,8 @@ var _ = Describe("PatchGameDeployment TRPC", func() {
 			config := &devmode.Config{
 				Enabled:        true,
 				EnvType:        devmode.EnvTypeStaging,
-				AppType:        bkmsapp.AppTypeTRPC,
+				Props:          trpcProps(),
 				AppName:        "my-service",
-				TrpcBinaryPath: "/usr/local/trpc/bin",
 				StartupCommand: "./my-service --config=/etc/config.yaml",
 			}
 
@@ -209,10 +205,9 @@ var _ = Describe("PatchGameDeployment TRPC", func() {
 			config := &devmode.Config{
 				Enabled:        true,
 				EnvType:        devmode.EnvTypeDevelopment,
-				AppType:        bkmsapp.AppTypeTRPC,
+				Props:          trpcProps(),
 				AppName:        "my-service",
 				StartupCommand: "./my-service",
-				TrpcBinaryPath: "/usr/local/trpc/bin",
 			}
 
 			result, _, err := devmode.PatchGameDeployment(baseGD, config)

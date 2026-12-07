@@ -19,16 +19,18 @@
 package handler
 
 import (
-	"errors"
-
 	"github.com/gin-gonic/gin"
+	"github.com/pkg/errors"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app/serializer"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/component"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/audit"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/perm"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appmodel"
 )
 
@@ -63,34 +65,39 @@ func (h *Handler) CreateAppComponent(c *gin.Context) {
 
 	newComp := input.ToModel()
 	if newComp.RefWorkspaceCompName != "" {
-		if _, err = h.registry.WorkspaceCompsStore.GetByName(ctx, app.WorkspaceID, newComp.RefWorkspaceCompName); err != nil {
-			bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get workspace component"))
+		if _, err = store.Of(h.registry.DB, workspace.ComponentMeta).
+			Get(ctx, workspace.ComponentByName(app.WorkspaceID, newComp.RefWorkspaceCompName)); err != nil {
+			bkerrs.AbortWithErr(c, errors.Wrap(err, "get workspace component"))
 			return
 		}
 	} else {
-		def, iErr := h.registry.ComponentDefStore.Get(ctx, newComp.Type, newComp.Version)
+		def, iErr := store.Of(h.registry.DB, component.ComponentDefMeta).
+			Get(ctx, component.ByNameVersion(newComp.Type, newComp.Version),
+				component.UsableInWorkspace(app.WorkspaceID),
+				store.TenantWithPlatform(component.BuiltinShared()))
 		if iErr != nil {
-			bkerrs.AbortWithErr(c, bkerrs.Wrap(iErr, bkerrs.ErrCodeInternalServerError, "get component def"))
+			// 定义不存在或在该空间不可用时，由错误出口按 store 类别返回 404
+			bkerrs.AbortWithErr(c, errors.Wrapf(
+				iErr, "get component def %s:%s usable in workspace %s", newComp.Type, newComp.Version, app.WorkspaceID,
+			))
 			return
 		}
 		newComp.Type = def.Name
 		newComp.Version = def.Version
 	}
 
-	if err = h.registry.AppModelStore.AddComponent(ctx, app.ID, newComp); err != nil {
-		if errors.Is(err, appmodel.ErrAppModelNotFound) {
-			bkerrs.AbortWithErr(c, bkerrs.Errorf(bkerrs.ErrCodeNotFound, "app(%s) model not found", app.Name))
-			return
-		}
-		if errors.Is(err, appmodel.ErrComponentNameExists) {
-			bkerrs.AbortWithErr(c, bkerrs.Errorf(
-				bkerrs.ErrCodeInvalidRequest, "component name(%s) already exists in app(%s)", newComp.Name, app.Name,
-			))
-			return
-		}
+	if err = appmodel.AddComponent(ctx, h.registry.DB, app.ID, newComp); err != nil {
 		bkerrs.AbortWithErr(
 			c,
-			bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "add component to app(%s) model", app.Name),
+			bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "add component to app %s model", app.Name),
+			appModelNotFoundRule(app.Name),
+			bkerrs.WhenIs(
+				appmodel.ErrComponentNameExists,
+				bkerrs.ErrCodeInvalidRequest,
+				i18n.Msg("component name %s already exists in app %s"),
+				newComp.Name,
+				app.Name,
+			),
 		)
 		return
 	}
@@ -141,13 +148,9 @@ func (h *Handler) PatchAppComponent(c *gin.Context) {
 		return
 	}
 
-	appModel, err := h.registry.AppModelStore.GetAppModel(ctx, app.ID)
+	appModel, err := store.Of(h.registry.DB, appmodel.AppModelMeta).Get(ctx, appmodel.ByApp(app.ID))
 	if err != nil {
-		if errors.Is(err, appmodel.ErrAppModelNotFound) {
-			bkerrs.AbortWithErr(c, bkerrs.Errorf(bkerrs.ErrCodeNotFound, "app(%s) model not found", app.Name))
-			return
-		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "get app(%s) model", app.Name))
+		bkerrs.AbortWithErr(c, errors.Wrapf(err, "get app %s model", app.Name))
 		return
 	}
 
@@ -160,40 +163,41 @@ func (h *Handler) PatchAppComponent(c *gin.Context) {
 	}
 	if targetComp == nil {
 		bkerrs.AbortWithErr(c, bkerrs.Errorf(
-			bkerrs.ErrCodeNotFound, "component(%s) not found in app(%s)", uriInput.CompName, app.Name,
+			bkerrs.ErrCodeNotFound,
+			i18n.Msg("component %s not found in app %s"),
+			uriInput.CompName,
+			app.Name,
 		))
 		return
 	}
 	if targetComp.RefWorkspaceCompName != "" {
 		bkerrs.AbortWithErr(c, bkerrs.Errorf(
 			bkerrs.ErrCodeInvalidRequest,
-			"component(%s) is a reference component, cannot update",
+			i18n.Msg("component %s references a workspace component and cannot be updated"),
 			uriInput.CompName,
 		))
 		return
 	}
 
 	updateData := input.ToModel()
-	if err = h.registry.AppModelStore.UpdateComponent(ctx, app.ID, uriInput.CompName, updateData); err != nil {
-		if errors.Is(err, appmodel.ErrAppModelNotFound) {
-			bkerrs.AbortWithErr(c, bkerrs.Errorf(bkerrs.ErrCodeNotFound, "app(%s) model not found", app.Name))
-			return
-		}
-		if errors.Is(err, appmodel.ErrComponentNotFound) {
-			bkerrs.AbortWithErr(c, bkerrs.Errorf(
-				bkerrs.ErrCodeNotFound, "component(%s) not found in app(%s)", uriInput.CompName, app.Name,
-			))
-			return
-		}
-		if errors.Is(err, appmodel.ErrComponentNameExists) {
-			bkerrs.AbortWithErr(c, bkerrs.Errorf(
-				bkerrs.ErrCodeInvalidRequest, "component name already exists in app(%s)", app.Name,
-			))
-			return
-		}
+	if err = appmodel.UpdateComponent(ctx, h.registry.DB, app.ID, uriInput.CompName, updateData); err != nil {
 		bkerrs.AbortWithErr(
 			c,
-			bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "update component in app(%s) model", app.Name),
+			bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "update component in app %s model", app.Name),
+			appModelNotFoundRule(app.Name),
+			bkerrs.WhenIs(
+				appmodel.ErrComponentNotFound,
+				bkerrs.ErrCodeNotFound,
+				i18n.Msg("component %s not found in app %s"),
+				uriInput.CompName,
+				app.Name,
+			),
+			bkerrs.WhenIs(
+				appmodel.ErrComponentNameExists,
+				bkerrs.ErrCodeInvalidRequest,
+				i18n.Msg("component name already exists in app %s"),
+				app.Name,
+			),
 		)
 		return
 	}
@@ -240,18 +244,16 @@ func (h *Handler) DeleteAppComponent(c *gin.Context) {
 		return
 	}
 
-	if err = h.registry.AppModelStore.RemoveComponent(ctx, app.ID, uriInput.CompName); err != nil {
-		if errors.Is(err, appmodel.ErrAppModelNotFound) {
-			bkerrs.AbortWithErr(c, bkerrs.Errorf(bkerrs.ErrCodeNotFound, "app(%s) model not found", app.Name))
-			return
-		}
+	if err = appmodel.RemoveComponent(ctx, h.registry.DB, app.ID, uriInput.CompName); err != nil {
+		// 组件已不存在时删除视为成功，保持接口幂等
 		if errors.Is(err, appmodel.ErrComponentNotFound) {
 			ginutils.OK(c, serializer.EmptyOutput{})
 			return
 		}
 		bkerrs.AbortWithErr(
 			c,
-			bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "remove component from app(%s) model", app.Name),
+			bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "remove component from app %s model", app.Name),
+			appModelNotFoundRule(app.Name),
 		)
 		return
 	}
@@ -268,4 +270,13 @@ func (h *Handler) DeleteAppComponent(c *gin.Context) {
 	)
 
 	ginutils.OK(c, serializer.EmptyOutput{})
+}
+
+func appModelNotFoundRule(appName string) bkerrs.Rule {
+	return bkerrs.WhenIs(
+		appmodel.ErrAppModelNotFound,
+		bkerrs.ErrCodeNotFound,
+		i18n.Msg("app %s model not found"),
+		appName,
+	)
 }

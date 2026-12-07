@@ -36,6 +36,13 @@ export interface DeleteWorkspaceRequest {
   workspaceID: string;
 }
 
+export interface GetWorkspaceImageRegistryCredentialRequest {
+  /**
+   * 工作空间 ID
+   */
+  workspaceID: string;
+}
+
 export type UpdateWorkspaceInfoRequest = UpdateWorkspaceInfoInput & {
   /**
    * 工作空间 ID
@@ -95,9 +102,9 @@ export interface CreateWorkspaceInput {
    */
   bkCCBizID?: number;
   /**
-   * 蓝盾项目 ID;
-   * 创建时，新建容器项目，无需填写
-   * 创建时，绑定已有容器项目，必填.
+   * 蓝盾项目 ID / 绑定容器项目时的 BCS 项目 code。
+   * 创建时，新建容器项目，无需填写。
+   * 创建时，绑定已有容器项目，必填。
    */
   bkCIProjectID?: string;
   /**
@@ -135,6 +142,10 @@ export interface GetWorkspaceOutput {
 }
 
 export interface EmptyOutput {
+}
+
+export interface GetWorkspaceImageRegistryCredentialOutput {
+  data?: ImageRegistryCredentialOutputObj;
 }
 
 export interface UpdateWorkspaceInfoInput {
@@ -187,6 +198,21 @@ export interface RoleMemberGroupOutputObj {
    * 用户组 ID
    */
   userGroupID?: string;
+}
+
+export interface ImageRegistryCredentialOutputObj {
+  /**
+   * 镜像仓库密码
+   */
+  password?: string;
+  /**
+   * 镜像仓库地址
+   */
+  registry?: string;
+  /**
+   * 镜像仓库用户名
+   */
+  username?: string;
 }
 
 export interface WorkspaceDetailOutputObj {
@@ -246,6 +272,14 @@ export interface BkSystemsOutputObj {
    */
   bkBCSProjectID?: string;
   /**
+   * BSCP 项目 ID
+   */
+  bkBSCPProjectID?: string;
+  /**
+   * BSCP 项目 Key（如 BK-BSCP-00012）
+   */
+  bkBSCPProjectKey?: string;
+  /**
    * bkcc 业务 ID
    */
   bkCCBizID?: string;
@@ -270,6 +304,10 @@ export interface BkSystemsOutputObj {
    */
   bkRepoProjectID?: string;
   /**
+   * BSCP Credential ID
+   */
+  bscpCredentialID?: string;
+  /**
    * 是否绑定已有蓝盾项目
    */
   isBoundExistedBKCIProject?: boolean;
@@ -289,9 +327,9 @@ export interface BkSystemsOutputObj {
 
 export interface ImageRegistryOutputObj {
   /**
-   * 镜像仓库密码
+   * 当前用户能否查看凭据（需要空间编辑权限）
    */
-  password?: string;
+  credentialViewable?: boolean;
   /**
    * 镜像仓库地址
    */
@@ -359,11 +397,15 @@ export interface AppInfoOutputObj {
    */
   displayName?: string;
   /**
+   * 应用框架（trpc/taf/blank）；Helm/Agones 为空
+   */
+  framework?: string;
+  /**
    * 应用 ID
    */
   id?: string;
   /**
-   * 应用使用的编程语言（如 go、cpp），仅 trpc 类型应用有值
+   * 应用使用的编程语言（如 go、cpp）
    */
   language?: string;
   /**

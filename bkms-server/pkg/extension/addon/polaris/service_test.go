@@ -21,84 +21,78 @@ package polaris_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
+	"github.com/TencentBlueKing/gopkg/stringx"
 	"github.com/bytedance/mockey"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/samber/lo"
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/testutil"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/testutil/dbfactory"
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env"
 	bkmsenv "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris/accesspoint"
+	polarisapierrs "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris/apierrs"
 	polarisenvvars "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris/envvars"
 	depenvvars "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/depservice/envvars"
-	depsvcmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/depservice/model"
+	polarisprovider "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/depservice/provider/polaris"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appmodel"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/envvars"
 )
 
 var _ = Describe("PolarisConfigService", func() {
 	var (
-		ctx               context.Context
-		diApp             *fxtest.App
-		appStore          bkmsapp.ApplicationStore
-		envStore          bkmsenv.EnvironmentStore
-		envService        *env.EnvService
-		store             polaris.PolarisConfigStore
-		appModelStore     appmodel.AppModelStore
-		scopedEnvVarStore envvars.ScopedEnvVarStore
-		appDepsVarReader  *depenvvars.Reader
-		polarisVarReader  *polarisenvvars.Reader
-		depSvcStore       depsvcmodel.ServiceStore
-		depSvcInstStore   depsvcmodel.ServiceInstanceStore
-		envStateManager   *polaris.PolarisEnvStateManager
-		service           *polaris.PolarisConfigService
-		app               *bkmsapp.Application
-		environment       *bkmsenv.Environment
-		otherEnvironment  *bkmsenv.Environment
+		ctx              context.Context
+		diApp            *fxtest.App
+		appStore         *bkmsapp.ApplicationStore
+		envService       *env.EnvService
+		configStore      *polaris.ConfigStore
+		db               *mongo.Database
+		appDepsVarReader *depenvvars.Reader
+		polarisVarReader *polarisenvvars.Reader
+		envStateManager  *polaris.PolarisEnvStateManager
+		service          *polaris.PolarisConfigService
+		app              *bkmsapp.Application
+		environment      *bkmsenv.Environment
+		otherEnvironment *bkmsenv.Environment
 	)
 
 	BeforeEach(func() {
-		ctx = context.Background()
+		ctx = testutil.NewDefaultTenantContext()
+		appStore = testutil.NewStore(GinkgoT(), bkmsapp.AppMeta)
 		diApp = fxtest.New(
 			GinkgoT(),
-			bkmsapp.FxModule,
 			env.FxModule,
-			appmodel.FxModule,
 			envvars.FxModule,
-			depsvcmodel.FxModule,
 			depenvvars.FxModule,
 			polaris.FxModule,
 			polarisenvvars.FxModule,
 			fx.Populate(
-				&appStore,
-				&envStore,
 				&envService,
-				&store,
-				&appModelStore,
-				&scopedEnvVarStore,
 				&appDepsVarReader,
 				&polarisVarReader,
-				&depSvcStore,
-				&depSvcInstStore,
 				&envStateManager,
 			),
 		)
 		diApp.RequireStart()
+		db = testutil.NewDB(GinkgoT())
+		configStore = store.Of(db, polaris.ConfigMeta)
 
 		service = polaris.NewPolarisConfigService(
-			store,
-			polaris.NewPolarisPlatformManager(depSvcStore, depSvcInstStore, store),
+			db,
+			polaris.NewPolarisPlatformManager(db),
 			envStateManager,
-			envStore,
-			appModelStore,
-			envvars.NewUnifiedEnvVarsReader(scopedEnvVarStore, appDepsVarReader, polarisVarReader),
+			envvars.NewUnifiedEnvVarsReader(db, appDepsVarReader, polarisVarReader),
 			nil,
 		)
 		app = dbfactory.Application(ctx, appStore)
@@ -107,7 +101,7 @@ var _ = Describe("PolarisConfigService", func() {
 	})
 
 	AfterEach(func() {
-		_ = store.DeleteByApp(ctx, app.ID)
+		_, _ = configStore.DeleteMany(ctx, polaris.ByApp(app.ID))
 		diApp.RequireStop()
 	})
 
@@ -117,13 +111,13 @@ var _ = Describe("PolarisConfigService", func() {
 				AppID: app.ID,
 				Name:  "cfg-create",
 				Properties: polaris.Properties{
-					InstanceKey: "k1", PolarisToken: "t1", ServicePort: 8080,
+					InstanceKey: "k1", PolarisNamespace: "Test", PolarisToken: "t1", ServicePort: 8080,
 				},
 				ScopeEnvNames: []string{environment.Name, otherEnvironment.Name, environment.Name},
 			}
 			Expect(service.Create(ctx, app, config, false)).To(Succeed())
 
-			stored, err := store.Get(ctx, app.ID, config.Name)
+			stored, err := configStore.Get(ctx, polaris.ByName(app.ID, config.Name))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(stored.EnvStates).To(BeEmpty())
 			Expect(stored.GetEnvState(environment.Name).AppliedFields).To(BeNil())
@@ -139,15 +133,45 @@ var _ = Describe("PolarisConfigService", func() {
 				AppID: app.ID,
 				Name:  "cfg-empty-scope",
 				Properties: polaris.Properties{
-					InstanceKey: "k1", PolarisToken: "t1", ServicePort: 8080,
+					InstanceKey: "k1", PolarisNamespace: "Test", PolarisToken: "t1", ServicePort: 8080,
 				},
 			}
 			Expect(service.Create(ctx, app, config, false)).To(Succeed())
 
-			stored, err := store.Get(ctx, app.ID, config.Name)
+			stored, err := configStore.Get(ctx, polaris.ByName(app.ID, config.Name))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(stored.EnvStates).To(BeEmpty())
 			Expect(stored.EnvWeights).To(BeEmpty())
+		})
+
+		It("should ignore the weight factor when importing", func() {
+			mockey.PatchConvey("import polaris with weight factor", GinkgoT(), func() {
+				mockey.Mock((*polaris.PolarisPlatformManager).UpdateImportedService).To(func(
+					*polaris.PolarisPlatformManager,
+					context.Context,
+					*accesspoint.AccessPoint,
+					string, string, string,
+					*polaris.UpdateServiceParams,
+				) error {
+					Fail("importing a config should not write polaris")
+					return nil
+				}).Build()
+
+				config := &polaris.PolarisConfig{
+					AppID: app.ID,
+					Properties: polaris.Properties{
+						InstanceKey: "imported", PolarisName: "imported-service",
+						PolarisNamespace: "Test", PolarisToken: "imported-token",
+						ServicePort: 8080, EnableWeightFactor: true,
+					},
+				}
+				Expect(service.Create(ctx, app, config, false)).To(Succeed())
+
+				stored, err := configStore.Get(ctx, polaris.ByName(app.ID, config.Name))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(stored.EnableWeightFactor).To(BeFalse())
+				Expect(stored.DepSvcInstID.IsZero()).To(BeTrue())
+			})
 		})
 
 		It("should create and link a managed Polaris service", func() {
@@ -177,7 +201,7 @@ var _ = Describe("PolarisConfigService", func() {
 				}
 				Expect(service.Create(ctx, app, config, true)).To(Succeed())
 
-				stored, err := store.Get(ctx, app.ID, config.Name)
+				stored, err := configStore.Get(ctx, polaris.ByName(app.ID, config.Name))
 				Expect(err).NotTo(HaveOccurred())
 				Expect(stored.DepSvcInstID).To(Equal(serviceInstanceID))
 				Expect(stored.PolarisToken).To(Equal("managed-token"))
@@ -187,10 +211,210 @@ var _ = Describe("PolarisConfigService", func() {
 		})
 	})
 
+	Describe("Service name length in scope envs", func() {
+		var sharedEnv *bkmsenv.Environment
+
+		BeforeEach(func() {
+			// 30 + "-" + 13 位配置名 + "-polaris-service" = 60，带 "fab12-" 前缀后为 66
+			app.Name = strings.Repeat("a", 30)
+			sharedEnv = &bkmsenv.Environment{
+				Name:        "feat-" + stringx.Random(6),
+				WorkspaceID: app.WorkspaceID,
+				Kind:        bkmsenv.EnvironmentKindFeature,
+				OwnerAppID:  app.ID,
+				SourceEnvID: environment.ID,
+				NsSharing:   bkmsenv.NsSharing{ResPrefix: "fab12"},
+				Cluster:     environment.Cluster,
+			}
+			Expect(envService.Create(ctx, sharedEnv)).To(Succeed())
+		})
+
+		newConfig := func(scopeEnvNames ...string) *polaris.PolarisConfig {
+			return &polaris.PolarisConfig{
+				AppID: app.ID,
+				Properties: polaris.Properties{
+					InstanceKey: "k1", PolarisName: "svc", PolarisNamespace: "Test",
+					PolarisToken: "t1", ServicePort: 8080, Operator: "owner",
+				},
+				ScopeEnvNames: scopeEnvNames,
+			}
+		}
+
+		It("accepts names that fit in the source env", func() {
+			Expect(service.Create(ctx, app, newConfig(environment.Name), false)).To(Succeed())
+		})
+
+		It("rejects names too long even in a standard env", func() {
+			app.Name = strings.Repeat("a", 34)
+			err := service.Create(ctx, app, newConfig(environment.Name), false)
+			Expect(errors.Is(err, polaris.ErrInvalidResourceName)).To(BeTrue())
+			var nameErr *polaris.InvalidResourceNameError
+			Expect(errors.As(err, &nameErr)).To(BeTrue())
+			Expect(nameErr.EnvName).To(Equal(environment.Name))
+			Expect(nameErr.Name).To(ContainSubstring(app.Name))
+		})
+
+		It("rejects creating a config before creating the polaris service", func() {
+			mockey.PatchConvey("reject too long name", GinkgoT(), func() {
+				createSvc := mockey.Mock((*polaris.PolarisPlatformManager).CreateService).Return(
+					&polaris.CreatePolarisServiceResult{}, nil,
+				).Build()
+
+				err := service.Create(ctx, app, newConfig(environment.Name, sharedEnv.Name), true)
+				Expect(errors.Is(err, polaris.ErrInvalidResourceName)).To(BeTrue())
+				Expect(createSvc.Times()).To(BeZero())
+				Expect(configStore.List(ctx, polaris.ByApp(app.ID))).To(BeEmpty())
+			})
+		})
+
+		It("rejects adding the env to the scope of an existing config", func() {
+			config := newConfig(environment.Name)
+			Expect(service.Create(ctx, app, config, false)).To(Succeed())
+
+			_, err := service.Update(ctx, app, config, &polaris.ConfigUpdateData{
+				ScopeEnvNames: []string{environment.Name, sharedEnv.Name},
+			})
+			Expect(errors.Is(err, polaris.ErrInvalidResourceName)).To(BeTrue())
+
+			stored, getErr := configStore.Get(ctx, polaris.ByName(app.ID, config.Name))
+			Expect(getErr).NotTo(HaveOccurred())
+			Expect(stored.ScopeEnvNames).To(Equal([]string{environment.Name}))
+		})
+	})
+
+	Describe("GetImportedService", func() {
+		It("should return the online weight factor after token verification succeeds", func() {
+			mockey.PatchConvey("describe imported polaris", GinkgoT(), func() {
+				mockey.Mock((*polaris.PolarisPlatformManager).GetImportedService).To(func(
+					_ *polaris.PolarisPlatformManager,
+					_ context.Context,
+					ap *accesspoint.AccessPoint,
+					name, namespace, token string,
+				) (*polaris.RemotePolarisService, error) {
+					Expect(ap.ID).To(Equal(accesspoint.PlatformID))
+					Expect(name).To(Equal("imported-service"))
+					Expect(namespace).To(Equal("Test"))
+					Expect(token).To(Equal("imported-token"))
+					return &polaris.RemotePolarisService{
+						Name:               "imported-service",
+						Namespace:          "Test",
+						Owners:             "alice",
+						EnableWeightFactor: true,
+						Metadata: map[string]string{
+							"internal-enable-dynamic-weight": "true",
+						},
+					}, nil
+				}).Build()
+
+				info, err := service.GetImportedService(ctx, app, "", "imported-service", "Test", "imported-token")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(info.EnableWeightFactor).To(BeTrue())
+				Expect(info.Name).To(Equal("imported-service"))
+				Expect(info.Owners).To(Equal("alice"))
+			})
+		})
+
+		It("should return an error when the polaris token is rejected", func() {
+			mockey.PatchConvey("imported polaris token rejected", GinkgoT(), func() {
+				mockey.Mock((*polaris.PolarisPlatformManager).GetImportedService).Return(
+					nil, errors.New("verify polaris token: polaris api error: invalid token"),
+				).Build()
+
+				_, err := service.GetImportedService(ctx, app, "", "imported-service", "Test", "bad-token")
+				Expect(err).To(MatchError(ContainSubstring("invalid token")))
+			})
+		})
+
+		It("should require the service token on the platform access point", func() {
+			_, err := service.GetImportedService(ctx, app, "", "imported-service", "Test", "")
+			Expect(err).To(MatchError(polaris.ErrServiceTokenRequired))
+			Expect(polarisapierrs.ClientRules(err)).NotTo(BeNil())
+		})
+
+		It("should reject a namespace outside the fixed list on the platform access point", func() {
+			_, err := service.GetImportedService(ctx, app, "", "imported-service", "Unknown", "token")
+			Expect(errors.Is(err, polaris.ErrInvalidNamespace)).To(BeTrue())
+		})
+	})
+
+	Describe("UpdateImportedPolaris", func() {
+		It("should write the weight factor to polaris", func() {
+			mockey.PatchConvey("switch imported weight factor on", GinkgoT(), func() {
+				mockey.Mock((*polaris.PolarisPlatformManager).UpdateImportedService).To(func(
+					_ *polaris.PolarisPlatformManager,
+					_ context.Context,
+					ap *accesspoint.AccessPoint,
+					name, namespace, token string,
+					params *polaris.UpdateServiceParams,
+				) error {
+					Expect(ap.ID).To(Equal(accesspoint.PlatformID))
+					Expect(name).To(Equal("shared-service"))
+					Expect(namespace).To(Equal("Test"))
+					Expect(token).To(Equal("imported-token"))
+					Expect(params.Owners).To(BeNil())
+					Expect(*params.EnableWeightFactor).To(BeTrue())
+					return nil
+				}).Build()
+
+				Expect(service.UpdateImportedPolaris(
+					ctx, app, "", "shared-service", "Test", "imported-token", true,
+				)).To(Succeed())
+			})
+		})
+
+		It("should return the polaris error when the token is rejected", func() {
+			mockey.PatchConvey("switch imported weight factor with bad token", GinkgoT(), func() {
+				mockey.Mock((*polaris.PolarisPlatformManager).UpdateImportedService).
+					Return(polarisprovider.ErrUnauthorized).Build()
+
+				err := service.UpdateImportedPolaris(
+					ctx, app, "", "imported-service", "Test", "bad-token", true,
+				)
+				Expect(err).To(MatchError(polarisprovider.ErrUnauthorized))
+			})
+		})
+	})
+
+	Describe("GetRemoteServices", func() {
+		It("should read each polaris service once and leave a nil when the read fails", func() {
+			mockey.PatchConvey("get remote polaris services", GinkgoT(), func() {
+				calls := 0
+				mockey.Mock((*polaris.PolarisPlatformManager).GetService).To(func(
+					_ *polaris.PolarisPlatformManager,
+					_ context.Context,
+					_ *accesspoint.AccessPoint,
+					name, namespace string,
+				) (*polaris.RemotePolarisService, error) {
+					calls++
+					if name == "missing" {
+						return nil, errors.New("polaris unavailable")
+					}
+					Expect(namespace).To(Equal("Test"))
+					Expect(name).To(Equal("shared"))
+					return &polaris.RemotePolarisService{EnableWeightFactor: true}, nil
+				}).Build()
+
+				shared := newTestConfig(app.ID, "cfg-shared-a", nil, nil)
+				shared.PolarisName = "shared"
+				other := newTestConfig(app.ID, "cfg-shared-b", nil, nil)
+				other.PolarisName = "shared"
+				missing := newTestConfig(app.ID, "cfg-missing", nil, nil)
+				missing.PolarisName = "missing"
+
+				services := service.GetRemoteServices(ctx, app, []*polaris.PolarisConfig{shared, other, missing})
+				Expect(calls).To(Equal(2))
+				Expect(services["cfg-shared-a"].EnableWeightFactor).To(BeTrue())
+				Expect(services["cfg-shared-b"]).To(BeIdenticalTo(services["cfg-shared-a"]))
+				Expect(services).To(HaveKey("cfg-missing"))
+				Expect(services["cfg-missing"]).To(BeNil())
+			})
+		})
+	})
+
 	Describe("Update", func() {
 		It("should wait for deploy before creating a state for a newly scoped environment", func() {
 			config := newTestConfig(app.ID, "cfg-update", nil, nil)
-			Expect(store.Create(ctx, config)).To(Succeed())
+			Expect(configStore.Create(ctx, config)).To(Succeed())
 
 			updated, err := service.Update(ctx, app, config, &polaris.ConfigUpdateData{
 				ScopeEnvNames: []string{environment.Name},
@@ -204,13 +428,13 @@ var _ = Describe("PolarisConfigService", func() {
 			config := newTestConfig(app.ID, "cfg-operator-empty", nil, nil)
 			config.DepSvcInstID = bson.NewObjectID()
 			config.Operator = "zhangsan"
-			Expect(store.Create(ctx, config)).To(Succeed())
+			Expect(configStore.Create(ctx, config)).To(Succeed())
 
 			empty := ""
 			_, err := service.Update(ctx, app, config, &polaris.ConfigUpdateData{Operator: &empty})
 			Expect(err).To(MatchError(polaris.ErrOperatorEmpty))
 
-			stored, getErr := store.Get(ctx, app.ID, config.Name)
+			stored, getErr := configStore.Get(ctx, polaris.ByName(app.ID, config.Name))
 			Expect(getErr).NotTo(HaveOccurred())
 			Expect(stored.Operator).To(Equal("zhangsan"))
 		})
@@ -218,15 +442,70 @@ var _ = Describe("PolarisConfigService", func() {
 		It("should reject operator updates for imported polaris services", func() {
 			config := newTestConfig(app.ID, "cfg-operator-imported", nil, nil)
 			config.Operator = "zhangsan"
-			Expect(store.Create(ctx, config)).To(Succeed())
+			Expect(configStore.Create(ctx, config)).To(Succeed())
 
 			operator := "lisi"
 			_, err := service.Update(ctx, app, config, &polaris.ConfigUpdateData{Operator: &operator})
 			Expect(err).To(MatchError(polaris.ErrNotManaged))
 
-			stored, getErr := store.Get(ctx, app.ID, config.Name)
+			stored, getErr := configStore.Get(ctx, polaris.ByName(app.ID, config.Name))
 			Expect(getErr).NotTo(HaveOccurred())
 			Expect(stored.Operator).To(Equal("zhangsan"))
+		})
+
+		It("should write polaris when an imported config sets the weight factor", func() {
+			mockey.PatchConvey("patch imported polaris weight factor", GinkgoT(), func() {
+				config := newTestConfig(app.ID, "cfg-weight-factor-imported", nil, nil)
+				config.EnableWeightFactor = true
+				Expect(configStore.Create(ctx, config)).To(Succeed())
+
+				enabled := true
+				mockey.Mock((*polaris.PolarisPlatformManager).UpdateImportedService).To(func(
+					_ *polaris.PolarisPlatformManager,
+					_ context.Context,
+					_ *accesspoint.AccessPoint,
+					name, namespace, token string,
+					params *polaris.UpdateServiceParams,
+				) error {
+					Expect(name).To(Equal(config.PolarisName))
+					Expect(namespace).To(Equal(config.PolarisNamespace))
+					Expect(token).To(Equal(config.PolarisToken))
+					Expect(params.Owners).To(BeNil())
+					Expect(*params.EnableWeightFactor).To(BeTrue())
+					return nil
+				}).Build()
+
+				updated, err := service.Update(ctx, app, config, &polaris.ConfigUpdateData{
+					EnableWeightFactor: &enabled,
+				})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(updated.EnableWeightFactor).To(BeFalse())
+			})
+		})
+
+		It("should not touch polaris when patching unrelated fields of an imported config", func() {
+			mockey.PatchConvey("patch imported polaris unrelated field", GinkgoT(), func() {
+				config := newTestConfig(app.ID, "cfg-imported-unrelated", nil, nil)
+				Expect(configStore.Create(ctx, config)).To(Succeed())
+
+				mockey.Mock((*polaris.PolarisPlatformManager).UpdateImportedService).To(func(
+					*polaris.PolarisPlatformManager,
+					context.Context,
+					*accesspoint.AccessPoint,
+					string, string, string,
+					*polaris.UpdateServiceParams,
+				) error {
+					Fail("patching unrelated fields should not write polaris")
+					return nil
+				}).Build()
+
+				port := int32(9090)
+				updated, err := service.Update(ctx, app, config, &polaris.ConfigUpdateData{
+					ServicePort: &port,
+				})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(updated.ServicePort).To(Equal(port))
+			})
 		})
 
 		It("should sync polaris owners then persist operator for managed configs", func() {
@@ -234,7 +513,7 @@ var _ = Describe("PolarisConfigService", func() {
 				config := newTestConfig(app.ID, "cfg-operator-managed", nil, nil)
 				config.DepSvcInstID = bson.NewObjectID()
 				config.Operator = "zhangsan"
-				Expect(store.Create(ctx, config)).To(Succeed())
+				Expect(configStore.Create(ctx, config)).To(Succeed())
 
 				mockey.Mock((*polaris.PolarisPlatformManager).UpdateService).To(func(
 					_ *polaris.PolarisPlatformManager,
@@ -259,12 +538,10 @@ var _ = Describe("PolarisConfigService", func() {
 			mockey.PatchConvey("operator-only update skips dynamic apply", GinkgoT(), func() {
 				enqueued := 0
 				service = polaris.NewPolarisConfigService(
-					store,
-					polaris.NewPolarisPlatformManager(depSvcStore, depSvcInstStore, store),
+					db,
+					polaris.NewPolarisPlatformManager(db),
 					envStateManager,
-					envStore,
-					appModelStore,
-					envvars.NewUnifiedEnvVarsReader(scopedEnvVarStore, appDepsVarReader, polarisVarReader),
+					envvars.NewUnifiedEnvVarsReader(db, appDepsVarReader, polarisVarReader),
 					func(_ context.Context, _, _, _ string) error {
 						enqueued++
 						return nil
@@ -282,7 +559,7 @@ var _ = Describe("PolarisConfigService", func() {
 				)
 				config.DepSvcInstID = bson.NewObjectID()
 				config.Operator = "zhangsan"
-				Expect(store.Create(ctx, config)).To(Succeed())
+				Expect(configStore.Create(ctx, config)).To(Succeed())
 
 				mockey.Mock((*polaris.PolarisPlatformManager).UpdateService).Return(nil).Build()
 
@@ -298,7 +575,7 @@ var _ = Describe("PolarisConfigService", func() {
 				config := newTestConfig(app.ID, "cfg-operator-sync-fail", nil, nil)
 				config.DepSvcInstID = bson.NewObjectID()
 				config.Operator = "zhangsan"
-				Expect(store.Create(ctx, config)).To(Succeed())
+				Expect(configStore.Create(ctx, config)).To(Succeed())
 
 				mockey.Mock((*polaris.PolarisPlatformManager).UpdateService).Return(
 					errors.New("invalid owners"),
@@ -309,7 +586,7 @@ var _ = Describe("PolarisConfigService", func() {
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("invalid owners"))
 
-				stored, getErr := store.Get(ctx, app.ID, config.Name)
+				stored, getErr := configStore.Get(ctx, polaris.ByName(app.ID, config.Name))
 				Expect(getErr).NotTo(HaveOccurred())
 				Expect(stored.Operator).To(Equal("zhangsan"))
 			})
@@ -317,20 +594,31 @@ var _ = Describe("PolarisConfigService", func() {
 	})
 
 	Describe("Weight factor", func() {
-		It("should persist the switch on import without writing polaris metadata", func() {
-			config := newTestConfig(app.ID, "cfg-weight-factor-import", []string{environment.Name}, nil)
-			config.EnableWeightFactor = true
-			Expect(service.Create(ctx, app, config, false)).To(Succeed())
+		It("should not store or write the weight factor when importing", func() {
+			mockey.PatchConvey("import polaris with weight factor on", GinkgoT(), func() {
+				config := newTestConfig(app.ID, "cfg-weight-factor-import", []string{environment.Name}, nil)
+				config.EnableWeightFactor = true
+				mockey.Mock((*polaris.PolarisPlatformManager).UpdateImportedService).To(func(
+					*polaris.PolarisPlatformManager,
+					context.Context,
+					*accesspoint.AccessPoint,
+					string, string, string,
+					*polaris.UpdateServiceParams,
+				) error {
+					Fail("importing a config should not write polaris")
+					return nil
+				}).Build()
+				Expect(service.Create(ctx, app, config, false)).To(Succeed())
 
-			stored, err := store.Get(ctx, app.ID, config.Name)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(stored.EnableWeightFactor).To(BeTrue())
-			Expect(stored.DepSvcInstID.IsZero()).To(BeTrue())
-			// 动态权重开关不随环境加入 scope 预建，缺省即关闭
-			Expect(stored.EnvDynamicWeights).To(BeEmpty())
+				stored, err := configStore.Get(ctx, polaris.ByName(app.ID, config.Name))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(stored.EnableWeightFactor).To(BeFalse())
+				Expect(stored.DepSvcInstID.IsZero()).To(BeTrue())
+				Expect(stored.EnvDynamicWeights).To(BeEmpty())
+			})
 		})
 
-		It("should persist the switch when creating a managed polaris service", func() {
+		It("should write polaris metadata without storing the switch when creating a managed service", func() {
 			mockey.PatchConvey("create managed polaris service with weight factor", GinkgoT(), func() {
 				serviceInstanceID := bson.NewObjectID()
 				mockey.Mock((*polaris.PolarisPlatformManager).CreateService).To(func(
@@ -350,11 +638,10 @@ var _ = Describe("PolarisConfigService", func() {
 				config.Operator = "owner"
 				Expect(service.Create(ctx, app, config, true)).To(Succeed())
 
-				stored, err := store.Get(ctx, app.ID, config.Name)
+				stored, err := configStore.Get(ctx, polaris.ByName(app.ID, config.Name))
 				Expect(err).NotTo(HaveOccurred())
-				Expect(stored.EnableWeightFactor).To(BeTrue())
+				Expect(stored.EnableWeightFactor).To(BeFalse())
 				Expect(stored.DepSvcInstID).To(Equal(serviceInstanceID))
-				// 动态权重开关不随环境加入 scope 预建，缺省即关闭
 				Expect(stored.EnvDynamicWeights).To(BeEmpty())
 			})
 		})
@@ -363,7 +650,7 @@ var _ = Describe("PolarisConfigService", func() {
 			config := newTestConfig(app.ID, "cfg-weight-factor-default", []string{environment.Name}, nil)
 			Expect(service.Create(ctx, app, config, false)).To(Succeed())
 
-			stored, err := store.Get(ctx, app.ID, config.Name)
+			stored, err := configStore.Get(ctx, polaris.ByName(app.ID, config.Name))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(stored.EnableWeightFactor).To(BeFalse())
 		})
@@ -372,12 +659,10 @@ var _ = Describe("PolarisConfigService", func() {
 			mockey.PatchConvey("weight factor update skips dynamic apply", GinkgoT(), func() {
 				enqueued := 0
 				service = polaris.NewPolarisConfigService(
-					store,
-					polaris.NewPolarisPlatformManager(depSvcStore, depSvcInstStore, store),
+					db,
+					polaris.NewPolarisPlatformManager(db),
 					envStateManager,
-					envStore,
-					appModelStore,
-					envvars.NewUnifiedEnvVarsReader(scopedEnvVarStore, appDepsVarReader, polarisVarReader),
+					envvars.NewUnifiedEnvVarsReader(db, appDepsVarReader, polarisVarReader),
 					func(_ context.Context, _, _, _ string) error {
 						enqueued++
 						return nil
@@ -392,7 +677,7 @@ var _ = Describe("PolarisConfigService", func() {
 					map[string]polaris.PolarisEnvState{environment.Name: envState(applied)},
 				)
 				config.DepSvcInstID = bson.NewObjectID()
-				Expect(store.Create(ctx, config)).To(Succeed())
+				Expect(configStore.Create(ctx, config)).To(Succeed())
 				mockey.Mock((*polaris.PolarisPlatformManager).UpdateService).Return(nil).Build()
 
 				enabled := true
@@ -400,7 +685,7 @@ var _ = Describe("PolarisConfigService", func() {
 					EnableWeightFactor: &enabled,
 				})
 				Expect(err).NotTo(HaveOccurred())
-				Expect(updated.EnableWeightFactor).To(BeTrue())
+				Expect(updated.EnableWeightFactor).To(BeFalse())
 				// 该字段不参与 CR 组装，单独更新不应空转下发
 				Expect(enqueued).To(Equal(0))
 				Expect(updated.GetEnvState(environment.Name).AppliedFields).To(Equal(applied))
@@ -421,7 +706,7 @@ var _ = Describe("PolarisConfigService", func() {
 					environment.Name:      true,
 					otherEnvironment.Name: true,
 				}
-				Expect(store.Create(ctx, config)).To(Succeed())
+				Expect(configStore.Create(ctx, config)).To(Succeed())
 				mockey.Mock((*polaris.PolarisPlatformManager).UpdateService).Return(nil).Build()
 
 				disabled := false
@@ -429,8 +714,7 @@ var _ = Describe("PolarisConfigService", func() {
 					EnableWeightFactor: &disabled,
 				})
 				Expect(err).NotTo(HaveOccurred())
-				Expect(updated.EnableWeightFactor).To(BeFalse())
-				// 环境级开关是用户意图的记录，关闭配置级开关不改写它们
+				// 环境级开关仍保留，配置级开关不落本地
 				Expect(updated.EnvDynamicWeights).To(Equal(map[string]bool{
 					environment.Name:      true,
 					otherEnvironment.Name: true,
@@ -438,12 +722,12 @@ var _ = Describe("PolarisConfigService", func() {
 			})
 		})
 
-		It("should sync polaris metadata then persist the switch for managed configs", func() {
+		It("should write polaris metadata without storing the switch for managed configs", func() {
 			mockey.PatchConvey("sync weight factor on", GinkgoT(), func() {
 				config := newTestConfig(app.ID, "cfg-weight-factor-managed-on", []string{environment.Name}, nil)
 				config.DepSvcInstID = bson.NewObjectID()
 				config.Operator = "zhangsan"
-				Expect(store.Create(ctx, config)).To(Succeed())
+				Expect(configStore.Create(ctx, config)).To(Succeed())
 
 				enabled := true
 				mockey.Mock((*polaris.PolarisPlatformManager).UpdateService).To(func(
@@ -462,7 +746,7 @@ var _ = Describe("PolarisConfigService", func() {
 					EnableWeightFactor: &enabled,
 				})
 				Expect(err).NotTo(HaveOccurred())
-				Expect(updated.EnableWeightFactor).To(BeTrue())
+				Expect(updated.EnableWeightFactor).To(BeFalse())
 			})
 		})
 
@@ -472,7 +756,7 @@ var _ = Describe("PolarisConfigService", func() {
 				config.DepSvcInstID = bson.NewObjectID()
 				config.Operator = "zhangsan"
 				config.EnableWeightFactor = true
-				Expect(store.Create(ctx, config)).To(Succeed())
+				Expect(configStore.Create(ctx, config)).To(Succeed())
 
 				disabled := false
 				operator := "lisi"
@@ -514,7 +798,7 @@ var _ = Describe("PolarisConfigService", func() {
 			Expect(updated.EnvWeights).To(Equal(map[string]int32{environment.Name: 0}))
 			Expect(updated.GetEnvState(environment.Name).AppliedFields).To(BeNil())
 			Consistently(func(g Gomega) {
-				stored, getErr := store.Get(ctx, app.ID, config.Name)
+				stored, getErr := configStore.Get(ctx, polaris.ByName(app.ID, config.Name))
 				g.Expect(getErr).NotTo(HaveOccurred())
 				g.Expect(stored.EnvStates).NotTo(HaveKey(environment.Name))
 			}).WithTimeout(200 * time.Millisecond).Should(Succeed())
@@ -528,7 +812,7 @@ var _ = Describe("PolarisConfigService", func() {
 				nil,
 			)
 			config.EnvWeights = map[string]int32{environment.Name: 35}
-			Expect(store.Create(ctx, config)).To(Succeed())
+			Expect(configStore.Create(ctx, config)).To(Succeed())
 
 			updated, err := service.Update(ctx, app, config, &polaris.ConfigUpdateData{
 				ScopeEnvNames: []string{},
@@ -548,7 +832,7 @@ var _ = Describe("PolarisConfigService", func() {
 				},
 			)
 			config.EnvWeights = map[string]int32{environment.Name: 35}
-			Expect(store.Create(ctx, config)).To(Succeed())
+			Expect(configStore.Create(ctx, config)).To(Succeed())
 
 			updated, err := service.Update(ctx, app, config, &polaris.ConfigUpdateData{
 				ScopeEnvNames: []string{},
@@ -569,7 +853,7 @@ var _ = Describe("PolarisConfigService", func() {
 				},
 			)
 			config.EnvWeights = map[string]int32{environment.Name: 35}
-			Expect(store.Create(ctx, config)).To(Succeed())
+			Expect(configStore.Create(ctx, config)).To(Succeed())
 
 			removed, err := service.Update(ctx, app, config, &polaris.ConfigUpdateData{
 				ScopeEnvNames: []string{},
@@ -596,7 +880,7 @@ var _ = Describe("PolarisConfigService", func() {
 				},
 			)
 			config.EnvWeights = map[string]int32{otherEnvironment.Name: 20}
-			Expect(store.Create(ctx, config)).To(Succeed())
+			Expect(configStore.Create(ctx, config)).To(Succeed())
 
 			mockey.PatchConvey("cluster discovery fails", GinkgoT(), func() {
 				mockPolarisDiscoveryFailure()
@@ -604,7 +888,7 @@ var _ = Describe("PolarisConfigService", func() {
 				updated, err := service.UpdateEnvWeight(ctx, app, config, environment.Name, 0, nil)
 				Expect(err).To(MatchError(ContainSubstring("patch env weight")))
 				Expect(updated).To(BeNil())
-				stored, getErr := store.Get(ctx, app.ID, config.Name)
+				stored, getErr := configStore.Get(ctx, polaris.ByName(app.ID, config.Name))
 				Expect(getErr).NotTo(HaveOccurred())
 				Expect(stored.EnvWeights).NotTo(HaveKey(environment.Name))
 				Expect(stored.EnvWeights[otherEnvironment.Name]).To(Equal(int32(20)))
@@ -626,7 +910,7 @@ var _ = Describe("PolarisConfigService", func() {
 				},
 			)
 			config.EnvWeights = map[string]int32{environment.Name: 20}
-			Expect(store.Create(ctx, config)).To(Succeed())
+			Expect(configStore.Create(ctx, config)).To(Succeed())
 
 			mockey.PatchConvey("cluster discovery fails", GinkgoT(), func() {
 				mockPolarisDiscoveryFailure()
@@ -634,7 +918,7 @@ var _ = Describe("PolarisConfigService", func() {
 				updated, err := service.UpdateEnvWeight(ctx, app, config, environment.Name, 25, nil)
 				Expect(err).To(MatchError(ContainSubstring("patch env weight")))
 				Expect(updated).To(BeNil())
-				stored, getErr := store.Get(ctx, app.ID, config.Name)
+				stored, getErr := configStore.Get(ctx, polaris.ByName(app.ID, config.Name))
 				Expect(getErr).NotTo(HaveOccurred())
 				Expect(stored.EnvWeights[environment.Name]).To(Equal(int32(20)))
 				Expect(stored.GetEnvState(environment.Name).LastError).To(BeEmpty())
@@ -646,7 +930,7 @@ var _ = Describe("PolarisConfigService", func() {
 		It("should persist the switch of an undeployed environment without any cluster call", func() {
 			config := newTestConfig(app.ID, "cfg-dynamic-weight-pending", []string{environment.Name}, nil)
 			config.EnableWeightFactor = true
-			Expect(store.Create(ctx, config)).To(Succeed())
+			Expect(configStore.Create(ctx, config)).To(Succeed())
 
 			updated, err := service.UpdateEnvWeight(ctx, app, config, environment.Name, 80, lo.ToPtr(true))
 
@@ -662,7 +946,7 @@ var _ = Describe("PolarisConfigService", func() {
 			config := newTestConfig(app.ID, "cfg-dynamic-weight-omitted", []string{environment.Name}, nil)
 			config.EnableWeightFactor = true
 			config.EnvDynamicWeights = map[string]bool{environment.Name: true}
-			Expect(store.Create(ctx, config)).To(Succeed())
+			Expect(configStore.Create(ctx, config)).To(Succeed())
 
 			updated, err := service.UpdateEnvWeight(ctx, app, config, environment.Name, 60, nil)
 
@@ -675,7 +959,7 @@ var _ = Describe("PolarisConfigService", func() {
 			config := newTestConfig(app.ID, "cfg-dynamic-weight-drop", []string{environment.Name}, nil)
 			config.EnableWeightFactor = true
 			config.EnvDynamicWeights = map[string]bool{environment.Name: true}
-			Expect(store.Create(ctx, config)).To(Succeed())
+			Expect(configStore.Create(ctx, config)).To(Succeed())
 
 			updated, err := service.Update(ctx, app, config, &polaris.ConfigUpdateData{
 				ScopeEnvNames: []string{},
@@ -695,7 +979,7 @@ var _ = Describe("PolarisConfigService", func() {
 			)
 			config.EnableWeightFactor = true
 			config.EnvDynamicWeights = map[string]bool{environment.Name: true}
-			Expect(store.Create(ctx, config)).To(Succeed())
+			Expect(configStore.Create(ctx, config)).To(Succeed())
 
 			removed, err := service.Update(ctx, app, config, &polaris.ConfigUpdateData{
 				ScopeEnvNames: []string{},
@@ -726,7 +1010,7 @@ var _ = Describe("PolarisConfigService", func() {
 			if stored != nil {
 				config.EnvDynamicWeights = map[string]bool{environment.Name: *stored}
 			}
-			Expect(store.Create(ctx, config)).To(Succeed())
+			Expect(configStore.Create(ctx, config)).To(Succeed())
 
 			var patched bool
 			mockey.Mock((*polaris.CRApplier).PatchWeight).To(func(
@@ -774,7 +1058,7 @@ var _ = Describe("PolarisConfigService", func() {
 		It("should not pre-create a default switch for an environment joining scope", func() {
 			config := newTestConfig(app.ID, "cfg-dynamic-weight-no-default", []string{environment.Name}, nil)
 			config.EnableWeightFactor = true
-			Expect(store.Create(ctx, config)).To(Succeed())
+			Expect(configStore.Create(ctx, config)).To(Succeed())
 
 			updated, err := service.Update(ctx, app, config, &polaris.ConfigUpdateData{
 				ScopeEnvNames: []string{environment.Name, otherEnvironment.Name},
@@ -789,8 +1073,8 @@ var _ = Describe("PolarisConfigService", func() {
 	Describe("Immediate register mode", func() {
 		BeforeEach(func() {
 			// 即时下发要读取应用模型来渲染环境变量
-			Expect(appModelStore.CreateAppModel(ctx, &appmodel.AppModel{AppID: app.ID})).To(Succeed())
-			DeferCleanup(func() { _ = appModelStore.DeleteAppModel(ctx, app.ID) })
+			Expect(appmodel.CreateAppModel(ctx, db, &appmodel.AppModel{AppID: app.ID})).To(Succeed())
+			DeferCleanup(func() { _ = appmodel.DeleteAppModel(ctx, db, app.ID) })
 		})
 
 		newImmediateConfig := func(name string, scopeEnvNames []string) *polaris.PolarisConfig {
@@ -800,14 +1084,14 @@ var _ = Describe("PolarisConfigService", func() {
 		}
 
 		It("should not write per-env lastError when reading the app model fails", func() {
-			Expect(appModelStore.DeleteAppModel(ctx, app.ID)).To(Succeed())
+			Expect(appmodel.DeleteAppModel(ctx, db, app.ID)).To(Succeed())
 			config := newImmediateConfig("cfg-immediate-no-model", []string{environment.Name, otherEnvironment.Name})
 
 			err := service.Create(ctx, app, config, false)
 			Expect(err).To(MatchError(polaris.ErrClusterSyncFailed))
 			Expect(err).To(MatchError(ContainSubstring("get app model")))
 
-			stored, getErr := store.Get(ctx, app.ID, config.Name)
+			stored, getErr := configStore.Get(ctx, polaris.ByName(app.ID, config.Name))
 			Expect(getErr).NotTo(HaveOccurred())
 			Expect(stored.EnvStates).To(BeEmpty())
 		})
@@ -823,7 +1107,7 @@ var _ = Describe("PolarisConfigService", func() {
 				Expect(err).To(MatchError(ContainSubstring(environment.Name)))
 				Expect(err).To(MatchError(ContainSubstring(otherEnvironment.Name)))
 
-				stored, getErr := store.Get(ctx, app.ID, config.Name)
+				stored, getErr := configStore.Get(ctx, polaris.ByName(app.ID, config.Name))
 				Expect(getErr).NotTo(HaveOccurred())
 				for _, envName := range []string{environment.Name, otherEnvironment.Name} {
 					state := stored.GetEnvState(envName)
@@ -842,7 +1126,7 @@ var _ = Describe("PolarisConfigService", func() {
 				mockPolarisDiscoveryFailure()
 
 				Expect(service.Create(ctx, app, config, false)).To(Succeed())
-				stored, getErr := store.Get(ctx, app.ID, config.Name)
+				stored, getErr := configStore.Get(ctx, polaris.ByName(app.ID, config.Name))
 				Expect(getErr).NotTo(HaveOccurred())
 				Expect(stored.EnvStates).To(BeEmpty())
 			})
@@ -854,7 +1138,7 @@ var _ = Describe("PolarisConfigService", func() {
 			config.EnvStates = map[string]polaris.PolarisEnvState{
 				environment.Name: envState(redeployFields("k1", "t1", 8080)),
 			}
-			Expect(store.Create(ctx, config)).To(Succeed())
+			Expect(configStore.Create(ctx, config)).To(Succeed())
 
 			mockey.PatchConvey("cluster discovery fails", GinkgoT(), func() {
 				mockPolarisDiscoveryFailure()
@@ -872,13 +1156,13 @@ var _ = Describe("PolarisConfigService", func() {
 
 		It("should refuse to delete the config while its cluster resources remain", func() {
 			config := newImmediateConfig("cfg-immediate-delete-blocked", []string{environment.Name})
-			Expect(store.Create(ctx, config)).To(Succeed())
+			Expect(configStore.Create(ctx, config)).To(Succeed())
 
 			mockey.PatchConvey("cluster discovery fails", GinkgoT(), func() {
 				mockPolarisDiscoveryFailure()
 
 				Expect(service.Delete(ctx, app, config)).To(MatchError(polaris.ErrClusterSyncFailed))
-				_, err := store.Get(ctx, app.ID, config.Name)
+				_, err := configStore.Get(ctx, polaris.ByName(app.ID, config.Name))
 				Expect(err).NotTo(HaveOccurred())
 			})
 		})
@@ -892,7 +1176,7 @@ var _ = Describe("PolarisConfigService", func() {
 				// on_deploy 配置在部署前无需下发，创建不会触碰集群，也就不会失败
 				Expect(service.Create(ctx, app, config, false)).To(Succeed())
 				Consistently(func(g Gomega) {
-					stored, getErr := store.Get(ctx, app.ID, config.Name)
+					stored, getErr := configStore.Get(ctx, polaris.ByName(app.ID, config.Name))
 					g.Expect(getErr).NotTo(HaveOccurred())
 					g.Expect(stored.EnvStates).NotTo(HaveKey(environment.Name))
 				}).WithTimeout(200 * time.Millisecond).Should(Succeed())
@@ -917,9 +1201,9 @@ var _ = Describe("PolarisConfigService", func() {
 				config := &polaris.PolarisConfig{
 					AppID: app.ID, Name: "cfg-delete", DepSvcInstID: serviceInstanceID,
 				}
-				Expect(store.Create(ctx, config)).To(Succeed())
+				Expect(configStore.Create(ctx, config)).To(Succeed())
 				Expect(service.Delete(ctx, app, config)).To(Succeed())
-				_, err := store.Get(ctx, app.ID, config.Name)
+				_, err := configStore.Get(ctx, polaris.ByName(app.ID, config.Name))
 				Expect(err).To(MatchError(polaris.ErrConfigNotFound))
 			})
 		})
@@ -933,9 +1217,9 @@ var _ = Describe("PolarisConfigService", func() {
 				config := &polaris.PolarisConfig{
 					AppID: app.ID, Name: "cfg-delete-blocked", DepSvcInstID: serviceInstanceID,
 				}
-				Expect(store.Create(ctx, config)).To(Succeed())
+				Expect(configStore.Create(ctx, config)).To(Succeed())
 				Expect(service.Delete(ctx, app, config)).To(MatchError(ContainSubstring("some instances existed")))
-				_, err := store.Get(ctx, app.ID, config.Name)
+				_, err := configStore.Get(ctx, polaris.ByName(app.ID, config.Name))
 				Expect(err).NotTo(HaveOccurred())
 			})
 		})

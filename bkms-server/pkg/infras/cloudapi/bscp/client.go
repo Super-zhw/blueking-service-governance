@@ -34,6 +34,7 @@ import (
 	log "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/logging"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/utils/httpresp"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/tenant"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/observability/apm"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/observability/metrics"
 )
@@ -44,8 +45,6 @@ type Client interface {
 	ListUserBizs(ctx context.Context) ([]Biz, error)
 	// GetBiz 获取指定业务信息
 	GetBiz(ctx context.Context, bizID string) (*Biz, error)
-	// CreateService 在业务下创建 BSCP 服务
-	CreateService(ctx context.Context, req *CreateServiceReq) (*Service, error)
 	// ListBizServices 获取业务下的服务列表
 	ListBizServices(ctx context.Context, bizID string) ([]Service, error)
 	// GetBizService 获取指定服务
@@ -56,36 +55,6 @@ type Client interface {
 	ListServiceConfigs(ctx context.Context, bizID, svcID, versionID string) ([]Config, error)
 	// GetServiceConfig 获取指定的配置项
 	GetServiceConfig(ctx context.Context, bizID, svcID, versionID, id string) (Config, error)
-	// GetConfigContent 获取配置项的内容
-	GetConfigContent(ctx context.Context, bizID, svcID, versionID, id string) (string, error)
-	// GetOrCreateService 获取或创建 BSCP 服务
-	GetOrCreateService(ctx context.Context, req *CreateServiceReq) (*Service, error)
-	// CreateCredential 创建客户端密钥
-	CreateCredential(ctx context.Context, req *CreateCredentialReq) (int64, error)
-	// ListCredentials 获取业务下的客户端密钥列表
-	ListCredentials(ctx context.Context, bizID string) ([]Credential, error)
-	// UpdateCredential 更新客户端密钥
-	UpdateCredential(ctx context.Context, req *UpdateCredentialReq) error
-	// CheckCredentialName 检测客户端密钥名称是否已存在
-	CheckCredentialName(ctx context.Context, bizID, name string) (bool, error)
-	// UpdateCredentialScope 更新客户端密钥关联服务规则
-	UpdateCredentialScope(ctx context.Context, req *UpdateCredentialScopeReq) error
-	// ListCredentialScopes 获取客户端密钥关联服务列表
-	ListCredentialScopes(ctx context.Context, bizID, credentialID string) ([]CredentialScope, error)
-	// CreateHook 创建脚本
-	CreateHook(ctx context.Context, req *CreateHookReq) (int64, error)
-	// DeleteHook 删除脚本
-	DeleteHook(ctx context.Context, req *DeleteHookReq) error
-	// GetHook 获取脚本详情
-	GetHook(ctx context.Context, bizID string, hookID int64) (*Hook, error)
-	// GetReleaseHook 获取版本绑定的前后置脚本
-	GetReleaseHook(ctx context.Context, bizID string, appID, releaseID int64) (*ReleaseHook, error)
-	// ListHooks 获取脚本列表
-	ListHooks(ctx context.Context, req *ListHooksReq) (*ListHooksResp, error)
-	// UpdateConfigHook 更新服务绑定的前后置脚本
-	UpdateConfigHook(ctx context.Context, req *UpdateConfigHookReq) error
-	// UpdateHook 更新脚本信息（标签、描述）
-	UpdateHook(ctx context.Context, req *UpdateHookReq) error
 }
 
 // ApiClient 蓝鲸 BSCP 组件 API Client
@@ -95,8 +64,22 @@ type ApiClient struct {
 	user auth.User
 }
 
+// ModuleName 错误详情中标识 BSCP 的模块名
+const ModuleName = "bscp"
+
+// ErrDisabled 当前环境关闭了 BSCP 对接（featureIntegrations.disableBSCP）
+var ErrDisabled = errors.New("bscp integration is disabled by featureIntegrations.disableBSCP")
+
+// IsDisabled 返回当前环境是否关闭了 BSCP 对接
+func IsDisabled() bool {
+	return config.G != nil && config.G.FeatureIntegrations.DisableBSCP
+}
+
 // New 创建 BSCP API 客户端，根据配置返回真实客户端或 stub 客户端
 func New(user auth.User) (Client, error) {
+	if IsDisabled() {
+		return nil, ErrDisabled
+	}
 	// 测试时使用 stub 客户端
 	if config.G.Development.UseStubBSCP {
 		log.InfoNoContext("use stub bscp client according to config")
@@ -148,6 +131,7 @@ func buildClientConfig(authInfo string) bkapi.ClientConfig {
 		BkApiUrlTmpl: config.G.BkPlatUrls.BkApiUrlTmpl,
 		ClientOptions: []define.BkApiClientOption{
 			bkapi.OptSetRequestHeader("x-bkapi-authorization", authInfo),
+			tenant.OptBkApiTenantHeader(),
 			bkapi.OptJsonResultProvider(),
 			bkapi.OptJsonBodyProvider(),
 			bkapi.OptTimeout(60 * time.Second),

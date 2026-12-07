@@ -34,6 +34,8 @@ import (
 type ScopedEnvVar struct {
 	// ID 环境变量 ID
 	ID bson.ObjectID `bson:"_id,omitempty"`
+	// TenantID 所属租户，由 store 层自动写入
+	TenantID string `json:"-" bson:"tenantID"`
 
 	// WorkspaceID 环境所属空间 ID
 	WorkspaceID string `bson:"workspaceID"`
@@ -49,7 +51,7 @@ type ScopedEnvVar struct {
 	// Key 环境变量名
 	Key string `bson:"key"`
 	// Value 环境变量值
-	Value string `bson:"value"`
+	Value string `bson:"value" audit:"mask,if=IsSensitive"`
 	// Description 描述
 	Description string `bson:"description"`
 	// IsBuiltin 是否内置，内置变量仅由系统写入，不允许用户修改

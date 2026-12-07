@@ -68,7 +68,7 @@
             :clearable="false"
             display-key="name"
             filterable
-            id-key="id"
+            id-key="fileId"
             :list="valuesFileState.list"
             :loading="valuesFileState.loading"
           >
@@ -92,29 +92,23 @@
             @scroll-end="handleScrollEnd"
           >
             <template #extension>
-              <div class="w-full flex items-center justify-center">
-                <template v-if="isProductionEnv">
-                  <span class="text-[#63656e]">{{ $t('生产类型环境仅支持部署已晋级的 Tag') }}</span>
-                  <Button
-                    class="ml-[8px]"
-                    text
-                    theme="primary"
-                    @click="handleGotoArtifact"
-                  >
-                    <Share class="mr-[4px]" />
-                    {{ $t('去晋级') }}
-                  </Button>
-                </template>
-                <Button
+              <SelectBottomAction>
+                <SelectBottomActionItem
+                  v-if="isProductionEnv"
+                  @click="handleGotoArtifact"
+                >
+                  <span class="bkms-text-body">{{ $t('生产类型环境仅支持部署已晋级的 Tag') }}</span>
+                  <Share />
+                  <span>{{ $t('去晋级') }}</span>
+                </SelectBottomActionItem>
+                <SelectBottomActionItem
                   v-else
-                  text
-                  theme="primary"
                   @click="handleGotoBuild"
                 >
-                  <Share class="mr-[4px]" />
-                  {{ $t('去构建') }}
-                </Button>
-              </div>
+                  <Share />
+                  <span>{{ $t('去构建') }}</span>
+                </SelectBottomActionItem>
+              </SelectBottomAction>
             </template>
           </Select>
         </Form.FormItem>
@@ -185,17 +179,20 @@
   import { cloneDeep, debounce } from 'lodash-es';
   import { useI18n } from 'vue-i18n';
   import { useRoute, useRouter } from 'vue-router';
-  import { AppConfigFileOutputObj, ListAppConfigFilesOutput } from '~/@types/v1/app-config-files';
   import { CreateHelmDeployRequest, PreviewHelmDeployOutput, PreviewHelmDeployRequest } from '~/@types/v1/deploy';
   import { EnvOutput } from '~/@types/v1/env';
   import { DeployableImageTagOutputObj } from '~/@types/v1/images';
-  import { AppConfigFilesService, DeployService, ImagesService } from '~/api/modules/v1';
+  import { AppConfigFileDefsService, DeployService, ImagesService } from '~/api/modules/v1';
+  import { useAppVisibleEnvs } from '~/composables/use-app-visible-envs';
+  import { envDetailLocation } from '~/composables/use-env-manager';
   import { useErrorHandler } from '~/composables/use-error-handler';
   import useLeaveConfirm from '~/composables/use-leave-confirm';
   import { useAppDetail } from '~/stores/app-detail';
 
   import EnvUndefinedTips from './env-undefined-tips.vue';
   import { useHelmDeploy } from './use-helm-deploy';
+
+  import type { DefDetailObj } from '~/@types/v1/app-config-file-defs';
   type HelmDeployType = 'Recreate' | 'RollingUpdate';
   interface IProps {
     deployType: HelmDeployType;
@@ -208,6 +205,7 @@
   const emit = defineEmits(['close', 'deploy']);
 
   const appDetailStore = useAppDetail();
+  const { checkDeployEnv } = useAppVisibleEnvs();
   const { t } = useI18n();
   const route = useRoute();
   const router = useRouter();
@@ -241,6 +239,7 @@
   const curView = ref<'config' | 'preview'>('config');
   const previewLoading = ref(false);
   const confirmLoading = ref(false);
+  let previewRunID = 0;
 
   /** 环境变量未定义弹窗状态 */
   const isShowEnvUndefinedTips = ref(false);
@@ -273,7 +272,7 @@
     target: '',
   });
   const valuesFileState = ref({
-    list: [] as AppConfigFileOutputObj[],
+    list: [] as DefDetailObj[],
     loading: false,
   });
 
@@ -318,11 +317,11 @@
   async function getValuesFileList() {
     try {
       valuesFileState.value.loading = true;
-      const ret: ListAppConfigFilesOutput = await AppConfigFilesService.listAppConfigFiles(
+      const ret = await AppConfigFileDefsService.listDefaultFilesWithDef(
         { appID: appDetailStore.appID },
         { needRes: true },
       );
-      valuesFileState.value.list = ret?.items || [];
+      valuesFileState.value.list = (ret.items || []).filter(file => file.configKind === 'framework' && file.fileId);
     } finally {
       valuesFileState.value.loading = false;
     }
@@ -355,6 +354,7 @@
   }
 
   async function handleConfirm() {
+    if (!props.envItem?.name || !checkDeployEnv(props.envItem)) return;
     try {
       confirmLoading.value = true;
       const params = cloneDeep(deployOrPreviewParams.value) as CreateHelmDeployRequest;
@@ -383,12 +383,15 @@
 
   // 预览
   async function handleGetPreview() {
+    if (!props.envItem?.name || !checkDeployEnv(props.envItem)) return;
+    const runID = ++previewRunID;
     try {
       const valid = await formRef.value.validate().catch(() => false);
       if (!valid) return;
       previewLoading.value = true;
       const params = cloneDeep(deployOrPreviewParams.value) as PreviewHelmDeployRequest;
       const res: PreviewHelmDeployOutput = await DeployService.previewHelmDeploy(params, { needRes: true });
+      if (runID !== previewRunID || !isShow.value) return;
       const envVars = res.missingEnvVars ?? [];
       const otherVars = res.missingVars ?? [];
       // 存在未定义变量时展示预检弹窗
@@ -412,14 +415,9 @@
   function handleGoEnvVars(source: string = 'env') {
     let resolved = null;
     if (source === 'env') {
-      resolved = router.resolve({
-        name: 'env',
-        params: { space: route.params.space },
-        query: {
-          active: props.envItem?.name,
-          activeTab: 'setting',
-        },
-      });
+      const envId = props.envItem?.id;
+      if (!envId) return;
+      resolved = router.resolve(envDetailLocation(envId, 'setting'));
     } else {
       resolved = router.resolve({
         name: 'detail',
@@ -490,6 +488,7 @@
   }
 
   watch(isShow, async newVal => {
+    previewRunID += 1;
     if (newVal) {
       await Promise.all([getValuesFileList(), getListAppImages()]);
       // 记忆最近一次部署的参数

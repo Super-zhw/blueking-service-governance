@@ -22,14 +22,16 @@ import { InfoBox, Message } from 'bkui-vue';
 import { useI18n } from 'vue-i18n';
 import { type AppInstanceOutputObj } from '~/@types/v1/instance';
 import { InstanceService } from '~/api/modules/v1';
+import { isRuntimeModSupported } from '~/composables/use-app-runtime';
 import { useTabManager } from '~/composables/use-tab-manager';
 import { useAppDetail } from '~/stores/app-detail';
 
-import { renderDeleteInfoBoxContent } from '../instance-utils';
+import { canAdjustInstanceWeight, renderDeleteInfoBoxContent } from '../instance-utils';
+import { type InstanceActionContext, type InstanceRowAction, isInstanceRowAction } from '../types';
 import { provideInstanceActionContext } from './use-instance-action-context';
+import { useWeTermLogin } from './use-weterm-login';
 
 import type { default as InstanceActionsHost } from '../components/instance-actions-host.vue';
-import type { InstanceActionContext, InstanceRowAction } from '../types';
 
 export interface UseInstanceActionsOptions extends InstanceActionContext {
   /** 是否选中了所有实例 */
@@ -40,6 +42,8 @@ export interface UseInstanceActionsOptions extends InstanceActionContext {
   selectedCount: ComputedRef<number> | Ref<number>;
   /** 管理命令侧栏环境展示名 */
   commandEnvDisplayName?: () => string;
+  /** 监控入口保留各环境的实例选择，避免同名实例丢失归属 */
+  getMonitorSelection?: () => Record<string, string[]>;
   /** 灰度弹窗环境展示名（单环境） */
   grayEnvDisplayName?: () => string;
   /** 计算灰度提交的 instanceIds（单环境跨页全选） */
@@ -50,7 +54,10 @@ export function useInstanceActions(
   options: UseInstanceActionsOptions,
   actionsHostRef: Ref<InstanceType<typeof InstanceActionsHost> | null>,
 ) {
+  const { t } = useI18n();
+  const appDetailStore = useAppDetail();
   const { login } = useLoginInstance();
+  const { loginWithWeTerm } = useWeTermLogin();
   const { showDeleteDialog } = useDeleteInstances(options);
 
   provideInstanceActionContext({
@@ -74,8 +81,23 @@ export function useInstanceActions(
   }
 
   function openWeight(instance: AppInstanceOutputObj, envName?: string) {
+    if (!instance.id || !canAdjustInstanceWeight(instance)) return;
     const resolvedEnvName = envName || options.getEnvName({ instance });
-    actionsHostRef.value?.openWeight(instance, resolvedEnvName);
+    if (!resolvedEnvName) return;
+    actionsHostRef.value?.openWeight({ envName: resolvedEnvName, instances: [instance] });
+  }
+
+  function openSelectedWeight() {
+    const instances = options.getSelectedInstances();
+    const envName = options.getEnvName();
+    if (
+      !envName ||
+      !instances.length ||
+      !instances.every(instance => instance.id && canAdjustInstanceWeight(instance))
+    ) {
+      return;
+    }
+    actionsHostRef.value?.openWeight({ envName, instances, clearSelectionOnSuccess: true });
   }
 
   function openLog(instance: AppInstanceOutputObj, envName?: string) {
@@ -84,20 +106,36 @@ export function useInstanceActions(
   }
 
   function openAdminCommand() {
-    const instanceIds = options.getSelectedInstances().map(item => item.id) as string[];
-    actionsHostRef.value?.openCommand(instanceIds, options.commandEnvDisplayName?.());
+    if (!isRuntimeModSupported(appDetailStore.runtime, 'adminCommand')) return;
+    const envName = options.getEnvName();
+    const instanceIds = options
+      .getSelectedInstances()
+      .map(item => item.id)
+      .filter((id): id is string => !!id);
+    if (!envName || !instanceIds.length) return;
+    actionsHostRef.value?.openCommand({ envName, instanceIds, envDisplayName: options.commandEnvDisplayName?.() });
   }
 
   function openMonitor(initialInstances?: string[], envName?: string, envNames?: string[]) {
     const resolvedEnvName = envName || options.getEnvName();
-    const instanceIds = initialInstances
-      ? initialInstances
-      : options
-          .getSelectedInstances()
-          .map(item => item.id)
-          .filter((id): id is string => !!id);
-    const selection = instanceIds.length > 0 ? { [resolvedEnvName]: instanceIds } : undefined;
-    actionsHostRef.value?.openMonitor(selection, resolvedEnvName, envNames);
+    // 行入口聚焦当前实例；顶部入口保留分环境勾选，避免扁平化后丢失同名实例的归属。
+    const selection = initialInstances
+      ? { [resolvedEnvName]: initialInstances }
+      : (options.getMonitorSelection?.() ?? {
+          [resolvedEnvName]: options
+            .getSelectedInstances()
+            .map(item => item.id)
+            .filter((id): id is string => !!id),
+        });
+    const instanceCount = Object.values(selection).reduce((total, instances) => total + instances.length, 0);
+    if (instanceCount > 50) {
+      Message({
+        theme: 'warning',
+        message: t('一次最多选择 50 个实例，请减少勾选数量，或清空选择后查看全部实例'),
+      });
+      return;
+    }
+    actionsHostRef.value?.openMonitor(instanceCount > 0 ? selection : undefined, resolvedEnvName, envNames);
   }
 
   function openDelete() {
@@ -109,6 +147,11 @@ export function useInstanceActions(
     await login(instance, resolvedEnvName);
   }
 
+  async function handleWeTermLogin(instance: AppInstanceOutputObj, envName?: string) {
+    const resolvedEnvName = envName || options.getEnvName({ instance });
+    await loginWithWeTerm(instance, resolvedEnvName);
+  }
+
   /** 统一行操作分发 */
   function handleRowAction(payload: {
     action: InstanceRowAction | string;
@@ -116,11 +159,9 @@ export function useInstanceActions(
     instance: AppInstanceOutputObj;
   }) {
     const { action, envName, instance } = payload;
-    if (!(['gray', 'log', 'login', 'monitor', 'weight'] as InstanceRowAction[]).includes(action as InstanceRowAction)) {
-      return;
-    }
+    if (!isInstanceRowAction(action)) return;
 
-    switch (action as InstanceRowAction) {
+    switch (action) {
       case 'gray':
         openGray(instance, envName);
         break;
@@ -136,18 +177,23 @@ export function useInstanceActions(
       case 'weight':
         openWeight(instance, envName);
         break;
+      case 'weterm':
+        handleWeTermLogin(instance, envName);
+        break;
     }
   }
 
   return {
     handleLogin,
     handleRowAction,
+    handleWeTermLogin,
     openAdminCommand,
     openDelete,
     openGray,
     openLog,
     openMonitor,
     openWeight,
+    openSelectedWeight,
   };
 }
 

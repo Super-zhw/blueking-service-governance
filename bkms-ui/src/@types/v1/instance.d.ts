@@ -63,6 +63,14 @@ export interface ListAppInstancesRequest {
    * 每页数量；分页模式必填，all=true 时禁止出现
    */
   pageSize?: number;
+  /**
+   * Pod IP 精确过滤，多值取 OR
+   */
+  podIP?: string[];
+  /**
+   * Node IP 精确过滤，多值取 OR
+   */
+  nodeIP?: string[];
 }
 
 export type UpdateAppInstancesRequest = UpdateAppInstancesInput & {
@@ -230,6 +238,21 @@ export type CreateAppInstanceWebConsoleRequest = CreateAppInstanceWebConsoleInpu
   instanceID: string;
 };
 
+export interface CreateAppInstanceWeTermRequest {
+  /**
+   * 应用 ID
+   */
+  appID: string;
+  /**
+   * 部署环境名称
+   */
+  envName: string;
+  /**
+   * 实例 ID
+   */
+  instanceID: string;
+}
+
 export interface ListEventsOutput {
   /**
    * 分页查询结果
@@ -379,6 +402,17 @@ export interface CreateAppInstanceWebConsoleOutput {
   data?: WebConsoleInfoOutputObj;
 }
 
+export interface CreateAppInstanceWeTermOutput {
+  data?: WeTermInfoOutputObj;
+}
+
+export interface WeTermInfoOutputObj {
+  /**
+   * WeTerm 登录链接（weterm:// 协议，由本地 WeTerm 客户端打开）
+   */
+  url?: string;
+}
+
 export interface WebConsoleInfoOutputObj {
   /**
    * 访问链接
@@ -455,6 +489,10 @@ export interface AppInstanceOutputObj {
    */
   isHealthy?: boolean;
   /**
+   * 最近一次开发模式发布状态
+   */
+  latestPublish?: PublishStatusOutputObj;
+  /**
    * 状态详情，一般为 pod.status.reason
    */
   message?: string;
@@ -467,6 +505,10 @@ export interface AppInstanceOutputObj {
    */
   polarisInfos?: PolarisInstanceInfoOutputObj[];
   /**
+   * 北极星权重覆盖值，未单独设置时为空字符串；对该 Pod 注册的所有北极星实例生效
+   */
+  polarisWeightOverride?: string;
+  /**
    * 主容器资源规格（集群 Pod 实际值）
    */
   resources?: AppInstanceResourcesObj;
@@ -478,6 +520,37 @@ export interface AppInstanceOutputObj {
    * 状态，由 pod.status.phase 等解析获得
    */
   status?: string;
+  /**
+   * 实例所属的工作负载版本（Pod 的 controller-revision-hash 标签）
+   */
+  workloadRevision?: string;
+}
+
+export interface PublishStatusOutputObj {
+  /**
+   * 发布的二进制名称
+   */
+  binaryName?: string;
+  /**
+   * 文件 MD5
+   */
+  md5?: string;
+  /**
+   * 失败原因等附加信息
+   */
+  message?: string;
+  /**
+   * 操作人
+   */
+  operator?: string;
+  /**
+   * 发布状态：success / failed
+   */
+  status?: string;
+  /**
+   * 更新时间
+   */
+  updatedAt?: string;
 }
 
 export interface PolarisInstanceInfoOutputObj {

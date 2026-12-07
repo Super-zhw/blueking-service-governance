@@ -42,7 +42,7 @@
         />
         <SearchSelect
           v-model="searchValue"
-          class="min-w-[360px] bg-[#fff] relative z-[100]"
+          class="min-w-[360px] bkms-bg-card relative z-[100]"
           :data="searchData"
           :placeholder="
             createPlaceholder({
@@ -59,7 +59,7 @@
         class="flex-1"
       >
         <Table
-          v-bkloading="{ loading: isLoading }"
+          v-bkloading="{ loading: isLoading, zIndex: 8 }"
           :data="tableData"
           :max-height="eventTableContentHeight"
           :pagination="pagination"
@@ -103,7 +103,7 @@
             :width="100"
           >
             <template #default="{ row }">
-              <span :class="row.level === 'Warning' ? 'text-[#EA3636]' : 'text-[#2DCB56]'">
+              <span :class="row.level === 'Warning' ? 'text-bkms-danger-2' : 'text-bkms-success-2'">
                 {{ row.level || '--' }}
               </span>
             </template>

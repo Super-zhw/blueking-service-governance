@@ -22,6 +22,12 @@ import (
 	"context"
 
 	"github.com/pkg/errors"
+	"github.com/samber/lo"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+
+	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime/runtimemod/mods"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 )
 
 // EditableContentField shows which field of the app config file can be edited by the user,
@@ -57,15 +63,14 @@ type AppConfigFileEditor interface {
 
 // NewAppConfigFileEditor creates an editor object based on the given file object.
 func NewAppConfigFileEditor(
-	store AppConfigFileStore,
-	defStore AppConfigFileDefStore,
+	db *mongo.Database,
 	acf *AppConfigFile,
 ) (AppConfigFileEditor, error) {
 	switch acf.ContentSourceType {
 	case ContentSourceTypeLocal:
-		return newLocalAppConfigFileEditor(store, defStore, acf), nil
+		return newLocalAppConfigFileEditor(db, acf), nil
 	case ContentSourceTypeBSCP:
-		return newBSCPAppConfigFileEditor(store, defStore, acf), nil
+		return newBSCPAppConfigFileEditor(db, acf), nil
 	default:
 		return nil, errors.New("invalid content source type")
 	}
@@ -73,18 +78,16 @@ func NewAppConfigFileEditor(
 
 // LocalAppConfigFileEditor for ContentSourceType: local
 type LocalAppConfigFileEditor struct {
-	store    AppConfigFileStore
-	defStore AppConfigFileDefStore
-	acf      *AppConfigFile
+	db  *mongo.Database
+	acf *AppConfigFile
 }
 
 // newLocalAppConfigFileEditor creates a new LocalAppConfigFileEditor
 func newLocalAppConfigFileEditor(
-	store AppConfigFileStore,
-	defStore AppConfigFileDefStore,
+	db *mongo.Database,
 	acf *AppConfigFile,
 ) AppConfigFileEditor {
-	return &LocalAppConfigFileEditor{store: store, defStore: defStore, acf: acf}
+	return &LocalAppConfigFileEditor{db: db, acf: acf}
 }
 
 // GetEditableContentField returns the editable field of the app config file content
@@ -128,7 +131,7 @@ func (e *LocalAppConfigFileEditor) GetCompiledContent(ctx context.Context) (stri
 		return *e.acf.Content, nil
 	// Overlay 类型，需要先获取 BaseContent，再与 OverlayContent 合并
 	case AppConfigFileTypeOverlay:
-		provider, err := NewBaseContentProvider(e.store, e.defStore, e.acf)
+		provider, err := NewBaseContentProvider(e.db, e.acf)
 		if err != nil {
 			return "", errors.Wrap(err, "create base content provider")
 		}
@@ -138,7 +141,7 @@ func (e *LocalAppConfigFileEditor) GetCompiledContent(ctx context.Context) (stri
 			return "", errors.Wrap(err, "get base content info")
 		}
 
-		result, err := mergeContent(info.Content, e.acf.OverlayContent, e.acf.GetConfigFormat())
+		result, err := mergeAppContent(ctx, e.db, e.acf, info.Content, e.acf.OverlayContent)
 		if err != nil {
 			return "", errors.Wrap(err, "merge content")
 		}
@@ -152,18 +155,16 @@ var _ AppConfigFileEditor = (*LocalAppConfigFileEditor)(nil)
 
 // BSCPAppConfigFileEditor for ContentSourceType: BSCP
 type BSCPAppConfigFileEditor struct {
-	store    AppConfigFileStore
-	defStore AppConfigFileDefStore
-	acf      *AppConfigFile
+	db  *mongo.Database
+	acf *AppConfigFile
 }
 
 // newBSCPAppConfigFileEditor creates a new BSCPAppConfigFileEditor.
 func newBSCPAppConfigFileEditor(
-	store AppConfigFileStore,
-	defStore AppConfigFileDefStore,
+	db *mongo.Database,
 	acf *AppConfigFile,
 ) AppConfigFileEditor {
-	return &BSCPAppConfigFileEditor{store: store, defStore: defStore, acf: acf}
+	return &BSCPAppConfigFileEditor{db: db, acf: acf}
 }
 
 // GetEditableContentField returns the editable field of the app config file content
@@ -203,7 +204,7 @@ func (e *BSCPAppConfigFileEditor) GetCompiledContent(ctx context.Context) (strin
 			return "", errors.Wrap(err, "fetch content from BSCP")
 		}
 
-		result, err := mergeContent(content, e.acf.OverlayContent, e.acf.GetConfigFormat())
+		result, err := mergeAppContent(ctx, e.db, e.acf, content, e.acf.OverlayContent)
 		if err != nil {
 			return "", errors.Wrap(err, "merge content")
 		}
@@ -211,7 +212,7 @@ func (e *BSCPAppConfigFileEditor) GetCompiledContent(ctx context.Context) (strin
 
 	// Overlay 类型，需要先获取 BaseContent，再从 bscp 取配置内容合并
 	case AppConfigFileTypeOverlay:
-		provider, err := NewBaseContentProvider(e.store, e.defStore, e.acf)
+		provider, err := NewBaseContentProvider(e.db, e.acf)
 		if err != nil {
 			return "", errors.Wrap(err, "create base content provider")
 		}
@@ -226,7 +227,7 @@ func (e *BSCPAppConfigFileEditor) GetCompiledContent(ctx context.Context) (strin
 			return "", errors.Wrap(err, "fetch content from BSCP")
 		}
 
-		result, err := mergeContent(info.Content, &overlayContent, e.acf.GetConfigFormat())
+		result, err := mergeAppContent(ctx, e.db, e.acf, info.Content, &overlayContent)
 		if err != nil {
 			return "", errors.Wrap(err, "merge content")
 		}
@@ -238,3 +239,39 @@ func (e *BSCPAppConfigFileEditor) GetCompiledContent(ctx context.Context) (strin
 }
 
 var _ AppConfigFileEditor = (*BSCPAppConfigFileEditor)(nil)
+
+// mergeAppContent merges overlay into base with the merge strategy of the app which acf belongs to.
+func mergeAppContent(
+	ctx context.Context,
+	db *mongo.Database,
+	acf *AppConfigFile,
+	base string,
+	overlay *string,
+) (string, error) {
+	if lo.FromPtr(overlay) == "" {
+		return base, nil
+	}
+	strategy, err := resolveMergeStrategy(ctx, db, acf.AppID)
+	if err != nil {
+		return "", err
+	}
+	return mergeContent(base, overlay, acf.GetConfigFormat(), strategy)
+}
+
+// resolveMergeStrategy returns the YAML merge strategy for the config files of the app, which is
+// given by the ConfigFileMerge runtime mod. Apps without the mod (helm, agones, invalid stack) and
+// missing apps use the vanilla strategic merge.
+func resolveMergeStrategy(ctx context.Context, db *mongo.Database, appID string) (MergeStrategy, error) {
+	app, err := store.Of(db, bkmsapp.AppMeta).Get(ctx, bkmsapp.ByID(appID))
+	if errors.Is(err, store.ErrNotFound) {
+		return MergeStrategyStrategicMerge, nil
+	}
+	if err != nil {
+		return "", errors.Wrap(err, "get app for merge strategy")
+	}
+	configFileMerge := mods.Of(app).ConfigFileMerge
+	if !configFileMerge.Supported {
+		return MergeStrategyStrategicMerge, nil
+	}
+	return MergeStrategy(configFileMerge.Props.Strategy), nil
+}

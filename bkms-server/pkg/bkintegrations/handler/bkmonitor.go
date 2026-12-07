@@ -28,15 +28,24 @@ import (
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/bkintegrations/serializer"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
 	log "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/logging"
+	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app/appcfg"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime/capability/apmservicename"
 	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace"
+	appmodeldeploy "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/appmodel"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
 	bkmapi "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/cloudapi/bkmonitor"
 	bkmmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/observability/bkmonitor"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
 	ginperm "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/perm"
 	storereg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appmodel"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appspec"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/envvars"
 	slz "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/networking/serializer"
 )
@@ -69,45 +78,49 @@ func (h *Handler) GetApmServiceName(c *gin.Context) {
 		return
 	}
 
-	appModel, err := h.registry.AppModelStore.GetAppModel(ctx, app.ID)
+	appModel, err := store.Of(h.registry.DB, appmodel.AppModelMeta).Get(ctx, appmodel.ByApp(app.ID))
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "getting app model"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "get app model"))
+		return
+	}
+	appModel, _, err = appspec.ModelForEnv(
+		ctx, h.registry.DB, app.ID, env.Name, appModel,
+	)
+	if err != nil {
+		bkerrs.AbortInternal(c, errors.Wrap(err, "apply environment app spec"))
 		return
 	}
 
 	cfgProvider := appcfg.NewMountableFileProvider(
-		h.registry.AppConfigFileStore,
-		h.registry.AppConfigFileDefStore,
-		h.registry.AppConfigFileVersionStore,
+		h.registry.DB,
 	)
-	cfwc, err := cfgProvider.GetFrameworkMountableFile(ctx, app.ID, env.Name)
+	frameworkFile, err := cfgProvider.GetFrameworkMountableFile(ctx, app.ID, env.Name)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "getting env content"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "get environment content"))
 		return
 	}
 
 	appEnvVars, err := envvars.BuildAppEnvVars(
 		ctx, app, appModel, env,
 		envvars.NewUnifiedEnvVarsReader(
-			h.registry.ScopedEnvVarStore,
+			h.registry.DB,
 			h.registry.AppDepsVarReader,
 			h.registry.PolarisVarReader,
 		),
 	)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "building app env vars"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "build app environment variables"))
 		return
 	}
 
-	serviceName, svcErr := bkmmodel.GetApmServiceName(app.Type, cfwc.Content, appEnvVars.ToMap())
+	serviceName, svcErr := bkmmodel.GetApmServiceName(app, frameworkFile.Content, appEnvVars.ToMap())
 	if svcErr != nil {
 		log.Errorf(ctx, "get apm service name error for app %s env %s: %v", app.ID, env.Name, svcErr)
-		if errors.Is(svcErr, bkmmodel.ErrAPMConfigMissing) {
+		if errors.Is(svcErr, apmservicename.ErrConfigMissing) {
 			bkerrs.AbortWithErr(c, bkerrs.WrapAPMConfigMissing(svcErr, app.ID, env.Name))
 			return
 		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrapf(svcErr, bkerrs.ErrCodeInternalServerError,
-			"resolve apm service name for app %s env %s", app.ID, env.Name))
+		bkerrs.AbortInternal(c, errors.Wrapf(svcErr, "resolve apm service name for app %s env %s", app.ID, env.Name))
 		return
 	}
 
@@ -145,17 +158,18 @@ func (h *Handler) ListApms(c *gin.Context) {
 
 	client, err := bkmapi.NewMonitorClient(auth.MustGetUser(ctx).ID)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "new bkmonitor client"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "new bkmonitor client"))
 		return
 	}
 
 	resp, err := client.ListApmApp(ctx, cast.ToInt64(ws.BkSystems.BkMonitorProjectID))
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "list apm app"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "list apm apps"))
 		return
 	}
 
-	envList, err := h.registry.EnvStore.ListStdEnvs(ctx, ws.ID)
+	envList, err := store.Of(h.registry.DB, envmodel.EnvMeta).
+		List(ctx, envmodel.StdEnvsIn(ws.ID), envmodel.NewestFirst())
 	if err != nil {
 		bkerrs.AbortWithErr(c, err)
 		return
@@ -164,9 +178,9 @@ func (h *Handler) ListApms(c *gin.Context) {
 		return item.Name, item
 	})
 
-	apmMap, err := h.registry.ApmInstConfigStore.GetApmIDMap(ctx, ws.ID)
+	apmMap, err := bkmmodel.GetApmIDMap(ctx, h.registry.DB, ws.ID)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "list apm from store"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "list apm from store"))
 		return
 	}
 
@@ -242,20 +256,21 @@ func (h *Handler) CreateEnvApm(c *gin.Context) {
 		return
 	}
 
-	ws, err := h.registry.WorkspaceStore.Get(ctx, env.WorkspaceID)
+	ws, err := h.workspaces().Get(ctx, workspace.ByWorkspaceID(env.WorkspaceID))
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get workspace"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "get workspace"))
 		return
 	}
 	if ws.BkSystems.BkMonitorProjectID == "" {
 		bkerrs.AbortWithErr(
 			c,
-			bkerrs.Errorf(bkerrs.ErrCodeInvalidRequest, "bk monitor project is not ready for workspace %s", ws.ID),
+			bkerrs.Errorf(bkerrs.ErrCodeInvalidRequest,
+				i18n.Msg("bk monitor project is not ready for workspace %s"), ws.ID),
 		)
 		return
 	}
 
-	apmSvc := bkmmodel.NewApmService(storereg.G().ApmInstConfigStore, storereg.G().ScopedEnvVarStore)
+	apmSvc := bkmmodel.NewApmService(storereg.G().DB)
 	apm, err := apmSvc.CreateAndBindToEnv(
 		ctx,
 		env.ID,
@@ -268,12 +283,12 @@ func (h *Handler) CreateEnvApm(c *gin.Context) {
 		},
 	)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "create and bind apm to env"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "create and bind apm to environment"))
 		return
 	}
 
 	// APM 创建成功后，异步将 workspace 下 admin/sre 人员同步到新告警组
-	go bkmmodel.NewUserGroupService(storereg.G().EnvStore).SyncMembersForEnvWithRetry(
+	go bkmmodel.NewUserGroupService(storereg.G().DB).SyncMembersForEnvWithRetry(
 		context.WithoutCancel(ctx), ws, env.Name, auth.MustGetUser(ctx).ID,
 	)
 
@@ -314,13 +329,13 @@ func (h *Handler) BindApmToEnv(c *gin.Context) {
 		return
 	}
 
-	ws, err := h.registry.WorkspaceStore.Get(ctx, env.WorkspaceID)
+	ws, err := h.workspaces().Get(ctx, workspace.ByWorkspaceID(env.WorkspaceID))
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get workspace"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "get workspace"))
 		return
 	}
 
-	apmSvc := bkmmodel.NewApmService(storereg.G().ApmInstConfigStore, storereg.G().ScopedEnvVarStore)
+	apmSvc := bkmmodel.NewApmService(storereg.G().DB)
 	apm, err := apmSvc.Get(
 		ctx,
 		cast.ToInt64(uriInput.ApmID),
@@ -331,12 +346,21 @@ func (h *Handler) BindApmToEnv(c *gin.Context) {
 		},
 	)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get or create apm"))
+		bkerrs.AbortWithErr(
+			c,
+			bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get or create apm"),
+			bkerrs.WhenIs(
+				bkmapi.ErrApmAppNotFound,
+				bkerrs.ErrCodeInvalidArgument,
+				i18n.Msg("APM app %d not found in BK-Monitor"),
+				cast.ToInt64(uriInput.ApmID),
+			),
+		)
 		return
 	}
 
 	if err = apmSvc.BindToEnv(ctx, apm, env.ID, env.Name); err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "bind apm to env"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "bind apm to environment"))
 		return
 	}
 
@@ -370,16 +394,12 @@ func (h *Handler) GetEnvApm(c *gin.Context) {
 		return
 	}
 
-	apm, err := h.registry.ApmInstConfigStore.GetByEnvID(ctx, env.ID)
+	apm, err := store.Of(h.registry.DB, bkmmodel.ApmInstConfigMeta).Get(ctx, bkmmodel.ApmBoundToEnv(env.ID))
 	if err != nil {
-		if errors.Is(err, bkmmodel.ErrApmInstConfigNotFound) {
-			bkerrs.AbortWithErr(
-				c,
-				bkerrs.Errorf(bkerrs.ErrCodeNotFound, "apm not found for environment %s", uriInput.EnvID),
-			)
-			return
-		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get apm by env id"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "get apm by environment ID"),
+			bkerrs.WhenIs(bkmmodel.ErrApmInstConfigNotFound, bkerrs.ErrCodeNotFound,
+				i18n.Msg("apm not found for environment %s"), uriInput.EnvID),
+		)
 		return
 	}
 
@@ -391,68 +411,47 @@ func (h *Handler) GetEnvApm(c *gin.Context) {
 //	@ID			GetInstanceTimeSeries
 //	@Summary	查询实例监控指标时序数据
 //	@Tags		bkintegrations-bkmonitor
+//	@Accept		json
 //	@Produce	json
 //	@Security	BkUserInfo
 //	@Security	BkUserCredential
-//	@Param		appID		path		string		true	"应用 ID"
-//	@Param		envName		path		string		true	"环境名称"
-//	@Param		instances	query		[]string	true	"实例名称列表"
-//	@Param		metricKey	query		string		true	"指标标识"
-//	@Param		startTime	query		int			true	"开始时间（Unix 时间戳）"
-//	@Param		endTime	    query		int			true	"结束时间（Unix 时间戳）"
-//	@Param		interval	query		int			false	"汇聚周期（秒），默认 60"
-//	@Success	200			{object}	serializer.InstanceTimeSeriesResp
-//	@Failure	400			{object}	bkerrs.GinErrorOutput
-//	@Failure	404			{object}	bkerrs.GinErrorOutput
-//	@Router		/apps/{appID}/envs/{envName}/bkmonitor/instance-time-series [get]
+//	@Param		appID	path		string										true	"应用 ID"
+//	@Param		envName	path		string										true	"环境名称"
+//	@Param		body	body		serializer.GetInstanceTimeSeriesQueryInput	true	"查询参数"
+//	@Success	200		{object}	serializer.InstanceTimeSeriesResp
+//	@Failure	400		{object}	bkerrs.GinErrorOutput
+//	@Failure	404		{object}	bkerrs.GinErrorOutput
+//	@Router		/apps/{appID}/envs/{envName}/bkmonitor/instance-time-series [post]
 func (h *Handler) GetInstanceTimeSeries(c *gin.Context) {
 	ctx := c.Request.Context()
 	var uriInput serializer.AppEnvURIInput
 	var queryInput serializer.GetInstanceTimeSeriesQueryInput
-	if err := ginutils.BindURIQuery(c, &uriInput, &queryInput); err != nil {
+	if err := ginutils.BindURIJSON(c, &uriInput, &queryInput); err != nil {
 		bkerrs.AbortWithErr(c, err)
 		return
 	}
 	queryInput.Normalize()
-	app, env, err := ginperm.ValidateAppEnvByName(ctx, h.registry, uriInput.AppID, uriInput.EnvName, ginperm.TypeView)
+	target, err := h.validateInstanceMonitorTarget(ctx, uriInput)
 	if err != nil {
 		bkerrs.AbortWithErr(c, err)
 		return
 	}
-	ws, err := h.registry.WorkspaceStore.Get(ctx, app.WorkspaceID)
-	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get workspace"))
-		return
-	}
-	if ws.BkSystems.BkMonitorProjectID == "" {
-		bkerrs.AbortWithErr(
-			c,
-			bkerrs.Errorf(bkerrs.ErrCodeInvalidRequest, "bk monitor project is not ready for workspace %s", ws.ID),
-		)
-		return
-	}
-	if env.Cluster.ClusterID == "" || env.Cluster.Namespace == "" {
-		bkerrs.AbortWithErr(
-			c,
-			bkerrs.Errorf(bkerrs.ErrCodeInvalidRequest, "cluster info is not configured for environment %s", env.Name),
-		)
-		return
-	}
-	metricSvc := bkmmodel.NewMetricTimeSeriesService()
 
-	result, err := metricSvc.QueryTimeSeries(ctx, &bkmmodel.MetricsQuery{
-		BkBizID:    cast.ToInt64(ws.BkSystems.BkMonitorProjectID),
-		ClusterID:  env.Cluster.ClusterID,
-		Namespace:  env.Cluster.Namespace,
+	// 按请求传入的实例直接查询，不校验实例是否属于该环境；集群、命名空间取自环境绑定信息
+	result, err := bkmmodel.NewMetricTimeSeriesService().QueryTimeSeries(ctx, &bkmmodel.MetricsQuery{
+		BkBizID:    target.bkBizID,
+		ClusterID:  target.env.Cluster.ClusterID,
+		Namespace:  target.env.Cluster.Namespace,
 		Instances:  queryInput.Instances,
 		MetricKeys: []string{queryInput.MetricKey},
+		Method:     bkmmodel.AggMethod(queryInput.Method),
 		StartTime:  queryInput.StartTime,
 		EndTime:    queryInput.EndTime,
 		Interval:   queryInput.Interval,
 		Username:   auth.MustGetUser(ctx).ID,
 	})
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "query instance metrics"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "query instance metrics"))
 		return
 	}
 
@@ -483,6 +482,131 @@ func (h *Handler) GetInstanceTimeSeries(c *gin.Context) {
 	}
 
 	ginutils.OK(c, &serializer.InstanceTimeSeriesResp{Data: respData})
+}
+
+// RankInstances 按指定指标的平均值查询环境实例的 Top / Bottom N
+//
+//	@ID			RankInstances
+//	@Summary	按指定指标的平均值查询环境实例的 Top / Bottom N
+//	@Tags		bkintegrations-bkmonitor
+//	@Accept		json
+//	@Produce	json
+//	@Security	BkUserInfo
+//	@Security	BkUserCredential
+//	@Param		appID	path		string							true	"应用 ID"
+//	@Param		envName	path		string							true	"环境名称"
+//	@Param		body	body		serializer.RankInstancesQueryInput	true	"查询参数"
+//	@Success	200		{object}	serializer.RankInstancesResp
+//	@Failure	400		{object}	bkerrs.GinErrorOutput
+//	@Router		/apps/{appID}/envs/{envName}/bkmonitor/instance-ranks [post]
+func (h *Handler) RankInstances(c *gin.Context) {
+	ctx := c.Request.Context()
+	var uriInput serializer.AppEnvURIInput
+	var queryInput serializer.RankInstancesQueryInput
+	if err := ginutils.BindURIJSON(c, &uriInput, &queryInput); err != nil {
+		bkerrs.AbortWithErr(c, err)
+		return
+	}
+	queryInput.Normalize()
+	target, err := h.validateInstanceMonitorTarget(ctx, uriInput)
+	if err != nil {
+		bkerrs.AbortWithErr(c, err)
+		return
+	}
+
+	// 传了实例时只在这批 Pod 中排名；否则取最新部署的工作负载，在它的全部 Pod 中排名
+	var workloadKind, workloadName string
+	if len(queryInput.Instances) == 0 {
+		if workloadKind, workloadName, err = h.getRankWorkload(ctx, target); err != nil {
+			bkerrs.AbortWithErr(c, err)
+			return
+		}
+	}
+
+	ranks, err := bkmmodel.NewMetricTimeSeriesService().RankInstances(ctx, &bkmmodel.InstanceRankQuery{
+		BkBizID:      target.bkBizID,
+		ClusterID:    target.env.Cluster.ClusterID,
+		Namespace:    target.env.Cluster.Namespace,
+		Instances:    queryInput.Instances,
+		WorkloadKind: workloadKind,
+		WorkloadName: workloadName,
+		RankBy:       queryInput.RankBy,
+		Method:       bkmmodel.AggMethod(queryInput.Method),
+		Limit:        queryInput.Limit,
+		RankType:     bkmmodel.RankType(queryInput.RankType),
+		StartTime:    queryInput.StartTime,
+		EndTime:      queryInput.EndTime,
+		Interval:     queryInput.Interval,
+		Username:     auth.MustGetUser(ctx).ID,
+	})
+	if err != nil {
+		bkerrs.AbortInternal(c, errors.Wrap(err, "rank instances"))
+		return
+	}
+
+	ginutils.OK(c, &serializer.RankInstancesResp{
+		Data: lo.Map(ranks, func(r *bkmmodel.InstanceRank, _ int) *serializer.InstanceRankOutput {
+			return &serializer.InstanceRankOutput{Instance: r.Instance, Value: r.Value, Unit: r.Unit}
+		}),
+	})
+}
+
+// getRankWorkload 取默认泳道（空泳道名）最新部署记录的主工作负载，用于圈定排名的候选 Pod；只查部署记录、不访问集群。
+// 仅 AppModel 类型应用存在部署记录
+func (h *Handler) getRankWorkload(ctx context.Context, target *instanceMonitorTarget) (string, string, error) {
+	if !appruntime.IsAppModelType(target.app.Type) {
+		return "", "", bkerrs.Errorf(
+			bkerrs.ErrCodeInvalidArgument,
+			i18n.Msg(
+				"ranking all instances is not supported for app type %s, specify instances instead",
+			),
+			target.app.Type,
+		)
+	}
+	kind, name, err := appmodeldeploy.GetLatestWorkload(ctx, h.registry.DB, target.app.ID, target.env.Name, "")
+	if err != nil {
+		if errors.Is(err, appmodeldeploy.ErrDeployRecordNotFound) {
+			return "", "", bkerrs.Wrap(err, bkerrs.ErrCodeNotFound, i18n.Msg("deploy record not found"))
+		}
+		return "", "", bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get deployed workload")
+	}
+	return kind, name, nil
+}
+
+// instanceMonitorTarget 实例监控查询的目标：应用、环境与蓝鲸监控业务 ID
+type instanceMonitorTarget struct {
+	app     *bkmsapp.Application
+	env     *envmodel.Environment
+	bkBizID int64
+}
+
+// validateInstanceMonitorTarget 校验应用环境的查看权限，并确认工作空间已开通蓝鲸监控、环境已绑定集群与命名空间
+func (h *Handler) validateInstanceMonitorTarget(
+	ctx context.Context, uriInput serializer.AppEnvURIInput,
+) (*instanceMonitorTarget, error) {
+	app, env, err := ginperm.ValidateAppEnvByName(ctx, h.registry, uriInput.AppID, uriInput.EnvName, ginperm.TypeView)
+	if err != nil {
+		return nil, err
+	}
+	ws, err := h.workspaces().Get(ctx, workspace.ByWorkspaceID(app.WorkspaceID))
+	if err != nil {
+		return nil, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get workspace")
+	}
+	if ws.BkSystems.BkMonitorProjectID == "" {
+		return nil, bkerrs.Errorf(
+			bkerrs.ErrCodeInvalidRequest, i18n.Msg("bk monitor project is not ready for workspace %s"), ws.ID,
+		)
+	}
+	if env.Cluster.ClusterID == "" || env.Cluster.Namespace == "" {
+		return nil, bkerrs.Errorf(
+			bkerrs.ErrCodeInvalidRequest, i18n.Msg("cluster info is not configured for environment %s"), env.Name,
+		)
+	}
+	return &instanceMonitorTarget{
+		app:     app,
+		env:     env,
+		bkBizID: cast.ToInt64(ws.BkSystems.BkMonitorProjectID),
+	}, nil
 }
 
 // ListDashboardDirectoryTree 获取蓝鲸监控仪表盘数据
@@ -518,7 +642,7 @@ func (h *Handler) ListDashboardDirectoryTree(c *gin.Context) {
 			bkerrs.Wrapf(
 				err,
 				bkerrs.ErrCodeInvalidRequest,
-				"bk monitor project is not ready for workspace %s",
+				i18n.Msg("bk monitor project is not ready for workspace %s"),
 				ws.ID,
 			),
 		)
@@ -527,13 +651,13 @@ func (h *Handler) ListDashboardDirectoryTree(c *gin.Context) {
 
 	client, err := bkmapi.NewMonitorClient(auth.MustGetUser(ctx).ID)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "new bkmonitor client"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "new bkmonitor client"))
 		return
 	}
 
 	tree, err := client.GetDashboardDirectoryTree(ctx, bkMonitorProjectID)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "list dashboard directory tree"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "list dashboard directory tree"))
 		return
 	}
 

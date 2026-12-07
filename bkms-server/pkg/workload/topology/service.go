@@ -24,11 +24,13 @@ import (
 	"time"
 
 	"github.com/pkg/errors"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	log "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/logging"
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime"
 	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
 	polarisenvvars "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris/envvars"
 	depenvvars "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/depservice/envvars"
@@ -38,44 +40,60 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/kubernetes/cluster"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/kubernetes/discovery"
 	k8smanifest "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/kubernetes/manifest"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appmodel"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appspec"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/envvars"
 	envvartypes "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/envvars/types"
 )
 
 // Service 拓扑服务，对外提供拓扑图查询能力
 type Service struct {
-	store             ResourceSnapshotStore
-	builder           *Builder
-	appModelStore     appmodel.AppModelStore
-	scopedEnvVarStore envvars.ScopedEnvVarStore
-	appDepsVarReader  *depenvvars.Reader
-	polarisVarReader  *polarisenvvars.Reader
+	snapshots        *ResourceSnapshotStore
+	builder          *Builder
+	db               *mongo.Database
+	appDepsVarReader *depenvvars.Reader
+	polarisVarReader *polarisenvvars.Reader
 }
 
 // NewService 创建 Service 实例
 func NewService(
-	store ResourceSnapshotStore,
+	db *mongo.Database,
 	builder *Builder,
-	appModelStore appmodel.AppModelStore,
-	scopedEnvVarStore envvars.ScopedEnvVarStore,
 	appDepsVarReader *depenvvars.Reader,
 	polarisVarReader *polarisenvvars.Reader,
 ) *Service {
 	return &Service{
-		store:             store,
-		builder:           builder,
-		appModelStore:     appModelStore,
-		scopedEnvVarStore: scopedEnvVarStore,
-		appDepsVarReader:  appDepsVarReader,
-		polarisVarReader:  polarisVarReader,
+		snapshots:        store.Of(db, ResourceSnapshotMeta),
+		builder:          builder,
+		db:               db,
+		appDepsVarReader: appDepsVarReader,
+		polarisVarReader: polarisVarReader,
 	}
+}
+
+// findSnapshot 获取资源快照，早期快照没有 WorkspaceID 时按应用补齐（仅内存中，不回写）
+func (s *Service) findSnapshot(
+	ctx context.Context, appID, envName, trafficLaneName string,
+) (*ResourceSnapshot, error) {
+	snapshot, err := FindSnapshot(ctx, s.snapshots, appID, envName, trafficLaneName)
+	if err != nil || snapshot == nil || snapshot.WorkspaceID != "" {
+		return snapshot, err
+	}
+	app, err := store.Of(s.db, bkmsapp.AppMeta).Get(ctx, bkmsapp.ByID(appID))
+	if err != nil {
+		// 只影响按空间解析集群 Token，开关关闭时集群配置不依赖空间
+		log.Warnf(ctx, "topology service: get app %s to fill snapshot workspace: %v", appID, err)
+		return snapshot, nil
+	}
+	snapshot.WorkspaceID = app.WorkspaceID
+	return snapshot, nil
 }
 
 // GetTopology 获取指定应用环境的资源拓扑图
 // 流程：从 Store 读取 ResourceSnapshot → 调用 Builder 构建拓扑 → 处理无数据场景
 func (s *Service) GetTopology(ctx context.Context, appID, envName, trafficLaneName string) (*Graph, error) {
-	snapshot, err := s.store.Get(ctx, appID, envName, trafficLaneName)
+	snapshot, err := s.findSnapshot(ctx, appID, envName, trafficLaneName)
 	if err != nil {
 		return nil, errors.Wrapf(err, "get resource snapshot for %s/%s/%s", appID, envName, trafficLaneName)
 	}
@@ -238,18 +256,22 @@ func (s *Service) maskManifestSensitiveValues(
 	obj *unstructured.Unstructured,
 ) error {
 	// 非 AppModel 类型的应用没有应用环境变量上下文，但仍需执行 Secret 等资源级脱敏
-	if !bkmsapp.IsAppModelType(app.Type) {
+	if !appruntime.IsAppModelType(app.Type) {
 		k8smanifest.NewMasker(nil, envvartypes.SensitiveValueMask).Mask(obj)
 		return nil
 	}
-	appModel, err := s.appModelStore.GetAppModel(ctx, app.ID)
+	appModel, err := store.Of(s.db, appmodel.AppModelMeta).Get(ctx, appmodel.ByApp(app.ID))
 	if err != nil {
 		return errors.Wrap(err, "get app model")
+	}
+	appModel, _, err = appspec.ModelForEnv(ctx, s.db, app.ID, env.Name, appModel)
+	if err != nil {
+		return errors.Wrap(err, "apply env app spec")
 	}
 
 	appEnvVars, err := envvars.BuildAppEnvVars(
 		ctx, app, appModel, env,
-		envvars.NewUnifiedEnvVarsReader(s.scopedEnvVarStore, s.appDepsVarReader, s.polarisVarReader),
+		envvars.NewUnifiedEnvVarsReader(s.db, s.appDepsVarReader, s.polarisVarReader),
 	)
 	if err != nil {
 		return errors.Wrap(err, "build app env vars")
@@ -274,7 +296,7 @@ func (s *Service) maskManifestSensitiveValues(
 func (s *Service) resolveAndValidateNode(
 	ctx context.Context, appID, envName, trafficLaneName, nodeID string,
 ) (*ResourceSnapshot, *cluster.Config, string, string, string, error) {
-	snapshot, err := s.store.Get(ctx, appID, envName, trafficLaneName)
+	snapshot, err := s.findSnapshot(ctx, appID, envName, trafficLaneName)
 	if err != nil {
 		return nil, nil, "", "", "", errors.Wrapf(
 			err,
@@ -300,7 +322,10 @@ func (s *Service) resolveAndValidateNode(
 	}
 
 	// 创建集群配置并执行范围校验
-	clusterCfg := cluster.NewConfig(snapshot.ClusterID)
+	clusterCfg, err := cluster.NewConfigForWorkspace(ctx, snapshot.WorkspaceID, snapshot.ClusterID)
+	if err != nil {
+		return nil, nil, "", "", "", errors.Wrap(err, "build cluster config")
+	}
 	validator := NewScopeValidator(snapshot, clusterCfg)
 	if err = validator.Validate(ctx, kind, ns, name); err != nil {
 		return nil, nil, "", "", "", err

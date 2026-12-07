@@ -17,7 +17,7 @@
 -->
 
 <template>
-  <div class="bg-[#F5F7FA] px-[24px] py-[16px]">
+  <div class="bkms-bg-page rounded-bkms-card px-[24px] py-[16px]">
     <Loading :loading="isLoading">
       <Form
         ref="formRef"
@@ -101,7 +101,7 @@
         >
           {{ $t('服务"{0}"未上线全量版本，请先将服务上线到全部实例。', [currentServiceName]) }}
           <a
-            class="text-[#3a84ff]"
+            class="bkms-text-brand"
             :href="bscpServiceReleaseUrl"
             target="_blank"
             >{{ $t('去上线') }}
@@ -129,12 +129,12 @@
   import { ApiServerService } from '~/api/modules/bkmsserver';
   import { hasErrorCode } from '~/common/util';
 
-  import type { AppConfigFileOutputObj, BSCPAppConfigFileConfig } from '~/@types/v1/app-config-files';
+  import type { BSCPConfigInput, DefDetailObj } from '~/@types/v1/app-config-file-defs';
   import type { BSCPBizOutput, BSCPConfigOutput, BSCPServiceOutput } from '~/@types/v1/bkintegrations-bscp';
 
   interface Emits {
-    (e: 'update:modelValue', value: BSCPAppConfigFileConfig): void;
-    (e: 'change', value: BSCPAppConfigFileConfig): void;
+    (e: 'update:modelValue', value: BSCPConfigInput): void;
+    (e: 'change', value: BSCPConfigInput): void;
     (e: 'validate', isValid: boolean): void;
     (e: 'yaml-validate', isValid: boolean): void;
     (e: 'service-not-fully-released', isNotFullyReleased: boolean): void;
@@ -142,9 +142,9 @@
   }
 
   interface Props {
-    currentFile?: AppConfigFileOutputObj | null;
+    currentFile?: DefDetailObj | null;
     isEdit?: boolean;
-    modelValue: BSCPAppConfigFileConfig;
+    modelValue: BSCPConfigInput;
   }
 
   const props = withDefaults(defineProps<Props>(), {

@@ -20,12 +20,18 @@ package handler
 
 import (
 	"github.com/gin-gonic/gin"
+	"github.com/pkg/errors"
 	"github.com/samber/lo"
 
+	bkciproject "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/bkintegrations/bkci"
 	slz "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/bkintegrations/serializer"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/coderepo"
+	coderepoapierrs "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/coderepo/apierrs"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/cloudapi/bkci"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/sourcectl"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
 )
 
@@ -51,21 +57,21 @@ func (h *Handler) ListBkCIOAuthGitProjects(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	project, err := h.registry.BkCIProjectStore.GetByWorkspace(ctx, uriInput.WorkspaceID)
+	project, err := h.bkciProjects().Get(ctx, bkciproject.ByWorkspace(uriInput.WorkspaceID))
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get workspace project"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "get workspace project"))
 		return
 	}
 
 	client, err := bkci.New(auth.MustGetUser(ctx))
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "initial bkci client"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "initial bkci client"))
 		return
 	}
 
 	projects, err := client.ListOAuthGitProjects(ctx, project.Code, queryInput.Keyword)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "list bkci oauth git projects"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "list bkci oauth git projects"))
 		return
 	}
 
@@ -97,21 +103,21 @@ func (h *Handler) GetBkCIOAuthUrl(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	project, err := h.registry.BkCIProjectStore.GetByWorkspace(ctx, uriInput.WorkspaceID)
+	project, err := h.bkciProjects().Get(ctx, bkciproject.ByWorkspace(uriInput.WorkspaceID))
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get workspace project"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "get workspace project"))
 		return
 	}
 
 	client, err := bkci.New(auth.MustGetUser(ctx))
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "initial bkci client"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "initial bkci client"))
 		return
 	}
 
 	url, err := client.GetOAuthUrl(ctx, project.Code)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get bkci oauth url"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "get bkci oauth url"))
 		return
 	}
 
@@ -142,15 +148,15 @@ func (h *Handler) ListBkCIPipelines(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	project, err := h.registry.BkCIProjectStore.GetByWorkspace(ctx, uriInput.WorkspaceID)
+	project, err := h.bkciProjects().Get(ctx, bkciproject.ByWorkspace(uriInput.WorkspaceID))
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get workspace project"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "get workspace project"))
 		return
 	}
 
 	client, err := bkci.New(auth.MustGetUser(ctx))
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "initial bkci client"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "initial bkci client"))
 		return
 	}
 
@@ -162,7 +168,7 @@ func (h *Handler) ListBkCIPipelines(c *gin.Context) {
 		queryInput.PageSize,
 	)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "list bkci pipelines"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "list bkci pipelines"))
 		return
 	}
 
@@ -194,21 +200,30 @@ func (h *Handler) GetBkCIPipeline(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	project, err := h.registry.BkCIProjectStore.GetByWorkspace(ctx, uriInput.WorkspaceID)
+	project, err := h.bkciProjects().Get(ctx, bkciproject.ByWorkspace(uriInput.WorkspaceID))
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get bkci project"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "get bkci project"))
 		return
 	}
 
 	client, err := bkci.New(auth.MustGetUser(ctx))
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "initial bkci client"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "initial bkci client"))
 		return
 	}
 
 	pipeline, err := client.GetPipeline(ctx, project.Code, uriInput.PipelineID)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get bkci pipeline"))
+		bkerrs.AbortWithErr(
+			c,
+			errors.Wrap(err, "get bkci pipeline"),
+			bkerrs.WhenIs(
+				bkci.ObjectNotFound,
+				bkerrs.ErrCodeNotFound,
+				i18n.Msg("bkci pipeline %s not found"),
+				uriInput.PipelineID,
+			),
+		)
 		return
 	}
 
@@ -236,21 +251,30 @@ func (h *Handler) GetBkCIPipelineVariables(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	project, err := h.registry.BkCIProjectStore.GetByWorkspace(ctx, uriInput.WorkspaceID)
+	project, err := h.bkciProjects().Get(ctx, bkciproject.ByWorkspace(uriInput.WorkspaceID))
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get workspace project"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "get workspace project"))
 		return
 	}
 
 	client, err := bkci.New(auth.MustGetUser(ctx))
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "initial bkci client"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "initial bkci client"))
 		return
 	}
 
 	pipeline, err := client.GetPipeline(ctx, project.Code, uriInput.PipelineID)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get bkci pipeline"))
+		bkerrs.AbortWithErr(
+			c,
+			errors.Wrap(err, "get bkci pipeline"),
+			bkerrs.WhenIs(
+				bkci.ObjectNotFound,
+				bkerrs.ErrCodeNotFound,
+				i18n.Msg("bkci pipeline %s not found"),
+				uriInput.PipelineID,
+			),
+		)
 		return
 	}
 
@@ -282,41 +306,7 @@ func (h *Handler) GetBkCIPipelineVariables(c *gin.Context) {
 //	@Failure	400			{object}	bkerrs.GinErrorOutput
 //	@Router		/workspaces/{workspaceID}/bkci-repositories/branches [get]
 func (h *Handler) ListBkCIRepositoryBranches(c *gin.Context) {
-	var uriInput slz.BkCIWorkspaceURIInput
-	var queryInput slz.BkCIRepositoryRefsQueryInput
-	if err := ginutils.BindURIQuery(c, &uriInput, &queryInput); err != nil {
-		bkerrs.AbortWithErr(c, err)
-		return
-	}
-
-	ctx := c.Request.Context()
-	project, err := h.registry.BkCIProjectStore.GetByWorkspace(ctx, uriInput.WorkspaceID)
-	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get workspace project"))
-		return
-	}
-
-	client, err := bkci.New(auth.MustGetUser(ctx))
-	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "initial bkci client"))
-		return
-	}
-
-	refs, err := client.ListRepositoryBranches(
-		ctx,
-		project.Code,
-		queryInput.RepositoryID,
-		queryInput.RepositoryType,
-		queryInput.Search,
-		queryInput.Page,
-		queryInput.PageSize,
-	)
-	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "list bkci repository branches"))
-		return
-	}
-
-	ginutils.OK(c, &slz.ListBkCIRepositoryBranchesOutput{Data: newBkCIRepositoryRefsOutput(refs)})
+	h.listRepositoryRefs(c, sourcectl.RefKindBranch)
 }
 
 // ListBkCIRepositoryTags 获取代码仓库标签列表
@@ -337,6 +327,11 @@ func (h *Handler) ListBkCIRepositoryBranches(c *gin.Context) {
 //	@Failure	400			{object}	bkerrs.GinErrorOutput
 //	@Router		/workspaces/{workspaceID}/bkci-repositories/tags [get]
 func (h *Handler) ListBkCIRepositoryTags(c *gin.Context) {
+	h.listRepositoryRefs(c, sourcectl.RefKindTag)
+}
+
+// listRepositoryRefs 列出分支或 Tag
+func (h *Handler) listRepositoryRefs(c *gin.Context, kind sourcectl.RefKind) {
 	var uriInput slz.BkCIWorkspaceURIInput
 	var queryInput slz.BkCIRepositoryRefsQueryInput
 	if err := ginutils.BindURIQuery(c, &uriInput, &queryInput); err != nil {
@@ -344,38 +339,28 @@ func (h *Handler) ListBkCIRepositoryTags(c *gin.Context) {
 		return
 	}
 
-	ctx := c.Request.Context()
-	project, err := h.registry.BkCIProjectStore.GetByWorkspace(ctx, uriInput.WorkspaceID)
-	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get workspace project"))
-		return
-	}
-
-	client, err := bkci.New(auth.MustGetUser(ctx))
-	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "initial bkci client"))
-		return
-	}
-
-	refs, err := client.ListRepositoryTags(
-		ctx,
-		project.Code,
-		queryInput.RepositoryID,
-		queryInput.RepositoryType,
-		queryInput.Search,
-		queryInput.Page,
-		queryInput.PageSize,
+	refs, err := coderepo.ListRefs(
+		c.Request.Context(), h.registry.DB, uriInput.WorkspaceID,
+		queryInput.RepositoryID, sourcectl.BkCIRepoIDType(queryInput.RepositoryType),
+		sourcectl.RefsQuery{
+			Kind: kind, Search: queryInput.Search, Page: queryInput.Page, PageSize: queryInput.PageSize,
+		},
 	)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "list bkci repository tags"))
+		bkerrs.AbortWithErr(c, errors.Wrapf(err, "list repository %ss", kind), coderepoapierrs.Rules)
 		return
 	}
 
-	ginutils.OK(c, &slz.ListBkCIRepositoryTagsOutput{Data: newBkCIRepositoryRefsOutput(refs)})
+	data := newBkCIRepositoryRefsOutput(refs)
+	if kind == sourcectl.RefKindTag {
+		ginutils.OK(c, &slz.ListBkCIRepositoryTagsOutput{Data: data})
+		return
+	}
+	ginutils.OK(c, &slz.ListBkCIRepositoryBranchesOutput{Data: data})
 }
 
-func newBkCIRepositoryRefsOutput(refs []bkci.RepositoryRef) []*slz.BkCIRepositoryRefOutput {
-	return lo.Map(refs, func(ref bkci.RepositoryRef, _ int) *slz.BkCIRepositoryRefOutput {
+func newBkCIRepositoryRefsOutput(refs []sourcectl.Ref) []*slz.BkCIRepositoryRefOutput {
+	return lo.Map(refs, func(ref sourcectl.Ref, _ int) *slz.BkCIRepositoryRefOutput {
 		return new(slz.BkCIRepositoryRefOutput).FromModel(ref)
 	})
 }

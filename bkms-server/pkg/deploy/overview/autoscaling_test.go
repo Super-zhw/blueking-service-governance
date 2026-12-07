@@ -27,6 +27,7 @@ import (
 	"github.com/pkg/errors"
 	"golang.org/x/sync/semaphore"
 
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/testutil"
 	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/gpa"
 )
@@ -41,7 +42,7 @@ var _ = Describe("autoscaling helpers", func() {
 		)
 
 		BeforeEach(func() {
-			ctx = context.Background()
+			ctx = testutil.NewDefaultTenantContext()
 			sem = semaphore.NewWeighted(maxConcurrentK8sRequests)
 			client = &gpa.ClusterClient{}
 			target = autoscalingTarget{envName: "prod", namespace: "ns-1", crName: "gpa-app"}
@@ -115,6 +116,25 @@ var _ = Describe("autoscaling helpers", func() {
 			))
 			Expect(byCluster["cls-2"]).To(ConsistOf(
 				autoscalingTarget{envName: "prod", namespace: "ns-prod", crName: "gpa-prod"},
+			))
+		})
+
+		It("prefixes GPA CR name when environment shares namespace", func() {
+			sharedEnv := newEnv("feat-1", "cls-1", "ns-dev")
+			sharedEnv.NsSharing.ResPrefix = "f1a2b"
+			envs := []envmodel.Environment{
+				newEnv("dev", "cls-1", "ns-dev"),
+				sharedEnv,
+			}
+			rows := []EnvRow{
+				newRow("dev", &AutoscalingInfo{Enabled: true, CRName: "gpa-app"}),
+				newRow("feat-1", &AutoscalingInfo{Enabled: true, CRName: "gpa-app"}),
+			}
+
+			byCluster := groupAutoscalingTargetsByCluster(envs, rows)
+			Expect(byCluster["cls-1"]).To(ConsistOf(
+				autoscalingTarget{envName: "dev", namespace: "ns-dev", crName: "gpa-app"},
+				autoscalingTarget{envName: "feat-1", namespace: "ns-dev", crName: "f1a2b-gpa-app"},
 			))
 		})
 

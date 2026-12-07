@@ -18,10 +18,16 @@
 
 import { h } from 'vue';
 
-import { type AppInstanceOutputObj } from '~/@types/v1/instance';
 import { i18n } from '~/modules/i18n';
 
+import type { AppInstanceOutputObj } from '~/@types/v1/instance';
+
 const { t } = i18n.global;
+
+/** 只有获取到北极星信息的实例可以调整权重。 */
+export function canAdjustInstanceWeight(instance: AppInstanceOutputObj): boolean {
+  return (instance.polarisInfos?.length ?? 0) > 0;
+}
 
 /** 判断实例是否可以灰度（只有 Running 和 Pending 状态可以灰度） */
 export function canInstanceGrayDeploy(instance: AppInstanceOutputObj): boolean {
@@ -38,6 +44,19 @@ export function isPolarisHealthy(instance: AppInstanceOutputObj): boolean {
   return instance.polarisInfos?.every(p => p.isHealthy) ?? false;
 }
 
+/**
+ * 判断实例是否命中 Pod IP / Node IP 筛选。
+ * 同一字段的多个值，以及两个字段之间均按 OR 处理；比较使用严格相等。
+ */
+export function matchesInstanceIPFilter(
+  instance: AppInstanceOutputObj,
+  podIPs: string[] = [],
+  nodeIPs: string[] = [],
+): boolean {
+  if (!podIPs.length && !nodeIPs.length) return true;
+  return podIPs.includes(instance.ip ?? '') || nodeIPs.includes(instance.nodeIP ?? '');
+}
+
 /** 日志：Running、CrashLoopBackOff、Error、Completed、Succeeded 状态可查看日志 */
 const LOG_ALLOWED_STATUSES = new Set(['Running', 'CrashLoopBackOff', 'Error', 'Completed', 'Succeeded']);
 export function canViewLog(instance: AppInstanceOutputObj): boolean {
@@ -49,28 +68,32 @@ export function renderDeleteInfoBoxContent(selectedInstances: AppInstanceOutputO
   if (selectedInstances.length === 1) {
     return h('div', [
       h('div', { class: 'py-[12px]' }, [t('实例: {0}', [`${selectedInstances[0]?.id} (${selectedInstances[0]?.ip})`])]),
-      h('div', { class: 'bg-[#F5F7FA] py-[12px] px-[16px]' }, [t('此操作将删除该实例，并调整实例数')]),
+      h('div', { class: 'bkms-bg-page rounded-bkms-card py-[12px] px-[16px]' }, [
+        t('此操作将删除该实例，并调整实例数'),
+      ]),
     ]);
   }
 
   const instances = selectedInstances.map((item, i) =>
-    h('div', { class: ['px-[16px] leading-[32px]', { 'bg-[#FAFBFD]': i % 2 > 0 }] }, [`${item.id} (${item.ip})`]),
+    h('div', { class: ['px-[16px] leading-[32px]', { 'bkms-bg-subtle': i % 2 > 0 }] }, [`${item.id} (${item.ip})`]),
   );
 
   return h('div', [
-    h('div', { class: 'bg-[#F5F7FA] py-[12px] px-[16px]' }, [t('此操作将删除以下实例，并调整实例数')]),
+    h('div', { class: 'bkms-bg-page rounded-bkms-card py-[12px] px-[16px]' }, [
+      t('此操作将删除以下实例，并调整实例数'),
+    ]),
     h(
       'div',
       {
         class:
-          'bg-[#F5F7FA] leading-[32px] px-[16px] mt-[16px] border-1 border-[#EAEBF0] rounded-[2px] border-b-transparent',
+          'bkms-bg-page leading-[32px] px-[16px] mt-[16px] border-1 bkms-line-light rounded-bkms-base border-b-transparent',
       },
       [h('span', [t('已选择以下 {0} 个实例', [selectedInstances.length])])],
     ),
     h(
       'div',
       {
-        class: 'max-h-[200px] overflow-auto border-1 border-t-transparent border-[#EAEBF0] rounded-[2px] p-[12px]',
+        class: 'max-h-[200px] overflow-auto border-1 border-t-transparent bkms-line-light rounded-bkms-base p-[12px]',
       },
       [...instances],
     ),

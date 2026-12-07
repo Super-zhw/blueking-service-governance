@@ -11,7 +11,8 @@ get {
 }
 
 script:pre-request {
-  await new Promise((resolve) => setTimeout(resolve, 1500));
+  const {waitForOperationRecords} = require("./helpers/audit");
+  await waitForOperationRecords(req);
 }
 
 assert {
@@ -34,8 +35,9 @@ tests {
       return after &&
         after.Workload &&
         after.Workload.TrpcConfig &&
-        after.Workload.TrpcConfig.FileName === "updated_trpc_go.yaml" &&
-        after.Workload.TrpcConfig.FilePath === "/usr/local/trpc/updated/";
+        after.Workload.TrpcConfig.Language === "go" &&
+        !after.Workload.TrpcConfig.FileName &&
+        !after.Workload.TrpcConfig.FilePath;
     });
 
     expect(record, `matched records: ${JSON.stringify(candidates, null, 2)}`).to.exist;

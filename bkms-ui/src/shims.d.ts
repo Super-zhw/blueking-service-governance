@@ -19,11 +19,14 @@
 interface Window {
   readonly BK_API_PREFIX: string;
   readonly BK_BCS: string;
+  readonly BK_BKMS_APP_VERSION: string;
   readonly BK_DOC_URL: string;
   readonly BK_LOGIN_URL: string;
   readonly BK_SHARED_RES_BASE_JS_URL: string;
   // eslint-disable-next-line @typescript-eslint/consistent-type-imports
   i18n: import('vue-i18n').I18nGlobal;
+  /** 蓝鲸图表组件使用的 IANA 时区，启动后由当前用户信息覆盖。 */
+  timezone?: string;
   MonacoEnvironment?: {
     getWorker(workerId: string, label: string): Worker;
   };
@@ -45,6 +48,12 @@ declare module '*.svg' {
 
   const component: DefineComponent;
   export default component;
+}
+
+/** locale 词条文件：业务侧走 import.meta.glob，测试直接 import 时需要该声明 */
+declare module '*.yml' {
+  const messages: Record<string, unknown>;
+  export default messages;
 }
 
 declare module '@blueking/platform-config';

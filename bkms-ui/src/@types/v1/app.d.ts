@@ -3,6 +3,9 @@
 // 来源：apps/bkms-server/docs/apis/swagger.json
 // 模块：app
 
+export interface GetAppRuntimeDefinitionsRequest {
+}
+
 export interface GetAppIDAutoSuffixRequest {
 }
 
@@ -48,6 +51,20 @@ export type UpdateHelmSpecRequest = UpdateHelmSpecInput & {
   appID: string;
 };
 
+export interface GetAppRuntimeModsRequest {
+  /**
+   * 应用 ID
+   */
+  appID: string;
+}
+
+export type UpdateAppStartupConfigRequest = UpdateAppStartupConfigInput & {
+  /**
+   * 应用 ID
+   */
+  appID: string;
+};
+
 export type UpdateAppTafSpecRequest = UpdateAppModelSpecInput & {
   /**
    * 应用 ID
@@ -56,6 +73,13 @@ export type UpdateAppTafSpecRequest = UpdateAppModelSpecInput & {
 };
 
 export type UpdateAppTrpcSpecRequest = UpdateAppModelSpecInput & {
+  /**
+   * 应用 ID
+   */
+  appID: string;
+};
+
+export type UpdateAppVisibleEnvsRequest = UpdateAppVisibleEnvsInput & {
   /**
    * 应用 ID
    */
@@ -89,6 +113,17 @@ export interface ResolveAppRequest {
    * 应用 ID 或名称
    */
   app: string;
+}
+
+export type CreateBKMSAppRequest = CreateBKMSAppInput & {
+  /**
+   * 工作空间 ID
+   */
+  workspaceID: string;
+};
+
+export interface GetAppRuntimeDefinitionsOutput {
+  data?: AppRuntimeDefinitionsOutputObj;
 }
 
 export interface GetAppIDAutoSuffixOutput {
@@ -133,11 +168,41 @@ export interface UpdateHelmSpecInput {
   helmSpec: HelmSpecInput;
 }
 
+export interface GetAppRuntimeModsOutput {
+  data?: PublicView;
+}
+
+export interface UpdateAppStartupConfigInput {
+  /**
+   * 容器启动参数，整体替换
+   */
+  args?: string[];
+  /**
+   * 容器启动命令，整体替换
+   */
+  command?: string[];
+  /**
+   * 框架扩展配置：缺省不修改，null 拒绝，对象（含 {}）整体替换并重新校验
+   */
+  frameworkConfig?: Record<string, unknown>;
+  /**
+   * 容器启动脚本，整体替换；与 command、args 互斥，不能为纯空白
+   */
+  shCommand?: string;
+}
+
 export interface UpdateAppModelSpecInput {
   /**
    * 应用模型规范
    */
   appModelSpec: AppModelSpecInput;
+}
+
+export interface UpdateAppVisibleEnvsInput {
+  /**
+   * 可见标准环境名称，必填；显式传空数组表示清空配置
+   */
+  visibleEnvNames: string[];
 }
 
 export interface ListAppsOutput {
@@ -178,6 +243,234 @@ export interface CreateAppOutput {
 
 export interface ResolveAppOutput {
   data?: ResolveAppOutputObj;
+}
+
+export interface CreateBKMSAppInput {
+  /**
+   * 应用模型规范
+   */
+  appModelSpec: BKMSAppModelSpecInput;
+  /**
+   * 构建配置
+   */
+  buildConfig: BuildConfigInput;
+  /**
+   * 框架：trpc、taf、blank，可选值见 /app-runtime-definitions
+   */
+  framework: string;
+  /**
+   * 框架配置文件。框架支持框架配置文件时必填，blank 不能传
+   */
+  frameworkConfigFile?: FrameworkConfigFileInput;
+  /**
+   * 应用 ID. 应用在全局范围内的唯一标识，默认情况下基于 name 自动生成，在 name 后追加后缀。
+   * 长度范围 1~63 个字符，以小写字母开头，可包含小写字母、数字、中划线，不能以中划线结尾
+   */
+  id: string;
+  /**
+   * 语言：go、cpp、nodejs、python，须为框架支持的语言（nodejs、python 仅 blank 支持）
+   */
+  language: string;
+  /**
+   * 应用名称. 长度范围 1~63 个字符，以小写字母开头，可包含小写字母、数字、中划线，不能以中划线结尾
+   */
+  name: string;
+}
+
+export interface BKMSAppModelSpecInput {
+  /**
+   * 容器启动参数
+   */
+  args?: string[];
+  /**
+   * 容器启动命令
+   */
+  command?: string[];
+  /**
+   * 容器环境变量
+   */
+  envVars?: VariableInput[];
+  /**
+   * 框架扩展配置，按框架严格校验；缺省为空对象
+   */
+  frameworkConfig?: Record<string, unknown>;
+  /**
+   * 容器启动脚本，以 /bin/sh 执行，与 command、args 互斥，不能为纯空白
+   */
+  shCommand?: string;
+}
+
+export interface BuildConfigInput {
+  /**
+   * 镜像仓库配置
+   */
+  imageBuildConfig?: ImageBuildConfigInput;
+  /**
+   * 流水线配置
+   */
+  pipelineBuildConfig?: PipelineBuildConfigInput;
+  /**
+   * 代码仓库配置
+   */
+  repoBuildConfig?: RepoBuildConfigInput;
+  /**
+   * 来源类型
+   */
+  sourceType: "imageRegistry" | "codeRepository" | "pipeline";
+}
+
+export interface FrameworkConfigFileInput {
+  /**
+   * 文件内容
+   */
+  content?: string;
+  /**
+   * 挂载目录
+   */
+  mountDir: string;
+  /**
+   * 文件名
+   */
+  name: string;
+}
+
+export interface ImageBuildConfigInput {
+  /**
+   * 镜像名称，不包含 Tag
+   */
+  name: string;
+  /**
+   * 镜像仓库密码
+   */
+  password?: string;
+  /**
+   * 镜像仓库用户名
+   */
+  username?: string;
+}
+
+export interface PipelineBuildConfigInput {
+  /**
+   * 流水线额外参数
+   */
+  params?: Record<string, string>;
+  /**
+   * 蓝盾流水线 ID
+   */
+  pipelineID: string;
+}
+
+export interface RepoBuildConfigInput {
+  /**
+   * 默认构建分支
+   */
+  defaultBranch: string;
+  /**
+   * DockerBuildArgs Docker 构建参数
+   */
+  dockerBuildArgs?: Record<string, string>;
+  /**
+   * Dockerfile 路径，空表示默认路径。仅 imageBuildMode=repositoryDockerfile 时有效
+   */
+  dockerfile?: string;
+  /**
+   * ImageBuildMode 镜像构建方式：repositoryDockerfile 表示使用仓库 Dockerfile，platform 表示平台通用构建
+   */
+  imageBuildMode?: "platform" | "repositoryDockerfile";
+  /**
+   * 仓库密码，仅 bare_git 代码源使用，账号不变时不传则沿用已保存的
+   */
+  password?: string;
+  /**
+   * PlatformBuildConfig 平台通用构建配置，仅 imageBuildMode=platform 时有效；Dockerfile 是流水线内部中间产物
+   */
+  platformBuildConfig?: PlatformBuildConfigInput;
+  /**
+   * 代码库别名，仅 bkci_git 代码源使用
+   */
+  repoAlias?: string;
+  /**
+   * 代码仓库地址
+   */
+  repoURL: string;
+  /**
+   * 构建目录，空表示仓库根目录；非空时必须是仓库内相对路径，不能以 / 开头，也不能包含 .. 路径段
+   */
+  sourceDir?: string;
+  /**
+   * 代码源名称，取值见前端开关 sourceProviders
+   */
+  type: string;
+  /**
+   * 仓库账号，仅 bare_git 代码源使用，公开仓库不填
+   */
+  username?: string;
+}
+
+export interface PlatformBuildConfigInput {
+  /**
+   * 构建产物目录，可选，构建命令可通过 ${BKMS_ARTIFACT_DIR} 引用。
+   * go / cpp：为空时默认 /out，目录内全部内容会拷贝到运行镜像的 /app。
+   * python：为空时默认 /app，源码整体拷入该目录并以它作为工作目录。
+   * 必须是绝对路径、不能是根目录、不能包含 .. 路径段，
+   * 只允许字母、数字和 . _ - /，最长 128；保存时会去掉末尾 / 等冗余写法
+   */
+  artifactDir?: string;
+  /**
+   * 构建阶段基础镜像；python 只有运行阶段，可留空
+   */
+  builderImage?: string;
+  /**
+   * 命令配置
+   */
+  commands?: BuildCommandsInput;
+  /**
+   * 打包额外文件路径，相对构建目录；空列表表示不额外拷贝。
+   * python 会把源码整体拷入产物目录，额外文件随源码落在产物目录下，不再单独拷贝
+   */
+  extraFiles?: string[];
+  /**
+   * 运行阶段基础镜像
+   */
+  runnerImage?: string;
+}
+
+export interface BuildCommandsInput {
+  /**
+   * 编译命令列表
+   */
+  build?: string[];
+  /**
+   * 编译前置命令列表
+   */
+  preBuild?: string[];
+  /**
+   * 运行环境命令列表
+   */
+  runtimeEnv?: string[];
+  /**
+   * 启动命令。留空时镜像入口为 /app/<镜像名>；填写后入口为 shell 形式
+   */
+  start?: string;
+}
+
+export interface VariableInput {
+  /**
+   * 变量描述
+   */
+  description?: string;
+  /**
+   * 是否敏感
+   */
+  isSensitive?: boolean;
+  /**
+   * 变量名
+   */
+  key: string;
+  /**
+   * 变量值
+   */
+  value?: string;
 }
 
 export interface ResolveAppOutputObj {
@@ -222,6 +515,10 @@ export interface AppModelSpecInput {
    */
   envVars?: VariableInput[];
   /**
+   * 容器启动脚本，以 /bin/sh 执行，与 command、args 互斥，不能为纯空白；开发模式下 tRPC 应用需在脚本中以绝对路径启动二进制
+   */
+  shCommand?: string;
+  /**
    * TAF 框架配置
    */
   tafSpec?: TafSpecInput;
@@ -229,25 +526,6 @@ export interface AppModelSpecInput {
    * tRPC 框架配置
    */
   trpcSpec?: TrpcSpecInput;
-}
-
-export interface BuildConfigInput {
-  /**
-   * 镜像仓库配置
-   */
-  imageBuildConfig?: ImageBuildConfigInput;
-  /**
-   * 流水线配置
-   */
-  pipelineBuildConfig?: PipelineBuildConfigInput;
-  /**
-   * 代码仓库配置
-   */
-  repoBuildConfig?: RepoBuildConfigInput;
-  /**
-   * 来源类型
-   */
-  sourceType: "imageRegistry" | "codeRepository" | "pipeline";
 }
 
 export interface HelmSpecInput {
@@ -297,9 +575,13 @@ export interface BCSRepoConfigInput {
 
 export interface HelmGitRepoConfigInput {
   /**
-   * 代码库别名
+   * 仓库密码，仅 bare_git 代码源使用，账号不变时不传则沿用已保存的
    */
-  repoAlias: string;
+  password?: string;
+  /**
+   * 代码库别名，仅 bkci_git 代码源使用
+   */
+  repoAlias?: string;
   /**
    * 代码库地址
    */
@@ -313,9 +595,13 @@ export interface HelmGitRepoConfigInput {
    */
   sourceDir: string;
   /**
-   * 代码库类型
+   * 代码源名称，取值见前端开关 sourceProviders
    */
-  type: "TGit" | "GitHub";
+  type: string;
+  /**
+   * 仓库账号，仅 bare_git 代码源使用，公开仓库不填
+   */
+  username?: string;
 }
 
 export interface HelmRepoConfigInput {
@@ -328,7 +614,7 @@ export interface HelmRepoConfigInput {
    */
   password?: string;
   /**
-   * 仓库地址
+   * 仓库地址，仅支持 http / https
    */
   repoURL: string;
   /**
@@ -337,141 +623,21 @@ export interface HelmRepoConfigInput {
   username?: string;
 }
 
-export interface ImageBuildConfigInput {
-  /**
-   * 镜像名称，不包含 Tag
-   */
-  name: string;
-  /**
-   * 镜像仓库密码
-   */
-  password?: string;
-  /**
-   * 镜像仓库用户名
-   */
-  username?: string;
-}
-
-export interface PipelineBuildConfigInput {
-  /**
-   * 流水线额外参数
-   */
-  params?: Record<string, string>;
-  /**
-   * 蓝盾流水线 ID
-   */
-  pipelineID: string;
-}
-
-export interface RepoBuildConfigInput {
-  /**
-   * 默认构建分支
-   */
-  defaultBranch: string;
-  /**
-   * DockerBuildArgs Docker 构建参数
-   */
-  dockerBuildArgs?: Record<string, string>;
-  /**
-   * Dockerfile 路径，空表示默认路径。仅 imageBuildMode=repositoryDockerfile 时有效
-   */
-  dockerfile?: string;
-  /**
-   * ImageBuildMode 镜像构建方式：repositoryDockerfile 表示使用仓库 Dockerfile，platform 表示平台通用构建
-   */
-  imageBuildMode?: "platform" | "repositoryDockerfile";
-  /**
-   * PlatformBuildConfig 平台通用构建配置，仅 imageBuildMode=platform 时有效；Dockerfile 是流水线内部中间产物
-   */
-  platformBuildConfig?: PlatformBuildConfigInput;
-  /**
-   * 蓝盾侧仓库别名
-   */
-  repoAlias: string;
-  /**
-   * 代码仓库地址
-   */
-  repoURL: string;
-  /**
-   * 构建目录，空表示仓库根目录；非空时必须是仓库内相对路径，不能以 / 开头，也不能包含 .. 路径段
-   */
-  sourceDir?: string;
-  /**
-   * 代码仓库类型：TGit 或 GitHub
-   */
-  type: "TGit" | "GitHub";
-}
-
-export interface PlatformBuildConfigInput {
-  /**
-   * 构建阶段基础镜像
-   */
-  builderImage?: string;
-  /**
-   * 命令配置
-   */
-  commands?: BuildCommandsInput;
-  /**
-   * 打包额外文件路径，相对构建目录；空列表表示不额外拷贝
-   */
-  extraFiles?: string[];
-  /**
-   * 运行阶段基础镜像
-   */
-  runnerImage?: string;
-}
-
-export interface BuildCommandsInput {
-  /**
-   * 编译命令列表
-   */
-  build?: string[];
-  /**
-   * 编译前置命令列表
-   */
-  preBuild?: string[];
-  /**
-   * 运行环境命令列表
-   */
-  runtimeEnv?: string[];
-  /**
-   * 启动命令
-   */
-  start?: string;
-}
-
-export interface VariableInput {
-  /**
-   * 变量描述
-   */
-  description?: string;
-  /**
-   * 是否敏感
-   */
-  isSensitive?: boolean;
-  /**
-   * 变量名
-   */
-  key: string;
-  /**
-   * 变量值
-   */
-  value?: string;
-}
-
 export interface TafSpecInput {
   /**
    * 配置文件内容
    */
   fileContent?: string;
   /**
-   * 配置文件名
+   * 配置文件名，创建应用时必填，写入 framework def，应用模型不保存。
+   * todo 兼容：更新时可不传；传了仍同步到 def。更新改走 def 接口后，该字段只用于创建。
    */
-  fileName: string;
+  fileName?: string;
   /**
-   * 配置文件路径
+   * 配置文件路径，创建应用时必填，写入 framework def 的挂载目录，应用模型不保存。
+   * todo 兼容：更新时可不传；传了仍同步到 def。更新改走 def 接口后，该字段只用于创建。
    */
-  filePath: string;
+  filePath?: string;
 }
 
 export interface TrpcSpecInput {
@@ -480,17 +646,19 @@ export interface TrpcSpecInput {
    */
   fileContent?: string;
   /**
-   * 配置文件名
+   * 配置文件名，创建应用时必填，写入 framework def，应用模型不保存。
+   * todo 兼容：更新时可不传；传了仍同步到 def。更新改走 def 接口后，该字段只用于创建。
    */
-  fileName: string;
+  fileName?: string;
   /**
-   * 配置文件路径
+   * 配置文件路径，创建应用时必填，写入 framework def 的挂载目录，应用模型不保存。
+   * todo 兼容：更新时可不传；传了仍同步到 def。更新改走 def 接口后，该字段只用于创建。
    */
-  filePath: string;
+  filePath?: string;
   /**
    * 编程语言
    */
-  language: "go" | "cpp";
+  language: "go" | "cpp" | "python";
 }
 
 export interface AppInfoOutputObj {
@@ -511,6 +679,10 @@ export interface AppInfoOutputObj {
    */
   displayName?: string;
   /**
+   * 应用框架（trpc/taf/blank）；Helm/Agones 为空
+   */
+  framework?: string;
+  /**
    * 应用 ID
    */
   id?: string;
@@ -519,9 +691,13 @@ export interface AppInfoOutputObj {
    */
   language?: string;
   /**
-   * 应用最近操作时间（当前调用者视角）
+   * 应用最近一次成功写操作时间
    */
   lastOperatedAt?: string;
+  /**
+   * 应用最近一次成功写操作的操作人
+   */
+  lastOperator?: string;
   /**
    * 应用名称
    */
@@ -570,6 +746,46 @@ export interface AppDeployedEnvOutputObj {
    */
   type?: string;
 }
+
+export interface PublicView {
+  /**
+   * Framework 框架，helm、agones 应用为空。
+   */
+  framework?: string;
+  /**
+   * Language 语言，未记录时为空。
+   */
+  language?: string;
+  /**
+   * Mods 能力 ID 到能力的映射，包含全部能力；新增能力只会增加 key。
+   */
+  mods?: Record<string, PublicModView>;
+  /**
+   * SchemaVersion 结构版本号。
+   */
+  schemaVersion?: number;
+  /**
+   * Type 应用类型，如 bkmsApp、helm。
+   */
+  type?: string;
+}
+
+export interface PublicModView {
+  /**
+   * Props 对外参数，没有时省略。
+   */
+  props?: unknown;
+  /**
+   * ReasonCode 不支持的原因，支持时省略。
+   */
+  reasonCode?: ReasonCode;
+  /**
+   * Supported 是否支持。
+   */
+  supported?: boolean;
+}
+
+export type ReasonCode = "unsupported_app_type" | "unsupported_stack" | "invalid_stack" | "incomplete_language";
 
 export interface AppDeployOverviewEnvObj {
   /**
@@ -674,7 +890,7 @@ export interface DeployOverviewClusterObj {
 
 export interface DeployOverviewInstancesObj {
   /**
-   * 存在但未 Ready 的 Pod 数
+   * 存在但未 Ready 的 Pod 数，不含被驱逐的 Pod
    */
   abnormal?: number;
   /**
@@ -758,6 +974,10 @@ export interface AppDetailOutputObj {
    */
   displayName?: string;
   /**
+   * 框架（兼容投影：优先 Application.Framework，否则由旧 type 推导）
+   */
+  framework?: string;
+  /**
    * Helm 应用描述规范
    */
   helmSpec?: HelmSpecOutputObj;
@@ -766,6 +986,10 @@ export interface AppDetailOutputObj {
    */
   id?: string;
   /**
+   * 编程语言（兼容投影：优先 Application.Language，否则 TrpcSpec）
+   */
+  language?: string;
+  /**
    * 应用名称
    */
   name?: string;
@@ -773,6 +997,10 @@ export interface AppDetailOutputObj {
    * 应用类型
    */
   type?: string;
+  /**
+   * 可见标准环境名称；未配置时为空数组
+   */
+  visibleEnvNames?: string[];
   /**
    * 工作空间 ID
    */
@@ -796,6 +1024,14 @@ export interface AppModelSpecOutputObj {
    * 容器环境变量
    */
   envVars?: VariableOutputObj[];
+  /**
+   * 框架扩展配置，仅 bkmsApp 应用返回
+   */
+  frameworkConfig?: Record<string, unknown>;
+  /**
+   * 容器启动脚本，以 /bin/sh 执行
+   */
+  shCommand?: string;
   /**
    * TAF 框架配置
    */
@@ -1001,6 +1237,10 @@ export interface CustomTagOptsOutputObj {
 
 export interface PlatformBuildConfigOutputObj {
   /**
+   * 构建产物目录，原样返回存储值；未配置时为空串，生效值为语言默认值
+   */
+  artifactDir?: string;
+  /**
    * 构建阶段基础镜像
    */
   builderImage?: string;
@@ -1093,11 +1333,13 @@ export interface TafSpecOutputObj {
    */
   fileContent?: string;
   /**
-   * 配置文件名
+   * 配置文件名。
+   * todo 兼容：详情仍返回该字段，值从 framework def 填回。调用方改读 def 后删除。
    */
   fileName?: string;
   /**
-   * 配置文件路径
+   * 配置文件路径。
+   * todo 兼容：详情仍返回该字段，值从 framework def 填回。调用方改读 def 后删除。
    */
   filePath?: string;
 }
@@ -1108,15 +1350,43 @@ export interface TrpcSpecOutputObj {
    */
   fileContent?: string;
   /**
-   * 配置文件名
+   * 配置文件名。
+   * todo 兼容：详情仍返回该字段，值从 framework def 填回。调用方改读 def 后删除。
    */
   fileName?: string;
   /**
-   * 配置文件路径
+   * 配置文件路径。
+   * todo 兼容：详情仍返回该字段，值从 framework def 填回。调用方改读 def 后删除。
    */
   filePath?: string;
   /**
    * 编程语言
    */
   language?: string;
+}
+
+export interface AppRuntimeDefinitionsOutputObj {
+  /**
+   * 框架目录
+   */
+  frameworks?: FrameworkDefOutputObj[];
+  /**
+   * 每个合法技术栈组合的能力集合
+   */
+  matrix?: PublicView[];
+}
+
+export interface FrameworkDefOutputObj {
+  /**
+   * frameworkConfig 的 schema 版本
+   */
+  configVersion?: number;
+  /**
+   * 框架名
+   */
+  name?: string;
+  /**
+   * 支持的语言
+   */
+  supportedLanguages?: string[];
 }

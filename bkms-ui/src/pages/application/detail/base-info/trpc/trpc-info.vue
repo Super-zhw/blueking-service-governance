@@ -76,20 +76,24 @@
       </template>
       <div class="flex flex-col gap-[16px]">
         <BkmsContent
-          class="info-title shadow-[0_2px_4px_0_#1919290d]"
+          class="info-title shadow-[0_2px_4px_0_var(--bkms-shadow-card)]"
           :title="$t('基础信息')"
         >
-          <div class="grid grid-cols-2 gap-[12px] gap-y-2 p-[16px] pl-[60px] bg-[#fff]">
+          <div class="grid grid-cols-2 gap-[12px] gap-y-2 p-[16px] pl-[60px] bkms-bg-card">
             <FieldItem
               :container-height="20"
               :field-value="$t('类型')"
             >
               <template #value>
                 <div class="shrink-0">
-                  <TypeIcon :type="appType">
+                  <TypeIcon
+                    :framework="appData?.framework"
+                    :language="appData?.language"
+                    :type="appType"
+                  >
                     <template #label>
-                      <span class="text-[#313238] leading-[20px] text-[14px] font-bold ml-[6px]">
-                        {{ appType === 'trpc' ? $t('tRPC 应用') : $t('TAF 应用') }}
+                      <span class="bkms-text-title leading-[20px] text-[14px] font-bold ml-[6px]">
+                        {{ $t(getAppDisplayLabel(getAppDisplayKind(appData || { type: appType }))) }}
                       </span>
                     </template>
                   </TypeIcon>
@@ -100,61 +104,73 @@
               :container-height="20"
               :field-value="$t('空间名称')"
               :value="appData?.workspaceID"
-              value-color="#313238"
+              value-color="var(--bkms-neutral-1)"
             />
             <FieldItem
               :container-height="20"
               :field-value="$t('应用名称')"
               :value="appData?.name"
-              value-color="#313238"
+              value-color="var(--bkms-neutral-1)"
             />
             <FieldItem
               :container-height="20"
               :field-value="`${$t('应用')} ID`"
               :value="appData?.id"
-              value-color="#313238"
+              value-color="var(--bkms-neutral-1)"
             />
           </div>
         </BkmsContent>
         <BkmsContent
-          class="info-title shadow-[0_2px_4px_0_#1919290d]"
+          class="info-title shadow-[0_2px_4px_0_var(--bkms-shadow-card)]"
           show-edit-icon
           :title="$t('构建配置')"
           @edit="handleBeforeEditBuilder"
         >
-          <div class="grid grid-cols-2 gap-[12px] gap-y-2 p-[16px] pl-[60px] bg-[#fff]">
+          <div class="grid grid-cols-2 gap-[12px] gap-y-2 p-[16px] pl-[60px] bkms-bg-card">
             <FieldItem
               :class="builderType === 'pipeline' ? 'col-span-2' : ''"
               :container-height="20"
               :field-value="$t('来源')"
               :value="curBuilderType"
-              value-color="#313238"
+              value-color="var(--bkms-neutral-1)"
             />
             <template v-if="builderType === 'codeRepository'">
               <FieldItem
                 :container-height="20"
                 :field-value="$t('代码库')"
-                :value="getBuildConfigFieldValue('repoBuildConfig.repoURL')"
-                value-color="#313238"
+                :value="
+                  bareGitBuild
+                    ? appData?.buildConfig?.repoBuildConfig?.repoURL || $t('未填写')
+                    : getBuildConfigFieldValue('repoBuildConfig.repoURL')
+                "
+                value-color="var(--bkms-neutral-1)"
                 value-max-width="100%"
+              />
+              <FieldItem
+                v-if="bareGitBuild"
+                :container-height="20"
+                empty-placeholder=""
+                :field-value="$t('仓库账号')"
+                :value="savedBuildRepository?.hasCredential ? savedBuildRepository.username : undefined"
+                value-color="var(--bkms-neutral-1)"
               />
               <FieldItem
                 :container-height="20"
                 :field-value="$t('默认分支')"
                 :value="getBuildConfigFieldValue('repoBuildConfig.defaultBranch')"
-                value-color="#313238"
+                value-color="var(--bkms-neutral-1)"
               />
               <FieldItem
                 :container-height="20"
                 :field-value="$t('构建目录')"
                 :value="getBuildConfigFieldValue('repoBuildConfig.sourceDir')"
-                value-color="#313238"
+                value-color="var(--bkms-neutral-1)"
               />
               <!-- 构建方式 -->
               <FieldItem
                 :container-height="20"
                 :field-value="$t('构建方式')"
-                value-color="#313238"
+                value-color="var(--bkms-neutral-1)"
               >
                 <template #value>
                   <span>{{
@@ -168,7 +184,7 @@
                 :container-height="20"
                 :field-value="$t('推荐版本号')"
                 :value="tagConfigDisplayText"
-                value-color="#313238"
+                value-color="var(--bkms-neutral-1)"
               />
               <!-- 使用仓库 Dockerfile 模式 -->
               <template v-if="appData?.buildConfig?.repoBuildConfig?.imageBuildMode !== 'platform'">
@@ -176,24 +192,32 @@
                   :container-height="20"
                   :field-value="$t('Dockerfile 路径')"
                   :value="getBuildConfigFieldValue('repoBuildConfig.dockerfile')"
-                  value-color="#313238"
+                  value-color="var(--bkms-neutral-1)"
                   value-max-width="100%"
                 />
               </template>
               <!-- 平台通用构建模式 -->
               <template v-else>
                 <FieldItem
+                  v-if="showPlatformBuilderImage"
                   :container-height="20"
                   :field-value="$t('构建镜像')"
                   :value="getBuildConfigFieldValue('repoBuildConfig.platformBuildConfig.builderImage')"
-                  value-color="#313238"
+                  value-color="var(--bkms-neutral-1)"
                   value-max-width="100%"
                 />
                 <FieldItem
                   :container-height="20"
                   :field-value="$t('运行镜像')"
                   :value="getBuildConfigFieldValue('repoBuildConfig.platformBuildConfig.runnerImage')"
-                  value-color="#313238"
+                  value-color="var(--bkms-neutral-1)"
+                  value-max-width="100%"
+                />
+                <FieldItem
+                  :container-height="20"
+                  :field-value="$t('产物目录')"
+                  :value="platformArtifactDirText"
+                  value-color="var(--bkms-neutral-1)"
                   value-max-width="100%"
                 />
                 <!-- 高级命令 -->
@@ -206,14 +230,15 @@
                     <span v-if="isPlatformCommandsEmpty">--</span>
                     <div
                       v-else
-                      class="flex flex-col gap-0 flex-1 border rounded"
+                      class="flex flex-col gap-0 flex-1 border rounded-bkms-base"
                     >
                       <ToggleCard
                         v-if="platformCommandsPreBuild"
-                        class="rounded-[2px] overflow-hidden"
-                        content-class="px-[38px] py-[8px] mt-0 border-t"
-                        header-class="!hover:bg-[#f0f1f5]"
-                        normal-bg-color="#F5F7FA"
+                        class="overflow-hidden"
+                        content-class="px-[38px] py-[8px] mt-0"
+                        header-class="!hover:bg-bkms-neutral-6 border-b bkms-line-light"
+                        normal-bg-color="var(--bkms-bg-page)"
+                        :radius="false"
                         type="normal"
                       >
                         <template #icon>
@@ -222,20 +247,23 @@
                         <template #title>
                           <div class="flex items-center gap-[8px] ml-[10px]">
                             <span>{{ $t('编译前置命令') }}</span>
-                            <Tag theme="info">{{ $t('builder 阶段') }}</Tag>
+                            <Tag :theme="requiresBuilderImage ? 'info' : 'success'">{{
+                              requiresBuilderImage ? $t('builder 阶段') : $t('runner 阶段')
+                            }}</Tag>
                           </div>
                         </template>
                         <pre
-                          class="m-0 text-[12px] font-mono leading-[22px] text-[#63656e] whitespace-pre-wrap"
+                          class="m-0 text-[12px] font-mono leading-[22px] bkms-text-body whitespace-pre-wrap"
                           v-text="platformCommandsPreBuild"
                         ></pre>
                       </ToggleCard>
                       <ToggleCard
                         v-if="platformCommandsBuild"
-                        class="rounded-[2px] overflow-hidden"
-                        content-class="px-[38px] py-[8px] mt-0 border-t"
-                        header-class="!hover:bg-[#f0f1f5]"
-                        normal-bg-color="#F5F7FA"
+                        class="overflow-hidden"
+                        content-class="px-[38px] py-[8px] mt-0"
+                        header-class="!hover:bg-bkms-neutral-6 border-b bkms-line-light"
+                        normal-bg-color="var(--bkms-bg-page)"
+                        :radius="false"
                         type="normal"
                       >
                         <template #icon>
@@ -244,20 +272,23 @@
                         <template #title>
                           <div class="flex items-center gap-[8px] ml-[10px]">
                             <span>{{ $t('编译命令') }}</span>
-                            <Tag theme="info">{{ $t('builder 阶段') }}</Tag>
+                            <Tag :theme="requiresBuilderImage ? 'info' : 'success'">{{
+                              requiresBuilderImage ? $t('builder 阶段') : $t('runner 阶段')
+                            }}</Tag>
                           </div>
                         </template>
                         <pre
-                          class="m-0 text-[12px] font-mono leading-[22px] text-[#63656e] whitespace-pre-wrap"
+                          class="m-0 text-[12px] font-mono leading-[22px] bkms-text-body whitespace-pre-wrap"
                           v-text="platformCommandsBuild"
                         ></pre>
                       </ToggleCard>
                       <ToggleCard
                         v-if="platformExtraFiles"
-                        class="rounded-[2px] overflow-hidden"
-                        content-class="px-[38px] py-[8px] mt-0 border-t"
-                        header-class="!hover:bg-[#f0f1f5]"
-                        normal-bg-color="#F5F7FA"
+                        class="overflow-hidden"
+                        content-class="px-[38px] py-[8px] mt-0"
+                        header-class="!hover:bg-bkms-neutral-6 border-b bkms-line-light"
+                        normal-bg-color="var(--bkms-bg-page)"
+                        :radius="false"
                         type="normal"
                       >
                         <template #icon>
@@ -270,16 +301,17 @@
                           </div>
                         </template>
                         <pre
-                          class="m-0 text-[12px] font-mono leading-[22px] text-[#63656e] whitespace-pre-wrap"
+                          class="m-0 text-[12px] font-mono leading-[22px] bkms-text-body whitespace-pre-wrap"
                           v-text="platformExtraFiles"
                         ></pre>
                       </ToggleCard>
                       <ToggleCard
                         v-if="platformCommandsRuntimeEnv"
-                        class="rounded-[2px] overflow-hidden"
-                        content-class="px-[38px] py-[8px] mt-0 border-t"
-                        header-class="!hover:bg-[#f0f1f5]"
-                        normal-bg-color="#F5F7FA"
+                        class="overflow-hidden"
+                        content-class="px-[38px] py-[8px] mt-0"
+                        header-class="!hover:bg-bkms-neutral-6 border-b bkms-line-light"
+                        normal-bg-color="var(--bkms-bg-page)"
+                        :radius="false"
                         type="normal"
                       >
                         <template #icon>
@@ -292,16 +324,17 @@
                           </div>
                         </template>
                         <pre
-                          class="m-0 text-[12px] font-mono leading-[22px] text-[#63656e] whitespace-pre-wrap"
+                          class="m-0 text-[12px] font-mono leading-[22px] bkms-text-body whitespace-pre-wrap"
                           v-text="platformCommandsRuntimeEnv"
                         ></pre>
                       </ToggleCard>
                       <ToggleCard
                         v-if="platformCommandsStart"
-                        class="rounded-[2px] overflow-hidden"
-                        content-class="px-[38px] py-[8px] mt-0 border-t"
-                        header-class="!hover:bg-[#f0f1f5]"
-                        normal-bg-color="#F5F7FA"
+                        class="overflow-hidden"
+                        content-class="px-[38px] py-[8px] mt-0"
+                        header-class="!hover:bg-bkms-neutral-6 border-b bkms-line-light"
+                        normal-bg-color="var(--bkms-bg-page)"
+                        :radius="false"
                         type="normal"
                       >
                         <template #icon>
@@ -314,7 +347,7 @@
                           </div>
                         </template>
                         <pre
-                          class="m-0 text-[12px] font-mono leading-[22px] text-[#63656e] whitespace-pre-wrap"
+                          class="m-0 text-[12px] font-mono leading-[22px] bkms-text-body whitespace-pre-wrap"
                           v-text="platformCommandsStart"
                         ></pre>
                       </ToggleCard>
@@ -327,7 +360,7 @@
                 class="!items-start"
                 :container-height="isEmpty(appData?.buildConfig?.repoBuildConfig?.dockerBuildArgs) ? 20 : 'auto'"
                 :field-value="$t('构建参数')"
-                value-color="#313238"
+                value-color="var(--bkms-neutral-1)"
               >
                 <template #value>
                   <div v-if="isEmpty(appData?.buildConfig?.repoBuildConfig?.dockerBuildArgs)">--</div>
@@ -351,7 +384,7 @@
                 :container-height="20"
                 :field-value="$t('流水线库')"
                 :value="getBuildConfigFieldValue('pipelineBuildConfig.pipelineID')"
-                value-color="#313238"
+                value-color="var(--bkms-neutral-1)"
               />
               <FieldItem
                 :container-height="20"
@@ -378,8 +411,8 @@
             {{ $t('删除应用') }}
           </Button>
           <div class="flex items-center gap-[4px] text-[12px]">
-            <ExclamationCircleShape class="text-[14px] text-[#F59500]" />
-            <span class="text-[#4D4F56]">
+            <ExclamationCircleShape class="text-[14px] text-bkms-warning-2" />
+            <span class="bkms-text-body">
               {{ $t('删除应用后，所有相关的配置、部署信息和操作记录将永久丢失，此操作不可恢复。') }}
             </span>
           </div>
@@ -392,7 +425,8 @@
         v-model:builder-data="builderData"
         v-model:is-show="showBuilderDialog"
         :app-name="appData?.name"
-        :language="appData?.appModelSpec?.trpcSpec?.language"
+        :language="appData?.language"
+        :saving="updating"
         :type="builderType"
         @confirm="handleUpdateApp('buildConfig', builderData)"
       />
@@ -411,10 +445,15 @@
   import { BuildsService } from '~/api/modules/v1';
   import Layout from '~/components/skeleton/skeleton-layout';
   import ToggleCard from '~/components/toggle-card.vue';
+  import { getAppDisplayKind, getAppDisplayLabel } from '~/composables/app-type';
+  import { isPlatformBuilderImageRequired } from '~/composables/use-app-runtime';
+  import { resolveGitRepositoryProvider, useSavedGitRepository } from '~/composables/use-git-repository-credentials';
+  import { formatArtifactDirDisplay } from '~/composables/use-platform-build';
   import { getTagConfigDisplayText, normalizeTagConfig } from '~/composables/use-tag-config';
   import DeleteAppDialog from '~/pages/application/components/delete-app-dialog.vue';
   import TypeIcon from '~/pages/application/components/type-icon.vue';
   import { useAppDetail } from '~/stores/app-detail';
+  import { useFrontendFeaturesStore } from '~/stores/frontend-features';
 
   import EditBuilderConfig from './edit-builder-config.vue';
 
@@ -428,18 +467,45 @@
 
   const { t } = useI18n();
   const appDetailStore = useAppDetail();
+  const frontendFeatures = useFrontendFeaturesStore();
 
   // 应用类型（根据实际应用类型动态确定）
   const appType = computed(() => appDetailStore.appType);
 
   // 应用数据
   const appData = ref<AppDetailOutputObj>();
+  const buildGitConfig = computed(() => {
+    const build = appData.value?.buildConfig;
+    return build?.sourceType === 'codeRepository' ? build.repoBuildConfig : undefined;
+  });
+  const bareGitBuild = computed(() => {
+    const repo = buildGitConfig.value;
+    return repo && resolveGitRepositoryProvider(repo.type, frontendFeatures.sourceProviders)?.spec === 'bare_git';
+  });
+  const { repository: savedBuildRepository } = useSavedGitRepository(
+    () => appData.value?.workspaceID,
+    () => buildGitConfig.value,
+  );
 
   // 删除应用
   const showDeleteDialog = ref(false);
 
   // 推荐版本号展示文本
   const tagConfigDisplayText = computed(() => getTagConfigDisplayText(appData.value?.buildConfig?.tagConfig, t));
+  const requiresBuilderImage = computed(() => isPlatformBuilderImageRequired(appDetailStore.runtime));
+  const effectiveLanguage = computed(() => appData.value?.language || appDetailStore.runtime?.language || '');
+  const platformArtifactDirText = computed(() =>
+    formatArtifactDirDisplay(
+      t,
+      appData.value?.buildConfig?.repoBuildConfig?.platformBuildConfig?.artifactDir,
+      effectiveLanguage.value,
+    ),
+  );
+  const showPlatformBuilderImage = computed(
+    () =>
+      requiresBuilderImage.value ||
+      Boolean(appData.value?.buildConfig?.repoBuildConfig?.platformBuildConfig?.builderImage),
+  );
 
   // 平台通用构建命令展示文本
   const platformCommands = computed(() => {
@@ -476,6 +542,7 @@
     );
   });
   const platformExtraFiles = computed(() => {
+    if (!requiresBuilderImage.value) return '';
     const extraFiles = appData.value?.buildConfig?.repoBuildConfig?.platformBuildConfig?.extraFiles;
     if (isEmpty(extraFiles)) return '';
     return (extraFiles as string[]).join('\n');
@@ -507,7 +574,7 @@
 
   // 更新构建配置信息
   async function handleUpdateApp(key: string, value: BuilderData) {
-    if (!key || !appData.value) return false;
+    if (!key || !appData.value || updating.value) return false;
 
     updating.value = true;
     const data = cloneDeep<AppDetailOutputObj>(appData.value);
@@ -606,6 +673,6 @@
 
 <style lang="postcss" scoped>
   .info-title :deep(.bkms-content-title) {
-    background-color: #eaebf0;
+    background-color: var(--bkms-neutral-6);
   }
 </style>

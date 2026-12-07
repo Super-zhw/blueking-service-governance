@@ -28,6 +28,18 @@ const (
 	AppTypeHelm = "helm"
 	// AppTypeAgones agones 应用类型
 	AppTypeAgones = "agones"
+	// AppTypeBKMSApp 平台托管应用，技术栈由 framework 字段决定
+	AppTypeBKMSApp = "bkmsApp"
+)
+
+// 应用框架（AppModel 应用的技术栈）
+const (
+	// FrameworkTrpc tRPC 框架
+	FrameworkTrpc = "trpc"
+	// FrameworkTaf TAF 框架
+	FrameworkTaf = "taf"
+	// FrameworkBlank 不使用框架，只有语言相关的通用能力
+	FrameworkBlank = "blank"
 )
 
 // 构建来源类型
@@ -82,6 +94,18 @@ const (
 
 // 环境类型
 const (
+	// EnvTypeDevelopment 开发环境类型
+	EnvTypeDevelopment = "development"
+	// EnvTypeTest 测试环境类型
+	EnvTypeTest = "test"
+	// EnvTypeStaging 预发布环境类型
+	EnvTypeStaging = "staging"
 	// EnvTypeProduction 正式环境类型
 	EnvTypeProduction = "production"
+)
+
+// 部署状态
+const (
+	// DeployStatusUninstalled 已卸载
+	DeployStatusUninstalled = "uninstalled"
 )

@@ -22,18 +22,25 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/TencentBlueKing/gopkg/stringx"
 	"github.com/bytedance/mockey"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/pkg/errors"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/bkintegrations/bkci"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/bkintegrations/bkci/pipelineparam"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/revision"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/config"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/testutil"
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/coderepo"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
 	bkciapi "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/cloudapi/bkci"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appmodel"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/image/registry"
 )
@@ -41,16 +48,18 @@ import (
 var _ = Describe("Build Functions", func() {
 	var (
 		ctx       context.Context
+		db        *mongo.Database
 		testApp   *bkmsapp.Application
 		testCfg   *Config
-		branch    string
+		rev       revision.CodeRevision
 		imageTag  string
 		oldConfig *config.Config
 	)
 
 	BeforeEach(func() {
-		ctx = context.Background()
-		branch = "main"
+		ctx = testutil.NewDefaultTenantContext()
+		rev = revision.CodeRevision{Type: revision.TypeBranch, Value: "main"}
+		db = testutil.NewDB(GinkgoT())
 		imageTag = "v1.0.0"
 		oldConfig = config.G
 		config.G = &config.Config{}
@@ -63,7 +72,8 @@ var _ = Describe("Build Functions", func() {
 		testApp = &bkmsapp.Application{
 			ID:          "test-app-id",
 			Name:        "bkms-server",
-			WorkspaceID: "test-workspace-id",
+			WorkspaceID: "ws-" + stringx.Random(8),
+			Type:        bkmsapp.AppTypeTRPC,
 			TrpcSpec:    &bkmsapp.TrpcSpec{Language: appmodel.LanguageGo},
 		}
 
@@ -87,6 +97,16 @@ var _ = Describe("Build Functions", func() {
 		}
 	})
 
+	// seedPipeline 在测试库中写入流水线记录，供 ExecuteBKCIPipelineBuild 查询
+	seedPipeline := func(pipelineType string) {
+		Expect(store.Of(db, bkci.PipelineMeta).Create(ctx, &bkci.Pipeline{
+			ID:          "p-" + stringx.Random(16),
+			Type:        pipelineType,
+			WorkspaceID: testApp.WorkspaceID,
+			ProjectCode: "project-code",
+		})).To(Succeed())
+	}
+
 	AfterEach(func() {
 		// 清理所有 Mock
 		mockey.UnPatchAll()
@@ -96,8 +116,8 @@ var _ = Describe("Build Functions", func() {
 
 	Context("ExecuteBKCIPipelineBuild", func() {
 		It("should build from code repository successfully", func() {
-			// Mock RepositoryManager.Initialize 方法
-			mockey.Mock((*bkci.RepositoryManager).Initialize).Return(
+			// Mock 代码库登记到蓝盾
+			mockey.Mock(coderepo.EnsureBkCIRepository).Return(
 				&bkci.Repository{ID: "repo-hash-123", Alias: "bkms/bkms-server"}, nil,
 			).Build()
 
@@ -106,16 +126,7 @@ var _ = Describe("Build Functions", func() {
 				&bkci.Pipeline{ID: "pipeline-123", Type: testCfg.PipelineType}, nil,
 			).Build()
 
-			// Mock PipelineStore
-			mockStore := &bkci.PipelineStoreMongo{}
-			mockey.Mock(bkci.NewPipelineStoreMongo).Return(mockStore, nil).Build()
-			mockey.Mock(
-				(*bkci.PipelineStoreMongo).GetByWorkspaceAndType,
-			).Return(&bkci.Pipeline{
-				ID:          "pipeline-123",
-				ProjectCode: "project-code",
-				Type:        testCfg.PipelineType,
-			}, nil).Build()
+			seedPipeline(testCfg.PipelineType)
 
 			// Mock bkciapi.New
 			mockey.Mock(bkciapi.New).Return(&bkciapi.ApiClient{}, nil).Build()
@@ -135,7 +146,7 @@ var _ = Describe("Build Functions", func() {
 			).Build()
 
 			// 执行构建
-			buildState, params, err := ExecuteBKCIPipelineBuild(ctx, testApp, testCfg, branch, imageTag)
+			buildState, params, err := ExecuteBKCIPipelineBuild(ctx, db, testApp, testCfg, rev, imageTag)
 
 			// 验证结果
 			Expect(err).NotTo(HaveOccurred())
@@ -162,16 +173,7 @@ var _ = Describe("Build Functions", func() {
 				&bkci.Pipeline{ID: "p-123456", Name: "test-pipeline"}, nil,
 			).Build()
 
-			// Mock PipelineStore
-			mockStore := &bkci.PipelineStoreMongo{}
-			mockey.Mock(bkci.NewPipelineStoreMongo).Return(mockStore, nil).Build()
-			mockey.Mock(
-				(*bkci.PipelineStoreMongo).GetByWorkspaceAndType,
-			).Return(&bkci.Pipeline{
-				ID:          "pipeline-456",
-				ProjectCode: "project-code",
-				Type:        testCfg.PipelineType,
-			}, nil).Build()
+			seedPipeline(testCfg.PipelineType)
 
 			// Mock bkciapi.New 返回一个非 nil 的 ApiClient
 			mockey.Mock(bkciapi.New).Return(&bkciapi.ApiClient{}, nil).Build()
@@ -191,7 +193,7 @@ var _ = Describe("Build Functions", func() {
 			).Build()
 
 			// 执行构建
-			buildState, params, err := ExecuteBKCIPipelineBuild(ctx, testApp, testCfg, branch, imageTag)
+			buildState, params, err := ExecuteBKCIPipelineBuild(ctx, db, testApp, testCfg, rev, imageTag)
 
 			// 验证结果
 			Expect(err).NotTo(HaveOccurred())
@@ -209,7 +211,7 @@ var _ = Describe("Build Functions", func() {
 			testCfg.SourceType = SourceTypeCodeRepository
 			testCfg.CodeRepo = nil
 
-			_, _, err := ExecuteBKCIPipelineBuild(ctx, testApp, testCfg, branch, imageTag)
+			_, _, err := ExecuteBKCIPipelineBuild(ctx, db, testApp, testCfg, rev, imageTag)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("code repo config not found"))
 		})
@@ -220,14 +222,14 @@ var _ = Describe("Build Functions", func() {
 			testCfg.CodeRepo = nil
 			testCfg.Pipeline = nil
 
-			_, _, err := ExecuteBKCIPipelineBuild(ctx, testApp, testCfg, branch, imageTag)
+			_, _, err := ExecuteBKCIPipelineBuild(ctx, db, testApp, testCfg, rev, imageTag)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("pipeline config not found"))
 		})
 
 		It("should return error when build trigger fails", func() {
 			// Mock 仓库初始化成功
-			mockey.Mock((*bkci.RepositoryManager).Initialize).Return(
+			mockey.Mock(coderepo.EnsureBkCIRepository).Return(
 				&bkci.Repository{ID: "repo-123", Alias: "bkms/bkms-server"}, nil,
 			).Build()
 
@@ -236,16 +238,7 @@ var _ = Describe("Build Functions", func() {
 				&bkci.Pipeline{ID: "pipeline-789", Type: testCfg.PipelineType}, nil,
 			).Build()
 
-			// Mock PipelineStore
-			mockStore := &bkci.PipelineStoreMongo{}
-			mockey.Mock(bkci.NewPipelineStoreMongo).Return(mockStore, nil).Build()
-			mockey.Mock(
-				(*bkci.PipelineStoreMongo).GetByWorkspaceAndType,
-			).Return(&bkci.Pipeline{
-				ID:          "pipeline-789",
-				ProjectCode: "project-code",
-				Type:        testCfg.PipelineType,
-			}, nil).Build()
+			seedPipeline(testCfg.PipelineType)
 
 			// Mock BKCI 客户端
 			mockey.Mock(bkciapi.New).Return(&bkciapi.ApiClient{}, nil).Build()
@@ -261,7 +254,7 @@ var _ = Describe("Build Functions", func() {
 			).Build()
 
 			// 执行构建
-			buildState, params, err := ExecuteBKCIPipelineBuild(ctx, testApp, testCfg, branch, imageTag)
+			buildState, params, err := ExecuteBKCIPipelineBuild(ctx, db, testApp, testCfg, rev, imageTag)
 
 			// 验证错误
 			Expect(err).To(HaveOccurred())
@@ -287,7 +280,22 @@ var _ = Describe("Build Functions", func() {
 				pipelineparam.DockerfileRuntimeEnvCommands: "",
 				pipelineparam.DockerfileStartCommand:       "",
 				pipelineparam.DockerfileExtraFiles:         "",
+				pipelineparam.DockerfileArtifactDir:        "",
 			}))
+		})
+
+		It("should pass empty artifact dir when platform build config has no artifact dir", func() {
+			testCfg.CodeRepo.ImageBuildMode = ImageBuildModePlatform
+			testCfg.CodeRepo.PlatformBuildConfig = &PlatformBuildConfig{
+				BuilderImage: "golang:1.24",
+				RunnerImage:  "debian:12",
+			}
+
+			params, err := genPlatformBuildParams(testCfg.CodeRepo, testApp)
+
+			// 存量配置没有产物目录字段：传空串，由生成器按语言默认值 /out 生效
+			Expect(err).NotTo(HaveOccurred())
+			Expect(params).To(HaveKeyWithValue(pipelineparam.DockerfileArtifactDir, ""))
 		})
 
 		It("should generate platform build params with commands", func() {
@@ -295,6 +303,7 @@ var _ = Describe("Build Functions", func() {
 			testCfg.CodeRepo.PlatformBuildConfig = &PlatformBuildConfig{
 				BuilderImage: "golang:1.24",
 				RunnerImage:  "debian:12",
+				ArtifactDir:  "/dist",
 				Commands: &BuildCommands{
 					PreBuild:   []string{"go mod download", "go env"},
 					Build:      []string{"go build -o app ./cmd/server"},
@@ -312,6 +321,7 @@ var _ = Describe("Build Functions", func() {
 			Expect(params[pipelineparam.DockerfileLanguage]).To(Equal(appmodel.LanguageGo))
 			Expect(params[pipelineparam.DockerfileBuilderImage]).To(Equal("golang:1.24"))
 			Expect(params[pipelineparam.DockerfileRunnerImage]).To(Equal("debian:12"))
+			Expect(params[pipelineparam.DockerfileArtifactDir]).To(Equal("/dist"))
 			Expect(decodeDockerfileCommandsParam(params[pipelineparam.DockerfilePreBuildCommands])).To(Equal(
 				[]string{"go mod download", "go env"},
 			))
@@ -376,7 +386,7 @@ var _ = Describe("Build Functions", func() {
 			params, err := genPlatformBuildParams(testCfg.CodeRepo, testApp)
 
 			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("missing TrpcSpec for platform image build"))
+			Expect(err.Error()).To(ContainSubstring("platformBuild: incomplete_language"))
 			Expect(params).To(BeNil())
 		})
 	})
@@ -390,7 +400,7 @@ var _ = Describe("Build Functions", func() {
 			}, nil).Build()
 
 			// 生成参数
-			params, err := genPipelineBuildParams(ctx, testApp, testCfg, branch, imageTag)
+			params, err := genPipelineBuildParams(ctx, testutil.NewDB(GinkgoT()), testApp, testCfg, rev, imageTag)
 
 			// 验证结果
 			Expect(err).NotTo(HaveOccurred())
@@ -399,7 +409,7 @@ var _ = Describe("Build Functions", func() {
 			Expect(params[pipelineparam.RepoURL]).To(Equal(testCfg.CodeRepo.RepoURL))
 			Expect(params[pipelineparam.RepoAlias]).To(Equal(testCfg.CodeRepo.RepoAlias))
 			Expect(params[pipelineparam.RepoCheckoutBy]).To(Equal("BRANCH"))
-			Expect(params[pipelineparam.RepoRevision]).To(Equal(branch))
+			Expect(params[pipelineparam.RepoRevision]).To(Equal(rev.Value))
 			// 验证 Docker 构建参数
 			Expect(params[pipelineparam.DockerBuildDir]).To(Equal("src"))
 			Expect(params[pipelineparam.DockerfilePath]).To(Equal("src/Dockerfile"))
@@ -425,6 +435,7 @@ var _ = Describe("Build Functions", func() {
 			Expect(params[pipelineparam.DockerfileRuntimeEnvCommands]).To(Equal(""))
 			Expect(params[pipelineparam.DockerfileStartCommand]).To(Equal(""))
 			Expect(params[pipelineparam.DockerfileExtraFiles]).To(Equal(""))
+			Expect(params[pipelineparam.DockerfileArtifactDir]).To(Equal(""))
 		})
 
 		It("should fill registry host for repository Dockerfile mode", func() {
@@ -435,7 +446,7 @@ var _ = Describe("Build Functions", func() {
 				BkCICredentialID: "cred-123",
 			}, nil).Build()
 
-			params, err := genPipelineBuildParams(ctx, testApp, testCfg, branch, imageTag)
+			params, err := genPipelineBuildParams(ctx, testutil.NewDB(GinkgoT()), testApp, testCfg, rev, imageTag)
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(params[pipelineparam.DockerfileSourceType]).To(Equal(bkciDockerfileSourceRepository))
@@ -464,7 +475,7 @@ var _ = Describe("Build Functions", func() {
 				},
 			}
 
-			params, err := genPipelineBuildParams(ctx, testApp, testCfg, branch, imageTag)
+			params, err := genPipelineBuildParams(ctx, testutil.NewDB(GinkgoT()), testApp, testCfg, rev, imageTag)
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(params[pipelineparam.DockerfileSourceType]).To(Equal(bkciDockerfileSourceGenerated))
@@ -491,6 +502,34 @@ var _ = Describe("Build Functions", func() {
 			))
 		})
 
+		It("should pass python language and empty builder image for python platform build", func() {
+			mockey.Mock(workspace.GetWorkspaceImageRegistry).Return(&registry.ImageRegistry{
+				Registry:         "hub.example.com",
+				BkCICredentialID: "cred-123",
+			}, nil).Build()
+
+			testApp.Type = bkmsapp.AppTypeBKMSApp
+			testApp.Framework = appruntime.FrameworkBlank
+			testApp.Language = appruntime.LanguagePython
+			testApp.TrpcSpec = nil
+			testCfg.CodeRepo.Dockerfile = ""
+			testCfg.CodeRepo.ImageBuildMode = ImageBuildModePlatform
+			testCfg.CodeRepo.PlatformBuildConfig = &PlatformBuildConfig{
+				RunnerImage: "python:3.12",
+				Commands:    &BuildCommands{Start: "python main.py"},
+			}
+
+			params, err := genPipelineBuildParams(ctx, testutil.NewDB(GinkgoT()), testApp, testCfg, rev, imageTag)
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(params[pipelineparam.DockerfileSourceType]).To(Equal(bkciDockerfileSourceGenerated))
+			Expect(params[pipelineparam.DockerfileLanguage]).To(Equal(appruntime.LanguagePython))
+			Expect(params[pipelineparam.DockerfileBuilderImage]).To(Equal(""))
+			Expect(params[pipelineparam.DockerfileRunnerImage]).To(Equal("python:3.12"))
+			// 未配置产物目录时传空串，由生成器按语言回落到 /app
+			Expect(params[pipelineparam.DockerfileArtifactDir]).To(Equal(""))
+		})
+
 		It("should use workspace root for generated Dockerfile path when source dir is empty", func() {
 			mockey.Mock(workspace.GetWorkspaceImageRegistry).Return(&registry.ImageRegistry{
 				Registry:         "hub.example.com",
@@ -505,7 +544,7 @@ var _ = Describe("Build Functions", func() {
 				RunnerImage:  "debian:12",
 			}
 
-			params, err := genPipelineBuildParams(ctx, testApp, testCfg, branch, imageTag)
+			params, err := genPipelineBuildParams(ctx, testutil.NewDB(GinkgoT()), testApp, testCfg, rev, imageTag)
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(params[pipelineparam.DockerBuildDir]).To(Equal("."))
@@ -528,7 +567,7 @@ var _ = Describe("Build Functions", func() {
 				},
 			}
 
-			params, err := genPipelineBuildParams(ctx, testApp, testCfg, branch, imageTag)
+			params, err := genPipelineBuildParams(ctx, testutil.NewDB(GinkgoT()), testApp, testCfg, rev, imageTag)
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(params[pipelineparam.DockerfileStartCommand]).To(Equal(""))
@@ -542,10 +581,10 @@ var _ = Describe("Build Functions", func() {
 				RunnerImage:  "debian:12",
 			}
 
-			_, err := genPipelineBuildParams(ctx, testApp, testCfg, branch, imageTag)
+			_, err := genPipelineBuildParams(ctx, testutil.NewDB(GinkgoT()), testApp, testCfg, rev, imageTag)
 
 			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("missing TrpcSpec for platform image build"))
+			Expect(err.Error()).To(ContainSubstring("platformBuild: incomplete_language"))
 		})
 
 		It("should return error when platform build app language is empty", func() {
@@ -556,26 +595,37 @@ var _ = Describe("Build Functions", func() {
 				RunnerImage:  "debian:12",
 			}
 
-			_, err := genPipelineBuildParams(ctx, testApp, testCfg, branch, imageTag)
+			_, err := genPipelineBuildParams(ctx, testutil.NewDB(GinkgoT()), testApp, testCfg, rev, imageTag)
 
 			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("missing TrpcSpec language for platform image build"))
+			Expect(err.Error()).To(ContainSubstring("platformBuild: incomplete_language"))
 		})
 
 		It("should return error when CodeRepo is nil", func() {
 			// 设置 CodeRepo 为 nil
 			testCfg.CodeRepo = nil
 
-			_, err := genPipelineBuildParams(ctx, testApp, testCfg, branch, imageTag)
+			_, err := genPipelineBuildParams(ctx, testutil.NewDB(GinkgoT()), testApp, testCfg, rev, imageTag)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("code repo config not found"))
+		})
+
+		It("should return error when stored docker build args contain line breaks", func() {
+			// 存量配置没经过写入校验，构建前也要拦下
+			testCfg.CodeRepo.DockerBuildArgs = map[string]string{"A": "1\nBKMS_BUILD_ARGS_EOF"}
+
+			params, err := genPipelineBuildParams(ctx, testutil.NewDB(GinkgoT()), testApp, testCfg, rev, imageTag)
+
+			Expect(params).To(BeNil())
+			Expect(err).To(MatchError(ContainSubstring("validate docker build args")))
+			Expect(err).To(MatchError(ContainSubstring("value of A must not contain line breaks")))
 		})
 
 		It("should return error when image params generation fails", func() {
 			// Mock 工作空间镜像仓库失败
 			mockey.Mock(workspace.GetWorkspaceImageRegistry).Return(nil, errors.New("registry not found")).Build()
 
-			_, err := genPipelineBuildParams(ctx, testApp, testCfg, branch, imageTag)
+			_, err := genPipelineBuildParams(ctx, testutil.NewDB(GinkgoT()), testApp, testCfg, rev, imageTag)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("generate pipeline build image params"))
 		})
@@ -590,20 +640,60 @@ var _ = Describe("Build Functions", func() {
 			}, nil).Build()
 
 			// 生成参数
-			params, err := genPipelineBuildRepoAndImageParams(ctx, testApp, branch, imageTag)
+			params, err := genPipelineBuildRepoAndImageParams(
+				ctx,
+				testutil.NewDB(GinkgoT()),
+				testApp,
+				rev,
+				imageTag,
+			)
 
 			// 验证结果
 			Expect(err).NotTo(HaveOccurred())
 			Expect(params).NotTo(BeEmpty())
 			// 验证固定参数
 			Expect(params[pipelineparam.RepoCheckoutBy]).To(Equal("BRANCH"))
-			Expect(params[pipelineparam.RepoRevision]).To(Equal(branch))
+			Expect(params[pipelineparam.RepoRevision]).To(Equal(rev.Value))
 			// 验证镜像仓库信息
 			Expect(params[pipelineparam.ImageRegistry]).To(Equal("hub.example.com"))
 			Expect(params[pipelineparam.ImageRegistryHost]).To(BeEmpty())
 			Expect(params[pipelineparam.ImageName]).To(Equal(testApp.Name))
 			Expect(params[pipelineparam.ImageTag]).To(Equal(imageTag))
 			Expect(params[pipelineparam.ImageCredential]).To(Equal("cred-123"))
+		})
+
+		It("should pass commit checkout and raw commit id to pipeline", func() {
+			mockey.Mock(workspace.GetWorkspaceImageRegistry).Return(&registry.ImageRegistry{
+				Registry: "hub.example.com",
+			}, nil).Build()
+			const fullSHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+
+			params, err := genPipelineBuildRepoAndImageParams(
+				ctx,
+				testutil.NewDB(GinkgoT()),
+				testApp,
+				revision.CodeRevision{Type: revision.TypeCommit, Value: fullSHA},
+				imageTag,
+			)
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(params[pipelineparam.RepoCheckoutBy]).To(Equal("COMMIT_ID"))
+			// CommitID 只在推荐版本号里截断，传给流水线的必须是原值
+			Expect(params[pipelineparam.RepoRevision]).To(Equal(fullSHA))
+		})
+
+		It("should fall back to branch checkout when commit revision is empty", func() {
+			mockey.Mock(workspace.GetWorkspaceImageRegistry).Return(&registry.ImageRegistry{
+				Registry: "hub.example.com",
+			}, nil).Build()
+
+			params, err := genPipelineBuildRepoAndImageParams(
+				ctx, testutil.NewDB(GinkgoT()), testApp, revision.CodeRevision{Type: revision.TypeCommit}, imageTag,
+			)
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(params[pipelineparam.RepoCheckoutBy]).To(Equal("BRANCH"))
+			Expect(params[pipelineparam.RepoRevision]).To(BeEmpty())
 		})
 
 		It("should fill registry host when registry has username and credential", func() {
@@ -613,7 +703,13 @@ var _ = Describe("Build Functions", func() {
 				BkCICredentialID: "cred-123",
 			}, nil).Build()
 
-			params, err := genPipelineBuildRepoAndImageParams(ctx, testApp, branch, imageTag)
+			params, err := genPipelineBuildRepoAndImageParams(
+				ctx,
+				testutil.NewDB(GinkgoT()),
+				testApp,
+				rev,
+				imageTag,
+			)
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(params[pipelineparam.ImageRegistryHost]).To(Equal("mirrors.tencent.com"))
@@ -626,7 +722,13 @@ var _ = Describe("Build Functions", func() {
 				BkCICredentialID: "cred-123",
 			}, nil).Build()
 
-			params, err := genPipelineBuildRepoAndImageParams(ctx, testApp, branch, imageTag)
+			params, err := genPipelineBuildRepoAndImageParams(
+				ctx,
+				testutil.NewDB(GinkgoT()),
+				testApp,
+				rev,
+				imageTag,
+			)
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(params[pipelineparam.ImageRegistryHost]).To(BeEmpty())
@@ -639,7 +741,13 @@ var _ = Describe("Build Functions", func() {
 				Username: "robot",
 			}, nil).Build()
 
-			params, err := genPipelineBuildRepoAndImageParams(ctx, testApp, branch, imageTag)
+			params, err := genPipelineBuildRepoAndImageParams(
+				ctx,
+				testutil.NewDB(GinkgoT()),
+				testApp,
+				rev,
+				imageTag,
+			)
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(params[pipelineparam.ImageRegistryHost]).To(BeEmpty())
@@ -652,7 +760,13 @@ var _ = Describe("Build Functions", func() {
 			).Build()
 
 			// 生成参数
-			params, err := genPipelineBuildRepoAndImageParams(ctx, testApp, branch, imageTag)
+			params, err := genPipelineBuildRepoAndImageParams(
+				ctx,
+				testutil.NewDB(GinkgoT()),
+				testApp,
+				rev,
+				imageTag,
+			)
 
 			// 验证错误
 			Expect(err).To(HaveOccurred())

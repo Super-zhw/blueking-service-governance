@@ -24,16 +24,20 @@ import (
 
 	"github.com/TencentBlueKing/gopkg/mapx"
 	"github.com/gin-gonic/gin"
+	"github.com/pkg/errors"
 	"github.com/samber/lo"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
 	log "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/logging"
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime"
 	appmodeldeploy "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/appmodel"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/component/devmode"
 	k8sclient "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/kubernetes/client"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/kubernetes/cluster"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
@@ -78,14 +82,25 @@ func (h *Handler) validateAppAndGetDeployRecord(
 	}
 
 	// 目前只支持查看 AppModel 类型应用实例
-	if !bkmsapp.IsAppModelType(app.Type) {
-		return nil, nil, bkerrs.Errorf(bkerrs.ErrCodeInvalidArgument, "invalid app type: %s", app.Type)
+	if !appruntime.IsAppModelType(app.Type) {
+		return nil, nil, bkerrs.Errorf(
+			bkerrs.ErrCodeInvalidArgument,
+			i18n.Msg("app type %s is not supported"),
+			app.Type,
+		)
 	}
 
 	// 按环境 + 泳道取最新部署记录；未命中与 List 一样 404，Watch 也建不成连接
-	record, err := h.registry.AppModelDeployRecordStore.GetLatest(ctx, app.ID, uriInput.EnvName, trafficLaneName)
+	record, err := appmodeldeploy.GetLatestRecord(ctx, h.registry.DB, app.ID, uriInput.EnvName, trafficLaneName)
 	if err != nil {
-		return nil, nil, bkerrs.Wrap(err, bkerrs.ErrCodeNotFound, "deploy record not found")
+		return nil, nil, bkerrs.Match(
+			errors.Wrap(err, "get latest deploy record"),
+			bkerrs.WhenIs(
+				appmodeldeploy.ErrDeployRecordNotFound,
+				bkerrs.ErrCodeNotFound,
+				i18n.Msg("deploy record not found"),
+			),
+		)
 	}
 
 	return app, record, nil
@@ -98,7 +113,11 @@ func (h *Handler) listMatchingAppInstancePods(
 	record *appmodeldeploy.Record,
 ) ([]unstructured.Unstructured, string, error) {
 	// 集群与命名空间以部署记录为准，不从请求参数推断
-	client := k8sclient.NewPodClient(cluster.NewConfig(record.ClusterID))
+	clusterCfg, err := cluster.NewConfigForWorkspace(ctx, record.WorkspaceID, record.ClusterID)
+	if err != nil {
+		return nil, "", bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "build cluster config")
+	}
+	client := k8sclient.NewPodClient(clusterCfg)
 
 	// 只拉该次部署写入的 LabelSelector 匹配的 Pod，后续再按全量/分页窗口投影
 	labelSelector := labels.SelectorFromSet(record.LabelSelector).String()
@@ -113,6 +132,25 @@ func (h *Handler) listMatchingAppInstancePods(
 
 	// resourceVersion 取 Client.List 保留的首次位点，供 Watch 续传；空列表时也可能有值
 	return pods.Items, pods.GetResourceVersion(), nil
+}
+
+// filterAppInstancePodsByIP 按 Pod IP / Node IP 过滤匹配 Pod，未带过滤条件时原样返回
+// 必须在投影窗口之前过滤，分页的 count 与页窗口才都基于过滤后的结果
+func (h *Handler) filterAppInstancePodsByIP(
+	queryInput serializer.ListAppInstancesQueryInput,
+	items []unstructured.Unstructured,
+) []unstructured.Unstructured {
+	if !queryInput.HasIPFilter() {
+		return items
+	}
+
+	match := queryInput.IPMatcher()
+	return lo.Filter(items, func(p unstructured.Unstructured, _ int) bool {
+		return match(
+			mapx.GetStr(p.Object, "status.podIP"),
+			mapx.GetStr(p.Object, "status.hostIP"),
+		)
+	})
 }
 
 // projectListedAppInstances 将窗口内 Pod 投影为 AppInstanceOutputObj
@@ -179,11 +217,7 @@ func (h *Handler) attachPolarisToListedAppInstances(
 	}
 
 	// 按应用 + 环境拉北极星实例，分页与全量共用同一条失败口径
-	mgr := polaris.NewPolarisPlatformManager(
-		h.registry.DepSvcStore,
-		h.registry.DepSvcInstStore,
-		h.registry.PolarisConfigStore,
-	)
+	mgr := polaris.NewPolarisPlatformManager(h.registry.DB)
 
 	svcInstances, err := mgr.ListPolarisServiceInstances(ctx, appID, envName)
 	if err != nil {
@@ -215,7 +249,7 @@ func (h *Handler) attachPublishStatusToListedAppInstances(
 		return i.ID
 	})
 
-	latestByInstance, err := h.registry.PublishRecordStore.ListLatestByInstance(ctx, appID, envName, instanceIDs)
+	latestByInstance, err := devmode.ListLatestByInstance(ctx, h.registry.DB, appID, envName, instanceIDs)
 	if err != nil {
 		log.WarnAttrs(ctx, "list latest publish status failed, fallback to empty",
 			slog.String("app_id", appID),

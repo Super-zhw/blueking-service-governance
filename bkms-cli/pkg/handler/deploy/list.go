@@ -27,21 +27,20 @@ import (
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/client"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/constant"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/utils/apptype"
 )
 
-// ListDeploy 查询部署记录，支持多环境（逗号分隔）。
+// ListDeploy 查询部署记录，支持多环境（逗号分隔名称）或按环境类型批量查询。
 // 多环境时将各环境的记录合并为一个扁平数组返回，保持与单环境一致的表格输出格式。
-func ListDeploy(ctx context.Context, workspaceID, appID, envName, trafficLane, keyword string) (interface{}, error) {
-	// 解析多环境名称
-	envNames := parseEnvNames(envName)
-	if len(envNames) == 0 {
-		return nil, errors.New("env name is required")
-	}
-
+func ListDeploy(
+	ctx context.Context,
+	workspaceID, appID, envName, envType, trafficLane, keyword string,
+) (interface{}, error) {
 	cli := client.New()
 
-	// 校验所有环境名称合法性
-	if err := validateEnvNames(ctx, cli, appID, envNames); err != nil {
+	// 解析并校验查询目标环境：envName 与 envType 二选一
+	envNames, err := ResolveAndValidateEnvNames(ctx, cli, appID, envName, envType)
+	if err != nil {
 		return nil, err
 	}
 
@@ -85,31 +84,23 @@ func listDeployForEnv(
 	app *client.AppMinimal,
 	envName, trafficLane, keyword string,
 ) ([]any, error) {
-	switch app.Type {
-	case constant.AppTypeHelm:
+	if app.Type == constant.AppTypeHelm {
 		records, err := cli.ListHelmDeployRecords(ctx, app.ID, envName, trafficLane, keyword)
 		if err != nil {
 			return nil, err
 		}
 		return toAnySlice(records), nil
-
-	case constant.AppTypeTrpc:
-		records, err := cli.ListTrpcDeployRecords(ctx, app.ID, envName, keyword, trafficLane)
-		if err != nil {
-			return nil, err
-		}
-		return toAnySlice(records), nil
-
-	case constant.AppTypeTaf:
-		records, err := cli.ListTafDeployRecords(ctx, app.ID, envName, keyword, trafficLane)
-		if err != nil {
-			return nil, err
-		}
-		return toAnySlice(records), nil
-
-	default:
-		return nil, errors.Errorf("unsupported app type %s", app.Type)
 	}
+
+	if !apptype.IsAppModel(app.Type) {
+		return nil, errors.Errorf("unsupported app type: %s", app.Type)
+	}
+
+	records, err := cli.ListBKMSAppDeployRecords(ctx, app.ID, envName, keyword, trafficLane)
+	if err != nil {
+		return nil, err
+	}
+	return toAnySlice(records), nil
 }
 
 // toAnySlice 将具体类型的切片转换为 []any

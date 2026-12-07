@@ -21,15 +21,21 @@ package build
 import (
 	"context"
 
+	"github.com/TencentBlueKing/gopkg/stringx"
 	"github.com/bytedance/mockey"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/pkg/errors"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	imagebuild "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/image"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/revision"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/config"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/testutil"
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace"
+	bkciapi "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/cloudapi/bkci"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appmodel"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/image/customruntime"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/image/registry"
@@ -46,7 +52,7 @@ var _ = Describe("Service build validation", func() {
 	)
 
 	BeforeEach(func() {
-		ctx = context.Background()
+		ctx = testutil.NewDefaultTenantContext()
 		oldConfig = config.G
 		config.G = &config.Config{}
 		config.G.ImageBuild.ToolchainBaseURL = "https://bkrepo.example.com/image-build-toolchain"
@@ -91,12 +97,29 @@ var _ = Describe("Service build validation", func() {
 		Expect(err).To(MatchError(ContainSubstring("imageBuild.toolchainBaseURL is required")))
 	})
 
-	It("should reject platform generated Dockerfile build for non-Go TRPC applications", func() {
+	It("should reject platform generated Dockerfile build for TRPC cpp applications", func() {
 		app.TrpcSpec.Language = appmodel.LanguageCpp
 
 		err := buildService.validateBeforeBuild(ctx, app, cfg)
 
-		Expect(err).To(MatchError(ContainSubstring("only supports Go language")))
+		Expect(err).To(MatchError(ContainSubstring("platformBuild: unsupported_stack")))
+	})
+
+	It("should accept python platform build without builder image", func() {
+		app.Type = bkmsapp.AppTypeBKMSApp
+		app.Framework = appruntime.FrameworkBlank
+		app.Language = appruntime.LanguagePython
+		app.TrpcSpec = nil
+		cfg.CodeRepo.PlatformBuildConfig.BuilderImage = ""
+		cfg.CodeRepo.PlatformBuildConfig.RunnerImage = "python:3.12"
+		// 带上自定义镜像判定器，确认空构建镜像不会在凭证判定时被当成非法引用解析
+		buildService.customImageChecker = &stubCustomChecker{}
+		mockey.Mock((*workloadruntime.ImageReferenceValidator).ValidateTaggedReference).
+			Return(&workloadruntime.ImageReference{Name: "python", Tag: "3.12"}, nil).Build()
+
+		err := buildService.validateBeforeBuild(ctx, app, cfg)
+
+		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("should reject platform generated Dockerfile build for non-TRPC app types", func() {
@@ -105,7 +128,7 @@ var _ = Describe("Service build validation", func() {
 
 		err := buildService.validateBeforeBuild(ctx, app, cfg)
 
-		Expect(err).To(MatchError(ContainSubstring("does not support app type taf")))
+		Expect(err).To(MatchError(ContainSubstring("platformBuild: unsupported_stack")))
 	})
 
 	It("should wrap image validation errors", func() {
@@ -204,5 +227,72 @@ var _ = Describe("Service build validation", func() {
 
 			Expect(err).NotTo(HaveOccurred())
 		})
+	})
+})
+
+var _ = Describe("Service build revision check", func() {
+	var (
+		ctx          context.Context
+		configStore  *imagebuild.ConfigStore
+		app          *bkmsapp.Application
+		buildService *Service
+		// executed 记录是否走到了蓝盾构建，用于确认空修订在调用外部依赖前就被拦下
+		executed bool
+	)
+
+	BeforeEach(func() {
+		configStore = testutil.NewStore(GinkgoT(), imagebuild.ConfigMeta)
+
+		ctx = testutil.NewDefaultTenantContext()
+		app = &bkmsapp.Application{
+			ID:          "test-app-" + stringx.Random(6),
+			Name:        "test-app",
+			WorkspaceID: "test-workspace",
+			Type:        bkmsapp.AppTypeTRPC,
+		}
+		buildService = &Service{db: testutil.NewDB(GinkgoT())}
+
+		executed = false
+		mockey.Mock(imagebuild.ExecuteBKCIPipelineBuild).To(func(
+			context.Context, *mongo.Database, *bkmsapp.Application, *imagebuild.Config, revision.CodeRevision, string,
+		) (*bkciapi.PipelineBuildState, map[string]string, error) {
+			executed = true
+			return nil, nil, errors.New("stop at bkci")
+		}).Build()
+	})
+
+	AfterEach(func() {
+		mockey.UnPatchAll()
+		Expect(configStore.DeleteIfExists(ctx, imagebuild.ByApp(app.ID))).To(Succeed())
+	})
+
+	It("rejects empty revision when building from code repository", func() {
+		Expect(configStore.Create(ctx, &imagebuild.Config{
+			AppID:      app.ID,
+			SourceType: imagebuild.SourceTypeCodeRepository,
+			CodeRepo: &imagebuild.RepositoryConfig{
+				ImageBuildMode: imagebuild.ImageBuildModeRepositoryDockerfile,
+				RepoAlias:      "demo/repo",
+			},
+		})).To(Succeed())
+
+		_, err := buildService.Build(ctx, app, revision.CodeRevision{Type: revision.TypeBranch}, "v1")
+
+		Expect(errors.Is(err, revision.ErrRequired)).To(BeTrue())
+		Expect(executed).To(BeFalse())
+	})
+
+	It("allows empty revision when building from custom pipeline", func() {
+		Expect(configStore.Create(ctx, &imagebuild.Config{
+			AppID:      app.ID,
+			SourceType: imagebuild.SourceTypePipeline,
+			Pipeline:   &imagebuild.PipelineConfig{PipelineID: "p-1"},
+		})).To(Succeed())
+
+		_, err := buildService.Build(ctx, app, revision.CodeRevision{Type: revision.TypeBranch}, "v1")
+
+		Expect(errors.Is(err, revision.ErrRequired)).To(BeFalse())
+		Expect(err).To(MatchError(ContainSubstring("stop at bkci")))
+		Expect(executed).To(BeTrue())
 	})
 })

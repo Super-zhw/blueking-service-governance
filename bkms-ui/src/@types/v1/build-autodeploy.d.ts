@@ -3,6 +3,17 @@
 // 来源：apps/bkms-server/docs/apis/swagger.json
 // 模块：build-autodeploy
 
+export type CreateBuildDeployRequest = CreateAppModelBuildDeployInput & {
+  /**
+   * 应用 ID
+   */
+  appID: string;
+  /**
+   * 环境名称
+   */
+  envName: string;
+};
+
 export type CreateTafBuildDeployRequest = CreateAppModelBuildDeployInput & {
   /**
    * 应用 ID
@@ -27,7 +38,7 @@ export type CreateTrpcBuildDeployRequest = CreateAppModelBuildDeployInput & {
 
 export interface CreateAppModelBuildDeployInput {
   /**
-   * 代码分支或标签，留空时由构建服务按默认逻辑处理
+   * 兼容字段：按分支检出，仅在 revision 为空且 revisionType 为空或 branch 时生效
    */
   branch?: string;
   /**
@@ -35,9 +46,18 @@ export interface CreateAppModelBuildDeployInput {
    */
   imageTag: string;
   /**
-   * 自动部署时的副本数
+   * 自动部署时的副本数；不传时保持当前副本数：工作负载已存在时沿用集群中的副本数，否则使用环境生效规格中的副本数。
+   * 环境启用自动扩缩容（GPA）时，副本数由 GPA 管理，传入的值可能被忽略
    */
-  replicas: number;
+  replicas?: number;
+  /**
+   * 代码修订：分支名、Tag 名或 CommitID（7–40 位十六进制）
+   */
+  revision?: string;
+  /**
+   * 代码来源类型（branch / tag / commit），缺省为 branch
+   */
+  revisionType?: "branch" | "tag" | "commit";
   /**
    * 泳道名称，空字符串表示默认泳道
    */
@@ -96,6 +116,10 @@ export interface BuildRecordOutputObj {
    * 代码版本
    */
   revision?: string;
+  /**
+   * 代码来源类型（branch / tag / commit），与构建记录列表同一推导口径
+   */
+  revisionType?: string;
   /**
    * 开始时间
    */

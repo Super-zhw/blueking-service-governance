@@ -26,10 +26,13 @@ import (
 	"strconv"
 
 	"github.com/pkg/errors"
+	"github.com/samber/lo"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
 	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 	envvartypes "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/envvars/types"
 )
 
@@ -37,18 +40,18 @@ import (
 //
 // 它产出的富列表会被注入到 envvars.UnifiedEnvVarsReader 中以接入统一的 envvars 链路。
 type Reader struct {
-	polarisConfigStore polaris.PolarisConfigStore
+	db *mongo.Database
 }
 
 // NewReader 创建一个 PolarisConfig 的环境变量读取器。
-func NewReader(polarisConfigStore polaris.PolarisConfigStore) *Reader {
-	return &Reader{polarisConfigStore: polarisConfigStore}
+func NewReader(db *mongo.Database) *Reader {
+	return &Reader{db: db}
 }
 
 // ListEnvVarsForApp 返回 attach 到给定 app 且对该 environment 生效的全部 polaris 配置所产出的环境变量。
 //
 // 过滤规则由 store 层执行 (ListByEnv 内部基于 IsAvailableInEnv 过滤)。
-// 每条配置产出两个变量：{instanceKey}_polarisToken (敏感) 与 {instanceKey}_serviceport。
+// 每条配置产出的变量见 buildConfigEnvVars。
 func (r *Reader) ListEnvVarsForApp(
 	ctx context.Context,
 	environment envmodel.Environment,
@@ -58,7 +61,7 @@ func (r *Reader) ListEnvVarsForApp(
 		return envvartypes.EnvVariableRichList{}, nil
 	}
 
-	configs, err := r.polarisConfigStore.ListByEnv(ctx, app.ID, environment.Name)
+	configs, err := polaris.ListByEnv(ctx, r.db, app.ID, environment.Name)
 	if err != nil {
 		return envvartypes.EnvVariableRichList{}, errors.Wrap(err, "list polaris configs for app")
 	}
@@ -78,12 +81,12 @@ func (r *Reader) ListAppVarsForConflicts(
 		return envvartypes.EnvVariableRichList{}, nil
 	}
 
-	configs, err := r.polarisConfigStore.ListByApp(ctx, app.ID)
+	configs, err := store.Of(r.db, polaris.ConfigMeta).List(ctx, polaris.ByApp(app.ID))
 	if err != nil {
 		return envvartypes.EnvVariableRichList{}, errors.Wrap(err, "list polaris configs for app in workspace")
 	}
 
-	return r.collect(configs), nil
+	return r.collect(lo.ToSlicePtr(configs)), nil
 }
 
 // collect 对 configs 中的每条配置产出环境变量，并以 EnvVarSourcePolaris 包装 source 后扁平拼接。
@@ -112,21 +115,22 @@ func (r *Reader) collect(configs []*polaris.PolarisConfig) envvartypes.EnvVariab
 }
 
 // buildConfigEnvVars 为单个 PolarisConfig 产出环境变量列表：
-//   - {instanceKey}_polarisToken (敏感)
+//   - {instanceKey}_polarisToken (敏感)，仅接入点需要客户端 Token 时注入，空间自建接入点的 Token 不能进入 Pod
 //   - {instanceKey}_serviceport
 //
 // 与 PolarisConfig.GetVars 保持一致的 key/value 形态。
 func buildConfigEnvVars(cfg *polaris.PolarisConfig) envvartypes.EnvVariableList {
-	return envvartypes.EnvVariableList{
-		{
+	vars := make(envvartypes.EnvVariableList, 0, 2)
+	if cfg.Capabilities().InjectClientToken {
+		vars = append(vars, envvartypes.EnvVariableObj{
 			Key:         cfg.InstanceKey + "_polarisToken",
 			Value:       cfg.PolarisToken,
 			IsSensitive: true,
-		},
-		{
-			// TODO: 此处大小写符合项目对于环境变量的规范
-			Key:   cfg.InstanceKey + "_serviceport",
-			Value: strconv.Itoa(int(cfg.ServicePort)),
-		},
+		})
 	}
+	return append(vars, envvartypes.EnvVariableObj{
+		// TODO: 此处大小写符合项目对于环境变量的规范
+		Key:   cfg.InstanceKey + "_serviceport",
+		Value: strconv.Itoa(int(cfg.ServicePort)),
+	})
 }

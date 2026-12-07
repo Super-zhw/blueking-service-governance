@@ -22,7 +22,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
+	devmodecap "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime/capability/devmode"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/component/devmode"
 )
 
@@ -36,7 +36,7 @@ var _ = Describe("DevMode Component TAF", func() {
 				config := &devmode.Config{
 					Enabled:        true,
 					EnvType:        devmode.EnvTypeProduction,
-					AppType:        bkmsapp.AppTypeTAF,
+					Props:          tafProps(),
 					AppName:        "test-taf-app",
 					StartupCommand: "./app",
 				}
@@ -50,7 +50,7 @@ var _ = Describe("DevMode Component TAF", func() {
 				config := &devmode.Config{
 					Enabled:        true,
 					EnvType:        devmode.EnvTypeDevelopment,
-					AppType:        bkmsapp.AppTypeTAF,
+					Props:          tafProps(),
 					AppName:        "test-taf-app",
 					StartupCommand: "./test-taf-app",
 				}
@@ -68,10 +68,9 @@ var _ = Describe("DevMode Component TAF", func() {
 				config := &devmode.Config{
 					Enabled:        true,
 					EnvType:        devmode.EnvTypeDevelopment,
-					AppType:        bkmsapp.AppTypeTAF,
+					Props:          tafProps(),
 					AppName:        "test-taf-app",
 					StartupCommand: "./test-taf-app",
-					TrpcBinaryPath: "",
 				}
 				builder := devmode.New(config)
 				output, err := builder.Build()
@@ -83,7 +82,7 @@ var _ = Describe("DevMode Component TAF", func() {
 				config := &devmode.Config{
 					Enabled:        true,
 					EnvType:        devmode.EnvTypeDevelopment,
-					AppType:        bkmsapp.AppTypeTAF,
+					Props:          tafProps(),
 					AppName:        "test-taf-app",
 					StartupCommand: "./test-taf-app --config=/etc/config.yaml",
 				}
@@ -95,6 +94,20 @@ var _ = Describe("DevMode Component TAF", func() {
 					output.ConfigMap.Data[devmode.KeyTafStartScript],
 				).To(ContainSubstring("./test-taf-app --config=/etc/config.yaml"))
 			})
+
+			It("should write sh command into taf-start.sh as-is", func() {
+				script := "echo '{{.NotTemplate}}'\n./test-taf-app"
+				config := &devmode.Config{
+					Enabled:          true,
+					EnvType:          devmode.EnvTypeDevelopment,
+					Props:            tafProps(),
+					AppName:          "test-taf-app",
+					StartupShCommand: script,
+				}
+				output, err := devmode.New(config).Build()
+				Expect(err).NotTo(HaveOccurred())
+				Expect(output.ConfigMap.Data[devmode.KeyTafStartScript]).To(Equal("#!/bin/sh\n" + script))
+			})
 		})
 
 		Context("New", func() {
@@ -102,7 +115,7 @@ var _ = Describe("DevMode Component TAF", func() {
 				config := &devmode.Config{
 					Enabled: true,
 					EnvType: devmode.EnvTypeDevelopment,
-					AppType: bkmsapp.AppTypeTAF,
+					Props:   tafProps(),
 					AppName: "test-taf-app",
 				}
 				builder := devmode.New(config)
@@ -115,7 +128,7 @@ var _ = Describe("DevMode Component TAF", func() {
 			It("should return nil without error", func() {
 				config := &devmode.Config{
 					Enabled: false,
-					AppType: bkmsapp.AppTypeTAF,
+					Props:   tafProps(),
 				}
 				builder := devmode.New(config)
 				output, err := builder.Build()
@@ -127,7 +140,7 @@ var _ = Describe("DevMode Component TAF", func() {
 				config := &devmode.Config{
 					Enabled: true,
 					EnvType: devmode.EnvTypeProduction,
-					AppType: bkmsapp.AppTypeTAF,
+					Props:   tafProps(),
 					AppName: "test-taf-app",
 				}
 				builder := devmode.New(config)
@@ -138,7 +151,7 @@ var _ = Describe("DevMode Component TAF", func() {
 				config := &devmode.Config{
 					Enabled: true,
 					EnvType: "unknown",
-					AppType: bkmsapp.AppTypeTAF,
+					Props:   tafProps(),
 					AppName: "test-taf-app",
 				}
 				builder := devmode.New(config)
@@ -149,7 +162,7 @@ var _ = Describe("DevMode Component TAF", func() {
 				config := &devmode.Config{
 					Enabled: true,
 					EnvType: "",
-					AppType: bkmsapp.AppTypeTAF,
+					Props:   tafProps(),
 					AppName: "test-taf-app",
 				}
 				builder := devmode.New(config)
@@ -160,7 +173,7 @@ var _ = Describe("DevMode Component TAF", func() {
 				config := &devmode.Config{
 					Enabled: true,
 					EnvType: devmode.EnvTypeDevelopment,
-					AppType: bkmsapp.AppTypeTAF,
+					Props:   tafProps(),
 					AppName: "",
 				}
 				builder := devmode.New(config)
@@ -173,7 +186,7 @@ var _ = Describe("DevMode Component TAF", func() {
 				config := &devmode.Config{
 					Enabled:        true,
 					EnvType:        devmode.EnvTypeDevelopment,
-					AppType:        bkmsapp.AppTypeTAF,
+					Props:          tafProps(),
 					AppName:        "test-taf-app",
 					StartupCommand: "./app",
 				}
@@ -185,7 +198,7 @@ var _ = Describe("DevMode Component TAF", func() {
 				config := &devmode.Config{
 					Enabled:        true,
 					EnvType:        devmode.EnvTypeTest,
-					AppType:        bkmsapp.AppTypeTAF,
+					Props:          tafProps(),
 					AppName:        "test-taf-app",
 					StartupCommand: "./app",
 				}
@@ -197,7 +210,7 @@ var _ = Describe("DevMode Component TAF", func() {
 				config := &devmode.Config{
 					Enabled:        true,
 					EnvType:        devmode.EnvTypeStaging,
-					AppType:        bkmsapp.AppTypeTAF,
+					Props:          tafProps(),
 					AppName:        "test-taf-app",
 					StartupCommand: "./app",
 				}
@@ -209,7 +222,7 @@ var _ = Describe("DevMode Component TAF", func() {
 				config := &devmode.Config{
 					Enabled: true,
 					EnvType: devmode.EnvTypeStaging,
-					AppType: bkmsapp.AppTypeTAF,
+					Props:   tafProps(),
 					AppName: "test-taf-app",
 				}
 				builder := devmode.New(config)
@@ -226,21 +239,21 @@ var _ = Describe("DevMode Component TAF", func() {
 			config := &devmode.Config{
 				Enabled:        true,
 				EnvType:        devmode.EnvTypeDevelopment,
-				AppType:        bkmsapp.AppTypeTAF,
+				Props:          tafProps(),
 				AppName:        "test-taf-app",
 				StartupCommand: "./app",
 			}
 			builder := devmode.New(config)
 			command := builder.BuildCommand()
 			Expect(command).To(HaveLen(1))
-			Expect(command[0]).To(Equal(devmode.TafMountPath + "/init.sh"))
+			Expect(command[0]).To(Equal(devmodecap.TafMountPath + "/init.sh"))
 		})
 
 		It("should use taf mount path for init.sh", func() {
 			config := &devmode.Config{
 				Enabled:        true,
 				EnvType:        devmode.EnvTypeDevelopment,
-				AppType:        bkmsapp.AppTypeTAF,
+				Props:          tafProps(),
 				AppName:        "test-taf-app",
 				StartupCommand: "./app",
 			}

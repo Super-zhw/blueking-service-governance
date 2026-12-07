@@ -20,12 +20,18 @@
   <div
     ref="editorRef"
     class="w-full h-full"
+    :class="{ 'ms-editor-readonly': readonly }"
   >
     <!-- 工具栏 -->
-    <div :class="['h-[40px] px-[16px] rounded-t-sm ms-editor', lightTheme ? 'bg-[#DCDEE5]' : 'bg-[#2E2E2E]']">
+    <div
+      :class="['h-[40px] px-[16px] rounded-t-bkms-card ms-editor', lightTheme ? 'bkms-bg-title' : 'bg-bkms-editor-toolbar']"
+    >
       <div class="flex items-center justify-between h-full">
         <div
-          :class="['flex-1 ms-editor-title text-[14px] leading-none', lightTheme ? 'text-[#313238]' : 'text-[#C4C6CC]']"
+          :class="[
+            'flex-1 min-w-0 ms-editor-title text-[14px] leading-none',
+            lightTheme ? 'bkms-text-title' : 'text-bkms-navy-5',
+          ]"
         >
           <slot name="title">
             <div v-if="!isDiff">
@@ -41,7 +47,7 @@
             </div>
           </slot>
         </div>
-        <div class="flex items-center ms-editor-tools">
+        <div class="flex shrink-0 items-center whitespace-nowrap ms-editor-tools">
           <slot
             :editor="editor"
             name="tools"
@@ -53,7 +59,7 @@
           >
             <template #icon>
               <Copy
-                color="#979BA5"
+                fill="var(--bkms-neutral-3)"
                 height="16"
                 :title="$t('复制')"
                 width="16"
@@ -71,20 +77,24 @@
     </div>
     <div
       ref="editorContentRef"
-      class="h-[calc(100%-40px)] rounded-b-sm"
+      class="h-[calc(100%-40px)] rounded-b-bkms-card"
     ></div>
   </div>
 </template>
 <script lang="ts" setup>
   import type { PropType } from 'vue';
-  import { computed, onBeforeMount, onMounted, ref, watch } from 'vue';
+  import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
   import { Copy } from 'bkui-vue/lib/icon';
-  import { isEqual } from 'lodash-es';
   import * as monaco from 'monaco-editor';
   import editorWorker from 'monaco-editor/esm/vs/editor/editor.worker.js?worker';
+  import cssWorker from 'monaco-editor/esm/vs/language/css/css.worker.js?worker';
+  import htmlWorker from 'monaco-editor/esm/vs/language/html/html.worker.js?worker';
   import jsonWorker from 'monaco-editor/esm/vs/language/json/json.worker.js?worker';
+  import tsWorker from 'monaco-editor/esm/vs/language/typescript/ts.worker.js?worker';
   import { copyText, validateYAML } from '~/common/util';
+
+  import { registerBkmsMonacoTheme, resolveMonacoTheme } from './monaco-theme';
 
   import type { IMonacoEditorErrorMarkerItem } from '~/common/util';
 
@@ -95,6 +105,8 @@
     isDiff: { type: Boolean, default: () => false }, // 开启diff模式
     original: { type: String, default: () => '' }, // 只有在diff模式下有效, diff数据
     lang: { type: String, default: 'yaml' },
+    /** YAML 是否要求根节点为 key-value 结构（values.yaml 类配置）；普通配置文件只校验语法时传 false */
+    requireYamlMapRoot: { type: Boolean, default: true },
     theme: { type: String as PropType<'hc-black' | 'hc-light' | 'vs' | 'vs-dark'>, default: 'vs-dark' },
     readonly: { type: Boolean, default: false },
     showCopy: { type: Boolean, default: true }, // 是否显示复制按钮
@@ -124,6 +136,15 @@
       if (label === 'json') {
         return new jsonWorker();
       }
+      if (['css', 'scss', 'less'].includes(label)) {
+        return new cssWorker();
+      }
+      if (['html', 'handlebars', 'razor'].includes(label)) {
+        return new htmlWorker();
+      }
+      if (['typescript', 'javascript'].includes(label)) {
+        return new tsWorker();
+      }
 
       return new editorWorker();
     },
@@ -133,7 +154,6 @@
   const editorContentRef = ref<HTMLElement>();
 
   const localValue = ref(props.modelValue);
-  const localErrorLines = ref<IMonacoEditorErrorMarkerItem[]>([]);
 
   const lightTheme = computed(() => ['vs', 'hc-light'].includes(props.theme));
 
@@ -168,7 +188,9 @@
   let editorVariableProvide: monaco.IDisposable | null = null;
   // 销毁编辑器
   function destroyMonaco() {
+    const diffModels = props.isDiff ? getModels() : [];
     editor?.dispose();
+    diffModels.forEach(model => model?.dispose());
     editorVariableProvide?.dispose();
     editor = null;
     editorVariableProvide = null;
@@ -198,12 +220,14 @@
   function handleContentChange() {
     const code = getValue() || '';
     localValue.value = code;
+    validate();
     emits('update:modelValue', localValue.value);
     emits('change', localValue.value);
   }
 
   // 变量联想功能
   function initAutoCompletion() {
+    editorVariableProvide?.dispose();
     editorVariableProvide = monaco.languages.registerCompletionItemProvider(props.lang, {
       triggerCharacters: ['{'], // 触发自动补全的字符
       provideCompletionItems(model: monaco.editor.ITextModel, position: monaco.Position) {
@@ -242,15 +266,19 @@
     }
     destroyMonaco();
 
+    registerBkmsMonacoTheme();
     initAutoCompletion();
     const opt: monaco.editor.IStandaloneEditorConstructionOptions = {
       value: props.modelValue,
       language: props.lang,
-      theme: props.theme,
+      theme: resolveMonacoTheme(props.theme),
       minimap: {
         enabled: false,
       },
       readOnly: props.readonly,
+      // 只读时同时给隐藏 textarea 加 DOM readonly 属性：仅靠 readOnly 时中文等输入法
+      // 仍会进入组合输入态，把未上屏的候选内容临时渲染到编辑器里（monaco 的已知行为）
+      domReadOnly: props.readonly,
       automaticLayout: true,
       scrollbar: {
         alwaysConsumeMouseWheel: false,
@@ -260,7 +288,7 @@
       wordWrap: 'on',
       scrollBeyondLastLine: false,
       fixedOverflowWidgets: true,
-      overflowWidgetsDomNode: document.body,
+      // 保留默认浮层容器，避免脱离 .monaco-editor 后丢失主题背景和边框。
       ...props.options,
     };
     if (props.isDiff) {
@@ -312,6 +340,7 @@
         handleContentChange();
       });
     }
+    validate();
   }
 
   // 将某一行滚动到编辑器中心并选中
@@ -373,6 +402,11 @@
   // 设置值
   function setValue(value: string) {
     if (!editor) return;
+    // 相同内容不会触发内容变化，但切换文件或环境后仍需同步校验状态。
+    if (getValue() === value) {
+      validate();
+      return;
+    }
     if (props.isDiff) {
       return (editor as monaco.editor.IStandaloneDiffEditor).getModel()?.modified?.setValue(value);
     }
@@ -385,18 +419,19 @@
     if (!editor) return false;
 
     // 校验不同语言格式（空内容时不跑 YAML 校验）
-    const yamlErrors = localValue.value && props.lang === 'yaml' ? validateYAML(localValue.value) : [];
+    const value = getValue() || '';
+    const yamlErrors = value && props.lang === 'yaml' ? validateYAML(value, props.requireYamlMapRoot) : [];
     // 自定义校验（调用每个 validator 函数，传入当前值）
-    const customErrors = props.validator.flatMap(fn => fn(localValue.value));
-    localErrorLines.value = [...yamlErrors, ...customErrors];
+    const customErrors = props.validator.flatMap(fn => fn(value));
+    const errors = [...yamlErrors, ...customErrors];
 
     // 设置编辑器模型的标记(只设置能修改的model)
     const models = getModels();
     if (models[0]) {
-      monaco.editor.setModelMarkers(models[0], 'error', localErrorLines.value);
+      monaco.editor.setModelMarkers(models[0], 'error', errors);
     }
-
-    return !!localErrorLines.value.length;
+    emits('error', errors);
+    return !!errors.length;
   }
 
   watch(
@@ -427,13 +462,22 @@
           monaco.editor.setModelMarkers(model, 'error', []);
         }
       });
+      initAutoCompletion();
+      validate();
     },
+  );
+
+  // 根节点结构约束随「框架文件/普通文件」切换，语言不变时也要重新校验同一份内容
+  watch(
+    () => props.requireYamlMapRoot,
+    () => validate(),
   );
 
   watch(
     () => props.readonly,
     val => {
-      editor?.updateOptions({ readOnly: val });
+      // domReadOnly 需与 readOnly 同步，否则切换只读后输入法组合内容仍可能被临时展示
+      editor?.updateOptions({ readOnly: val, domReadOnly: val });
     },
   );
 
@@ -441,6 +485,14 @@
     () => props.options,
     val => {
       editor?.updateOptions(val);
+    },
+  );
+
+  watch(
+    () => props.theme,
+    val => {
+      registerBkmsMonacoTheme();
+      monaco.editor.setTheme(resolveMonacoTheme(val));
     },
   );
 
@@ -462,21 +514,12 @@
     { immediate: true },
   );
 
-  // 校验（initMonaco 末尾已触发首次校验，此处只需响应内容变化）
-  watch(localValue, validate);
-
-  watch(localErrorLines, (newValue, oldValue) => {
-    if (isEqual(newValue, oldValue)) return;
-
-    emits('error', localErrorLines.value);
-  });
-
   onMounted(() => {
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     initMonaco();
   });
 
-  onBeforeMount(() => {
+  onBeforeUnmount(() => {
     document.removeEventListener('fullscreenchange', handleFullscreenChange);
     destroyMonaco();
   });
@@ -490,3 +533,12 @@
     validate,
   });
 </script>
+
+<style lang="postcss" scoped>
+  /* 只读态不展示输入光标(caret)：monaco 的 readOnly 不会隐藏光标，点击时仍会出现闪烁的插入符，造成"内容可编辑"的误导 */
+  .ms-editor-readonly {
+    :deep(.monaco-editor .cursors-layer) {
+      display: none !important;
+    }
+  }
+</style>

@@ -6,7 +6,7 @@
 import type { Config } from '~/api/interceptors';
 import type { NoInfer } from '~/api/ts-helpers';
 import { v1Fetch } from '~/api/clients';
-import type { ListEventsRequest, PaginatedEventsOutputObj, ListAppInstancesRequest, PaginatedAppInstancesOutputObj, UpdateAppInstancesRequest, EmptyOutput, ListTrpcAdminCmdsRequest, ListTrpcAdminCmdsOutputObjs, ExecuteTrpcAdminCmdRequest, ExecuteTrpcAdminCmdOutputObjs, BatchDeleteAppInstancesRequest, UpdateAppInstancePolarisRequest, ScaleAppInstancesRequest, ExecuteTafAdminCmdRequest, ExecuteTafAdminCmdOutputObjs, WatchAppInstancesRequest, AppInstanceWatchStreamDoc, ListAppInstanceLogsRequest, LogEntryOutputObj, PortForwardRequest, CreateAppInstanceWebConsoleRequest, WebConsoleInfoOutputObj } from '~/@types/v1/instance';
+import type { ListEventsRequest, PaginatedEventsOutputObj, ListAppInstancesRequest, PaginatedAppInstancesOutputObj, UpdateAppInstancesRequest, EmptyOutput, ListTrpcAdminCmdsRequest, ListTrpcAdminCmdsOutputObjs, ExecuteTrpcAdminCmdRequest, ExecuteTrpcAdminCmdOutputObjs, BatchDeleteAppInstancesRequest, UpdateAppInstancePolarisRequest, ScaleAppInstancesRequest, ExecuteTafAdminCmdRequest, ExecuteTafAdminCmdOutputObjs, WatchAppInstancesRequest, AppInstanceWatchStreamDoc, ListAppInstanceLogsRequest, LogEntryOutputObj, PortForwardRequest, CreateAppInstanceWebConsoleRequest, WebConsoleInfoOutputObj, CreateAppInstanceWeTermRequest, WeTermInfoOutputObj } from '~/@types/v1/instance';
 
 export const InstanceService = {
   /**
@@ -44,6 +44,8 @@ export const InstanceService = {
    * @param all query boolean 为 true 时一次返回全量实例；禁止同时带 page 或 pageSize
    * @param page query number 页码，取值 1-10000；分页模式必填，all=true 时禁止出现
    * @param pageSize query number 每页数量；分页模式必填，all=true 时禁止出现
+   * @param podIP query string[] Pod IP 精确过滤，多值取 OR
+   * @param nodeIP query string[] Node IP 精确过滤，多值取 OR
    * @response 200 ListAppInstancesOutput OK
    * @response 400 GinErrorOutput Bad Request
    */
@@ -169,7 +171,7 @@ export const InstanceService = {
    * SSE 同一条流上推送两类事件，信封不同：
    * 1) Pod 事件 ADDED/MODIFIED/DELETED/ENDED，object 为实例投影；
    * DELETED 只保证 id，ENDED 时 object 为 null；Pod 事件不承载附属数据，polarisInfos 恒为空数组。
-   * 2) 附属数据事件 PLUGIN，带 plugin 标识来源（当前仅 polaris），object 为 {id, data}；
+   * 2) 附属数据事件 PLUGIN，带 plugin 标识来源（如 polaris、devmodePublish），object 为 {id, data}；
    * 约 15s 一轮，仅该实例的附属数据有变化时推送。它不是实例的增删改，前端按 id 覆盖对应行的插件数据即可。
    * 3）附属数据首包取自 List 响应内嵌的 polarisInfos，增量只看 PLUGIN 事件。
    * 4）插件拉取失败时跳过本轮、不推事件也不拆流，页面保留上次已知状态。
@@ -241,4 +243,22 @@ export const InstanceService = {
     params?: NoInfer<Request>,
     config?: Config,
   ) => await v1Fetch.post<Request, ResponseData>('/apps/{appID}/envs/{envName}/instances/{instanceID}/web-console')(params, config),
+  /**
+   * 获取应用运行实例（Pod）WeTerm 登录链接
+   *
+   * 未配置 WeTerm 环境 ID 时返回 NOT_IMPLEMENTED。
+   *
+   * @method POST
+   * @path /apps/{appID}/envs/{envName}/instances/{instanceID}/weterm
+   * @tag instance
+   * @param appID path string required 应用 ID
+   * @param envName path string required 部署环境名称
+   * @param instanceID path string required 实例 ID
+   * @response 200 CreateAppInstanceWeTermOutput OK
+   * @response 400 GinErrorOutput Bad Request
+   */
+  createAppInstanceWeTerm: async <Request extends CreateAppInstanceWeTermRequest = CreateAppInstanceWeTermRequest, ResponseData = WeTermInfoOutputObj>(
+    params?: NoInfer<Request>,
+    config?: Config,
+  ) => await v1Fetch.post<Request, ResponseData>('/apps/{appID}/envs/{envName}/instances/{instanceID}/weterm')(params, config),
 };

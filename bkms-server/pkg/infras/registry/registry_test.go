@@ -22,6 +22,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 
 	"github.com/bytedance/mockey"
@@ -207,6 +208,25 @@ var _ = Describe("Registry Client", func() {
 		})
 	})
 
+	Describe("IsRepoNotFound", func() {
+		It("should match only 404 with NAME_UNKNOWN", func() {
+			nameUnknown := &transport.Error{
+				StatusCode: http.StatusNotFound,
+				Errors:     []transport.Diagnostic{{Code: transport.NameUnknownErrorCode}},
+			}
+			Expect(IsRepoNotFound(fmt.Errorf("list tags: %w", nameUnknown))).To(BeTrue())
+
+			manifestUnknown := &transport.Error{
+				StatusCode: http.StatusNotFound,
+				Errors:     []transport.Diagnostic{{Code: transport.ManifestUnknownErrorCode}},
+			}
+			Expect(IsRepoNotFound(manifestUnknown)).To(BeFalse())
+			Expect(IsRepoNotFound(&transport.Error{StatusCode: http.StatusNotFound})).To(BeFalse())
+			Expect(IsRepoNotFound(&transport.Error{StatusCode: http.StatusUnauthorized})).To(BeFalse())
+			Expect(IsRepoNotFound(fmt.Errorf("boom"))).To(BeFalse())
+		})
+	})
+
 	Describe("DeleteTag", func() {
 		It("should delete manifest by digest resolved from tag", func() {
 			const (
@@ -255,6 +275,63 @@ var _ = Describe("Registry Client", func() {
 			Expect(err.Error()).To(ContainSubstring("head manifest"))
 			Expect(err.Error()).To(ContainSubstring(tagName))
 		})
+
+		Context("when digest delete returns 404", func() {
+			const (
+				repoName = "fixture/sample"
+				tagName  = "latest"
+				digest   = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+			)
+			var headCalls int
+
+			BeforeEach(func() {
+				headCalls = 0
+				mockey.Mock(remote.Delete).To(func(name.Reference, ...remote.Option) error {
+					return &transport.Error{StatusCode: http.StatusNotFound}
+				}).Build()
+			})
+
+			mockHead := func(confirmErr error) {
+				parsedDigest, err := v1.NewHash(digest)
+				Expect(err).NotTo(HaveOccurred())
+				mockey.Mock(remote.Head).To(func(name.Reference, ...remote.Option) (*v1.Descriptor, error) {
+					headCalls++
+					if headCalls == 1 {
+						return &v1.Descriptor{Digest: parsedDigest}, nil
+					}
+					if confirmErr != nil {
+						return nil, confirmErr
+					}
+					return &v1.Descriptor{Digest: parsedDigest}, nil
+				}).Build()
+			}
+
+			It("should keep not-found when the tag is also gone", func() {
+				mockHead(&transport.Error{StatusCode: http.StatusNotFound})
+
+				err := New("", "", true).DeleteTag(ctx, "registry.example.com/"+repoName, tagName)
+				Expect(err).To(HaveOccurred())
+				Expect(IsTagNotFound(err)).To(BeTrue())
+				Expect(headCalls).To(Equal(2))
+			})
+
+			It("should not report not-found when the tag still resolves", func() {
+				mockHead(nil)
+
+				err := New("", "", true).DeleteTag(ctx, "registry.example.com/"+repoName, tagName)
+				Expect(err).To(HaveOccurred())
+				Expect(IsTagNotFound(err)).To(BeFalse())
+				Expect(err.Error()).To(ContainSubstring("tag still exists"))
+			})
+
+			It("should not report not-found when the confirm request fails", func() {
+				mockHead(&transport.Error{StatusCode: http.StatusBadGateway})
+
+				err := New("", "", true).DeleteTag(ctx, "registry.example.com/"+repoName, tagName)
+				Expect(err).To(HaveOccurred())
+				Expect(IsTagNotFound(err)).To(BeFalse())
+			})
+		})
 	})
 
 	Describe("ListTagsWithDetail", func() {
@@ -279,6 +356,91 @@ var _ = Describe("Registry Client", func() {
 				_, _, err := regCli.ListTagsWithDetail(ctx, localRepoName("nonexistent-repo-12345"), "", 1, 5)
 				Expect(err).To(HaveOccurred())
 			})
+		})
+	})
+
+	Describe("CheckPushPermission", func() {
+		const (
+			probeUser     = "probe-user"
+			probePassword = "probe-pass"
+			probeToken    = "probe-token"
+			probeRepoPath = "ns/bkms-probe"
+			uploadPath    = "/v2/" + probeRepoPath + "/blobs/uploads/"
+			sessionPath   = uploadPath + "session-1"
+		)
+
+		var (
+			server    *httptest.Server
+			gotScope  string
+			denyPush  bool
+			cancelled bool
+		)
+
+		// repoNameOf 拼出 httptest 仓库下的探测镜像名
+		repoNameOf := func(s *httptest.Server) string {
+			return strings.TrimPrefix(s.URL, "http://") + "/" + probeRepoPath
+		}
+
+		// 模拟 Bearer 鉴权的仓库：账密正确才签发 token；带 token 发起上传返回会话地址，denyPush 时返回 403
+		BeforeEach(func() {
+			gotScope, denyPush, cancelled = "", false, false
+			mux := http.NewServeMux()
+			server = httptest.NewServer(mux)
+			mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
+				if user, pass, _ := r.BasicAuth(); user != probeUser || pass != probePassword {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				gotScope = r.URL.Query().Get("scope")
+				_, _ = fmt.Fprintf(w, `{"token":%q}`, probeToken)
+			})
+			mux.HandleFunc("/v2/", func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Header.Get("Authorization") != "Bearer "+probeToken:
+					w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer realm="%s/token"`, server.URL))
+					w.WriteHeader(http.StatusUnauthorized)
+				case denyPush:
+					w.WriteHeader(http.StatusForbidden)
+				case r.Method == http.MethodPost && r.URL.Path == uploadPath:
+					w.Header().Set("Location", sessionPath)
+					w.WriteHeader(http.StatusAccepted)
+				case r.Method == http.MethodDelete && r.URL.Path == sessionPath:
+					cancelled = true
+					w.WriteHeader(http.StatusNoContent)
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+		})
+
+		AfterEach(func() {
+			server.Close()
+		})
+
+		It("should request push,pull scope, initiate an upload and cancel it", func() {
+			Expect(New(probeUser, probePassword, true).CheckPushPermission(ctx, repoNameOf(server))).To(Succeed())
+			Expect(gotScope).To(Equal("repository:" + probeRepoPath + ":push,pull"))
+			Expect(cancelled).To(BeTrue())
+		})
+
+		It("should classify auth required when credentials are wrong", func() {
+			err := New(probeUser, "wrong", true).CheckPushPermission(ctx, repoNameOf(server))
+			Expect(IsAuthRequired(err)).To(BeTrue())
+		})
+
+		It("should classify auth required when the account cannot push", func() {
+			denyPush = true
+
+			err := New(probeUser, probePassword, true).CheckPushPermission(ctx, repoNameOf(server))
+			Expect(IsAuthRequired(err)).To(BeTrue())
+		})
+
+		It("should return endpoint not found when /v2/ returns 404", func() {
+			notRegistry := httptest.NewServer(http.NotFoundHandler())
+			defer notRegistry.Close()
+
+			err := New(probeUser, probePassword, true).CheckPushPermission(ctx, repoNameOf(notRegistry))
+			Expect(err).To(MatchError(ErrRegistryEndpointNotFound))
 		})
 	})
 

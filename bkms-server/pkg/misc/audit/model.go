@@ -63,8 +63,20 @@ const (
 	OperationTypeGray OperationType = "gray"
 	// OperationTypeExecute 执行操作
 	OperationTypeExecute OperationType = "execute"
-	// OperationTypePublish 开发模式发布操作
+	// OperationTypePublish 开发模式热更新操作
 	OperationTypePublish OperationType = "publish"
+	// OperationTypeRestart 开发模式进程重启操作
+	OperationTypeRestart OperationType = "restart"
+	// OperationTypeContinue 分批发布继续发布操作
+	OperationTypeContinue OperationType = "continue"
+	// OperationTypePause 分批发布暂停操作
+	OperationTypePause OperationType = "pause"
+	// OperationTypeBackward 分批发布回退上一批操作
+	OperationTypeBackward OperationType = "backward"
+	// OperationTypeSkip 分批发布跳过剩余批次操作
+	OperationTypeSkip OperationType = "skip"
+	// OperationTypeViewSecret 查看敏感信息操作，如获取镜像仓库凭据
+	OperationTypeViewSecret OperationType = "view_secret"
 )
 
 // AllOperationTypes 所有操作类型
@@ -79,6 +91,12 @@ var AllOperationTypes = []OperationType{
 	OperationTypeGray,
 	OperationTypeExecute,
 	OperationTypePublish,
+	OperationTypeRestart,
+	OperationTypeContinue,
+	OperationTypePause,
+	OperationTypeBackward,
+	OperationTypeSkip,
+	OperationTypeViewSecret,
 }
 
 // DisplayName 操作类型展示用名称 TODO 国际化
@@ -105,7 +123,19 @@ func (t OperationType) DisplayName() string {
 	case OperationTypeExecute:
 		return "执行"
 	case OperationTypePublish:
-		return "发布"
+		return "热更新"
+	case OperationTypeRestart:
+		return "进程重启"
+	case OperationTypeContinue:
+		return "继续发布"
+	case OperationTypePause:
+		return "暂停"
+	case OperationTypeBackward:
+		return "回退上一批"
+	case OperationTypeSkip:
+		return "跳过剩余批次"
+	case OperationTypeViewSecret:
+		return "查看敏感信息"
 	default:
 		// 默认返回原始值
 		return string(t)
@@ -134,6 +164,10 @@ const (
 	ResourceTypeAlertStrategy ResourceType = "alertStrategy"
 	// ResourceTypeDashboard 应用仪表盘绑定
 	ResourceTypeDashboard ResourceType = "dashboard"
+	// ResourceTypeFrameworkConfigTemplate 空间框架配置模板
+	ResourceTypeFrameworkConfigTemplate ResourceType = "frameworkConfigTemplate"
+	// ResourceTypeBuildNode 工作空间关联的蓝盾构建机
+	ResourceTypeBuildNode ResourceType = "buildNode"
 )
 
 // AllResourceTypes 所有资源类型
@@ -147,6 +181,8 @@ var AllResourceTypes = []ResourceType{
 	ResourceTypePortPool,
 	ResourceTypeAlertStrategy,
 	ResourceTypeDashboard,
+	ResourceTypeFrameworkConfigTemplate,
+	ResourceTypeBuildNode,
 }
 
 // DisplayName 资源类型展示用名称 TODO 国际化
@@ -170,6 +206,10 @@ func (t ResourceType) DisplayName() string {
 		return "告警策略"
 	case ResourceTypeDashboard:
 		return "仪表盘"
+	case ResourceTypeFrameworkConfigTemplate:
+		return "框架配置模板"
+	case ResourceTypeBuildNode:
+		return "构建机"
 	default:
 		// 默认返回原始值
 		return string(t)
@@ -186,6 +226,8 @@ const (
 	AttributeHelmSpec Attribute = "helmSpec"
 	// AttributeAppModel 应用模型
 	AttributeAppModel Attribute = "appModel"
+	// AttributeAppConfigFile 应用配置文件
+	AttributeAppConfigFile Attribute = "appConfigFile"
 	// AttributeAppComponents 应用组件
 	AttributeAppComponents Attribute = "appComponents"
 	// AttributeBuildConfig 构建配置
@@ -196,12 +238,16 @@ const (
 	AttributeWorkspaceComponent Attribute = "workspaceComponent"
 	// AttributeWorkspaceAppSpecDefaults 工作空间应用默认配置
 	AttributeWorkspaceAppSpecDefaults Attribute = "workspaceAppSpecDefaults"
+	// AttributeReleaseStrategy 空间发布策略
+	AttributeReleaseStrategy Attribute = "releaseStrategy"
 	// AttributeReplicas 副本数
 	AttributeReplicas Attribute = "replicas"
 	// AttributeInstance 应用实例
 	AttributeInstance Attribute = "instance"
 	// AttributeWebConsole Web 控制台
 	AttributeWebConsole Attribute = "webConsole"
+	// AttributeWeTerm WeTerm 终端
+	AttributeWeTerm Attribute = "weTerm"
 	// AttributePortForward 端口转发
 	AttributePortForward Attribute = "portForward"
 	// AttributeAdminCommand 管理命令
@@ -218,8 +264,18 @@ const (
 	AttributeGPA Attribute = "gpa"
 	// AttributeHostPort 随机 HostPort 端口映射
 	AttributeHostPort Attribute = "hostport"
-	// AttributeDevModePublish 开发模式发布
-	AttributeDevModePublish Attribute = "devModePublish"
+	// AttributeVisibleEnvNames 应用可见环境名单
+	AttributeVisibleEnvNames Attribute = "visibleEnvNames"
+	// AttributeImageRegistry 空间镜像仓库
+	AttributeImageRegistry Attribute = "imageRegistry"
+	// AttributeBatchRelease 分批发布（手动操作）
+	AttributeBatchRelease Attribute = "batchRelease"
+	// AttributePolarisAccessPoint 空间北极星接入点
+	AttributePolarisAccessPoint Attribute = "polarisAccessPoint"
+	// AttributeClusterToken 空间集群 Token
+	AttributeClusterToken Attribute = "clusterToken"
+	// AttributeWorkspaceCluster 空间集群
+	AttributeWorkspaceCluster Attribute = "workspaceCluster"
 )
 
 // DisplayName 属性展示用名称 TODO 国际化
@@ -231,6 +287,8 @@ func (t Attribute) DisplayName() string {
 		return "Helm 配置"
 	case AttributeAppModel:
 		return "应用模型"
+	case AttributeAppConfigFile:
+		return "配置文件"
 	case AttributeBuildConfig:
 		return "构建配置"
 	case AttributeUserRole:
@@ -241,12 +299,16 @@ func (t Attribute) DisplayName() string {
 		return "空间组件"
 	case AttributeWorkspaceAppSpecDefaults:
 		return "应用默认配置"
+	case AttributeReleaseStrategy:
+		return "发布策略"
 	case AttributeReplicas:
 		return "副本数"
 	case AttributeInstance:
 		return "应用实例"
 	case AttributeWebConsole:
 		return "WebConsole"
+	case AttributeWeTerm:
+		return "WeTerm"
 	case AttributePortForward:
 		return "端口转发"
 	case AttributeAdminCommand:
@@ -263,8 +325,18 @@ func (t Attribute) DisplayName() string {
 		return "自动扩缩容配置"
 	case AttributeHostPort:
 		return "HostPort 端口映射"
-	case AttributeDevModePublish:
-		return "开发模式发布"
+	case AttributeVisibleEnvNames:
+		return "可见环境"
+	case AttributeImageRegistry:
+		return "镜像仓库"
+	case AttributeBatchRelease:
+		return "分批发布"
+	case AttributePolarisAccessPoint:
+		return "北极星接入点"
+	case AttributeClusterToken:
+		return "集群 Token"
+	case AttributeWorkspaceCluster:
+		return "空间集群"
 	default:
 		// 默认返回原始值
 		return string(t)
@@ -321,6 +393,8 @@ type OperationGroup struct {
 type OperationRecord struct {
 	// ID 操作记录 ID
 	ID bson.ObjectID `bson:"_id"`
+	// TenantID 所属租户，由 store 层自动写入
+	TenantID string `json:"-" bson:"tenantID"`
 	// Username 操作人
 	Username string `bson:"username"`
 	// AccessType 访问类型（如：web, api, client），默认为 web
@@ -403,36 +477,36 @@ func WithResult(result Result) Option {
 	}
 }
 
-// WithDataBefore 添加操作前数据
+// WithDataBefore 添加操作前数据，按字段的 audit tag 先脱敏（见 sanitize.go）
 func WithDataBefore(data any) Option {
 	return func(r *OperationRecord) {
-		bytes, err := json.Marshal(data)
+		bytes, err := json.Marshal(sanitize(data))
 		if err != nil {
-			log.ErrorNoContextf("marshal dataBefore %+v failed: %v", data, err)
+			log.ErrorNoContextf("marshal dataBefore %T failed: %v", data, err)
 			return
 		}
 		r.Data.Before = bytes
 	}
 }
 
-// WithDataAfter 添加操作后数据
+// WithDataAfter 添加操作后数据，按字段的 audit tag 先脱敏（见 sanitize.go）
 func WithDataAfter(data any) Option {
 	return func(r *OperationRecord) {
-		bytes, err := json.Marshal(data)
+		bytes, err := json.Marshal(sanitize(data))
 		if err != nil {
-			log.ErrorNoContextf("marshal dataAfter %+v failed: %v", data, err)
+			log.ErrorNoContextf("marshal dataAfter %T failed: %v", data, err)
 			return
 		}
 		r.Data.After = bytes
 	}
 }
 
-// WithExtras 添加额外信息
+// WithExtras 添加额外信息，按字段的 audit tag 先脱敏（见 sanitize.go）
 func WithExtras(extras any) Option {
 	return func(r *OperationRecord) {
-		bytes, err := json.Marshal(extras)
+		bytes, err := json.Marshal(sanitize(extras))
 		if err != nil {
-			log.ErrorNoContextf("marshal extras %+v failed: %v", extras, err)
+			log.ErrorNoContextf("marshal extras %T failed: %v", extras, err)
 			return
 		}
 		r.Data.Extras = bytes

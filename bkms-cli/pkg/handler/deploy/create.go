@@ -30,21 +30,20 @@ import (
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/client"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/constant"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/utils/apptype"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/utils/clierr"
 )
 
-// CreateDeploy 创建部署，支持多环境（逗号分隔）
-func CreateDeploy(ctx context.Context, workspaceID, appID, envName, deploySpecFile string) error {
-	// 解析多环境名称
-	envNames := parseEnvNames(envName)
-	if len(envNames) == 0 {
-		return errors.New("env name is required")
-	}
-
+// CreateDeploy 创建部署，支持多环境（逗号分隔名称）或按环境类型批量部署
+func CreateDeploy(
+	ctx context.Context,
+	workspaceID, appID, envName, envType, deploySpecFile string,
+) error {
 	cli := client.New()
 
-	// 校验所有环境名称合法性
-	if err := validateEnvNames(ctx, cli, appID, envNames); err != nil {
+	// 解析并校验部署目标环境：envName 与 envType 二选一
+	envNames, err := ResolveAndValidateEnvNames(ctx, cli, appID, envName, envType)
+	if err != nil {
 		return err
 	}
 
@@ -91,8 +90,7 @@ func createDeployForEnv(
 	file []byte,
 	deploySpecFile string,
 ) error {
-	switch app.Type {
-	case constant.AppTypeHelm:
+	if app.Type == constant.AppTypeHelm {
 		opts := new(client.HelmDeployOptions)
 		if err := yaml.Unmarshal(file, opts); err != nil {
 			return errors.Wrapf(err, "parse deploy spec file %s failed", deploySpecFile)
@@ -101,27 +99,18 @@ func createDeployForEnv(
 			return err
 		}
 		return cli.CreateAppHelmDeploy(ctx, app.ID, envName, *opts)
-
-	case constant.AppTypeTrpc:
-		opts := new(client.AppModelDeployOptions)
-		if err := yaml.Unmarshal(file, opts); err != nil {
-			return errors.Wrapf(err, "parse deploy spec file %s failed", deploySpecFile)
-		}
-		if err := opts.Validate(); err != nil {
-			return err
-		}
-		return cli.CreateAppTrpcDeploy(ctx, app.ID, envName, *opts)
-
-	case constant.AppTypeTaf:
-		opts := new(client.AppModelDeployOptions)
-		if err := yaml.Unmarshal(file, opts); err != nil {
-			return errors.Wrapf(err, "parse deploy spec file %s failed", deploySpecFile)
-		}
-		if err := opts.Validate(); err != nil {
-			return err
-		}
-		return cli.CreateAppTafDeploy(ctx, app.ID, envName, *opts)
-	default:
-		return errors.Errorf("unknown app type: %s", app.Type)
 	}
+
+	if !apptype.IsAppModel(app.Type) {
+		return errors.Errorf("unsupported app type for deploy: %s", app.Type)
+	}
+
+	opts := new(client.AppModelDeployOptions)
+	if err := yaml.Unmarshal(file, opts); err != nil {
+		return errors.Wrapf(err, "parse deploy spec file %s failed", deploySpecFile)
+	}
+	if err := opts.Validate(); err != nil {
+		return err
+	}
+	return cli.CreateBKMSAppDeploy(ctx, app.ID, envName, *opts)
 }

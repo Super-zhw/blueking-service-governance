@@ -25,12 +25,14 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/pkg/errors"
+	"github.com/samber/lo"
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/chart"
 	helmrelease "helm.sh/helm/v3/pkg/release"
 	"helm.sh/helm/v3/pkg/repo"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/testutil"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/testutil/kubetest"
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
 	clusteraddon "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/clusteraddon"
 	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
@@ -67,8 +69,8 @@ var _ = Describe("Query", func() {
 
 		BeforeEach(func() {
 			var err error
-			clusterCfg, err = testutil.TestClusterConfig("")
-			if errors.Is(err, testutil.ErrKubeConfigNotFound) {
+			clusterCfg, err = kubetest.TestClusterConfig("")
+			if errors.Is(err, kubetest.ErrKubeConfigNotFound) {
 				Skip(err.Error())
 			}
 			Expect(err).NotTo(HaveOccurred())
@@ -86,7 +88,7 @@ var _ = Describe("Query", func() {
 			}
 			repoIndex = clusteraddon.NewRepoIndex(indexFile)
 
-			ctx = context.Background()
+			ctx = testutil.NewDefaultTenantContext()
 		})
 
 		AfterEach(func() {
@@ -112,7 +114,7 @@ var _ = Describe("Query", func() {
 			addons := clusteraddon.BuildAddonInfoList(
 				ctx,
 				addonDefs,
-				addonEnvironment("fake-cluster", false),
+				addonTarget("fake-cluster", false),
 				"",
 				repoIndex,
 			)
@@ -138,7 +140,7 @@ var _ = Describe("Query", func() {
 			addons := clusteraddon.BuildAddonInfoList(
 				ctx,
 				addonDefs,
-				addonEnvironment("fake-cluster", false),
+				addonTarget("fake-cluster", false),
 				"override-ns",
 				repoIndex,
 			)
@@ -163,7 +165,7 @@ var _ = Describe("Query", func() {
 			addons := clusteraddon.BuildAddonInfoList(
 				ctx,
 				addonDefs,
-				addonEnvironment("fake-cluster", false),
+				addonTarget("fake-cluster", false),
 				"",
 				repoIndex,
 			)
@@ -179,11 +181,12 @@ var _ = Describe("Query", func() {
 				mockey.PatchConvey("applicable addon queries", GinkgoT(), func() {
 					var queried []string
 					mockey.Mock(helm.NewActionConfiguration).To(
-						func(_, namespace string, _ action.DebugLog) (*action.Configuration, error) {
+						func(_ context.Context, _, _, namespace string, _ action.DebugLog) (*action.Configuration, error) {
 							queried = append(queried, namespace)
 							return &action.Configuration{}, nil
 						},
-					).Build()
+					).
+						Build()
 					mockey.Mock(helm.ListReleases).Return(nil, nil).Build()
 					defs := []*clusteraddon.ClusterAddonDef{
 						{Name: "supported", ChartInfo: clusteraddon.HelmChartInfo{DefaultNamespace: "supported"}},
@@ -195,7 +198,7 @@ var _ = Describe("Query", func() {
 					addons := clusteraddon.BuildAddonInfoList(
 						context.Background(),
 						defs,
-						addonEnvironment("cluster", isFederation),
+						addonTarget("cluster", isFederation),
 						"",
 						clusteraddon.NewRepoIndex(&repo.IndexFile{}),
 					)
@@ -231,7 +234,7 @@ var _ = Describe("Query", func() {
 					},
 				}, nil).Build()
 				addons := clusteraddon.BuildAddonInfoList(context.Background(), defs,
-					addonEnvironment("cluster", false), "bcs-system", clusteraddon.NewRepoIndex(&repo.IndexFile{}))
+					addonTarget("cluster", false), "bcs-system", clusteraddon.NewRepoIndex(&repo.IndexFile{}))
 				Expect(query.Times()).To(Equal(1))
 				Expect(addons).To(HaveLen(2))
 				Expect(addons[0].InstallInfo.Status).To(Equal(helm.StatusDeployed))
@@ -250,7 +253,7 @@ var _ = Describe("Query", func() {
 				query := mockey.Mock(helm.ListReleases).Return(nil, errors.New("access denied")).Build()
 				addons := clusteraddon.BuildAddonInfoList(context.Background(),
 					[]*clusteraddon.ClusterAddonDef{gameDeployDef(), hookOperatorDef()},
-					addonEnvironment("cluster", false), "bcs-system", clusteraddon.NewRepoIndex(&repo.IndexFile{}))
+					addonTarget("cluster", false), "bcs-system", clusteraddon.NewRepoIndex(&repo.IndexFile{}))
 				Expect(query.Times()).To(Equal(1))
 				Expect(addons).To(HaveLen(2))
 				for _, addon := range addons {
@@ -262,6 +265,27 @@ var _ = Describe("Query", func() {
 		})
 	})
 
+	Describe("AddonAppTypesOf", func() {
+		DescribeTable("should match AppModel apps by bkmsApp plus framework and Helm apps by type",
+			func(app *bkmsapp.Application, expected []string) {
+				Expect(clusteraddon.AddonAppTypesOf(app)).To(Equal(expected))
+			},
+			Entry("legacy trpc", &bkmsapp.Application{Type: bkmsapp.AppTypeTRPC}, []string{"bkmsApp", "trpc"}),
+			Entry("legacy taf", &bkmsapp.Application{Type: bkmsapp.AppTypeTAF}, []string{"bkmsApp", "taf"}),
+			Entry("bkmsApp with trpc framework",
+				&bkmsapp.Application{Type: bkmsapp.AppTypeBKMSApp, Framework: "trpc", Language: "go"},
+				[]string{"bkmsApp", "trpc"}),
+			Entry("bkmsApp with blank framework",
+				&bkmsapp.Application{Type: bkmsapp.AppTypeBKMSApp, Framework: "blank", Language: "go"},
+				[]string{"bkmsApp", "blank"}),
+			// 技术栈非法时取不到框架，仍按管理方式匹配
+			Entry("bkmsApp with invalid stack",
+				&bkmsapp.Application{Type: bkmsapp.AppTypeBKMSApp, Framework: "unknown"}, []string{"bkmsApp"}),
+			Entry("helm", &bkmsapp.Application{Type: bkmsapp.AppTypeHelm}, []string{"helm"}),
+			Entry("agones", &bkmsapp.Application{Type: bkmsapp.AppTypeAgones}, []string{"agones"}),
+		)
+	})
+
 	Describe("InspectRequiredAddons", func() {
 		It("queries only applicable required addons", func() {
 			mockey.PatchConvey("applicable required addons", GinkgoT(), func() {
@@ -270,7 +294,7 @@ var _ = Describe("Query", func() {
 				mockey.Mock(helm.NewActionConfiguration).Return(&action.Configuration{}, nil).Build()
 				query := mockey.Mock(helm.ListReleases).Return(nil, nil).Build()
 				missing, err := clusteraddon.InspectRequiredAddons(context.Background(), defs,
-					bkmsapp.AppTypeTRPC, addonEnvironment("cluster", true), "")
+					[]string{bkmsapp.AppTypeBKMSApp, "blank"}, addonEnvironment("cluster", true), "")
 				Expect(err).NotTo(HaveOccurred())
 				Expect(
 					missing,
@@ -278,6 +302,30 @@ var _ = Describe("Query", func() {
 				Expect(query.Times()).To(Equal(1))
 			})
 		})
+
+		DescribeTable("matches required addons by any of the addon app types",
+			func(registered, addonAppTypes []string, required bool) {
+				mockey.PatchConvey("addon app type matching", GinkgoT(), func() {
+					def := gameDeployDef()
+					def.RequiredForAppTypes = registered
+					mockey.Mock(helm.NewActionConfiguration).Return(&action.Configuration{}, nil).Build()
+					mockey.Mock(helm.ListReleases).Return(nil, nil).Build()
+					missing, err := clusteraddon.InspectRequiredAddons(context.Background(),
+						[]*clusteraddon.ClusterAddonDef{def}, addonAppTypes, addonEnvironment("cluster", false), "")
+					Expect(err).NotTo(HaveOccurred())
+					Expect(missing).To(HaveLen(lo.Ternary(required, 1, 0)))
+				})
+			},
+			Entry("bkmsApp registration matches blank",
+				[]string{bkmsapp.AppTypeBKMSApp}, []string{bkmsapp.AppTypeBKMSApp, "blank"}, true),
+			// 按旧值登记的定义仍按框架匹配
+			Entry("legacy trpc registration matches trpc",
+				[]string{"trpc"}, []string{bkmsapp.AppTypeBKMSApp, "trpc"}, true),
+			Entry("legacy trpc registration does not match blank",
+				[]string{"trpc"}, []string{bkmsapp.AppTypeBKMSApp, "blank"}, false),
+			Entry("bkmsApp registration does not match helm",
+				[]string{bkmsapp.AppTypeBKMSApp}, []string{bkmsapp.AppTypeHelm}, false),
+		)
 
 		DescribeTable("queries each required namespace once",
 			func(hookNamespace string, expectedNamespaces []string) {
@@ -287,14 +335,16 @@ var _ = Describe("Query", func() {
 					defs[1].ChartInfo.DefaultNamespace = hookNamespace
 					var namespaces []string
 					mockey.Mock(helm.NewActionConfiguration).To(
-						func(clusterID, namespace string, _ action.DebugLog) (*action.Configuration, error) {
+						func(
+							_ context.Context, _, clusterID, namespace string, _ action.DebugLog,
+						) (*action.Configuration, error) {
 							Expect(clusterID).To(Equal("cluster"))
 							namespaces = append(namespaces, namespace)
 							return &action.Configuration{}, nil
 						}).Build()
 					query := mockey.Mock(helm.ListReleases).Return(nil, nil).Build()
 					missing, err := clusteraddon.InspectRequiredAddons(context.Background(), defs,
-						bkmsapp.AppTypeTRPC, addonEnvironment("cluster", false), "")
+						[]string{bkmsapp.AppTypeBKMSApp, "blank"}, addonEnvironment("cluster", false), "")
 					Expect(err).NotTo(HaveOccurred())
 					Expect(namespaces).To(Equal(expectedNamespaces))
 					Expect(query.Times()).To(Equal(len(expectedNamespaces)))
@@ -322,7 +372,7 @@ var _ = Describe("Query", func() {
 						[]*clusteraddon.ClusterAddonDef{
 							def,
 						},
-						bkmsapp.AppTypeTAF,
+						[]string{bkmsapp.AppTypeBKMSApp, "taf"},
 						addonEnvironment("cluster", false),
 						"",
 					)
@@ -355,9 +405,16 @@ var _ = Describe("Query", func() {
 					if configFails {
 						config.Return(nil, cause)
 					}
-					_, err := clusteraddon.InspectRequiredAddons(context.Background(),
+					_, err := clusteraddon.InspectRequiredAddons(
+						context.Background(),
 						[]*clusteraddon.ClusterAddonDef{gameDeployDef(), hookOperatorDef()},
-						bkmsapp.AppTypeTRPC, addonEnvironment("target-cluster", false), "operator-ns")
+						[]string{
+							bkmsapp.AppTypeBKMSApp,
+							"blank",
+						},
+						addonEnvironment("target-cluster", false),
+						"operator-ns",
+					)
 					Expect(errors.Is(err, cause)).To(BeTrue())
 					Expect(err.Error()).To(ContainSubstring("target-cluster"))
 					Expect(err.Error()).To(ContainSubstring("operator-ns"))
@@ -377,8 +434,15 @@ var _ = Describe("Query", func() {
 				def := gameDeployDef()
 				def.OptionalForAppTypes = []string{bkmsapp.AppTypeHelm}
 				config := mockey.Mock(helm.NewActionConfiguration).Return(&action.Configuration{}, nil).Build()
-				missing, err := clusteraddon.InspectRequiredAddons(context.Background(),
-					[]*clusteraddon.ClusterAddonDef{def}, bkmsapp.AppTypeHelm, addonEnvironment("cluster", false), "")
+				missing, err := clusteraddon.InspectRequiredAddons(
+					context.Background(),
+					[]*clusteraddon.ClusterAddonDef{
+						def,
+					},
+					[]string{bkmsapp.AppTypeHelm},
+					addonEnvironment("cluster", false),
+					"",
+				)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(missing).To(BeEmpty())
 				Expect(config.Times()).To(BeZero())
@@ -393,7 +457,7 @@ func gameDeployDef() *clusteraddon.ClusterAddonDef {
 		DisplayName:             "Gamedeploy",
 		ChartInfo:               clusteraddon.HelmChartInfo{ChartName: "bcs-gamedeployment-operator"},
 		UnsupportedOnFederation: true,
-		RequiredForAppTypes:     []string{bkmsapp.AppTypeTRPC, bkmsapp.AppTypeTAF},
+		RequiredForAppTypes:     []string{bkmsapp.AppTypeBKMSApp},
 	}
 }
 
@@ -403,7 +467,7 @@ func hookOperatorDef() *clusteraddon.ClusterAddonDef {
 		DisplayName:             "Hook-operator",
 		ChartInfo:               clusteraddon.HelmChartInfo{ChartName: "bcs-hook-operator"},
 		UnsupportedOnFederation: true,
-		RequiredForAppTypes:     []string{bkmsapp.AppTypeTRPC, bkmsapp.AppTypeTAF},
+		RequiredForAppTypes:     []string{bkmsapp.AppTypeBKMSApp},
 	}
 }
 
@@ -418,4 +482,9 @@ func agonesDef() *clusteraddon.ClusterAddonDef {
 // addonEnvironment 构造组件测试所需的内存环境对象，仅设置集群信息，不写入数据库。
 func addonEnvironment(clusterID string, isFederation bool) *envmodel.Environment {
 	return &envmodel.Environment{Cluster: envmodel.BizCluster{ClusterID: clusterID, IsFederation: isFederation}}
+}
+
+// addonTarget 构造组件测试所需的目标集群
+func addonTarget(clusterID string, isFederation bool) clusteraddon.ClusterTarget {
+	return clusteraddon.ClusterTarget{ClusterID: clusterID, IsFederation: isFederation}
 }

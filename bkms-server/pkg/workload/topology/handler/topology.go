@@ -21,8 +21,10 @@ package handler
 
 import (
 	"github.com/gin-gonic/gin"
+	"github.com/pkg/errors"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/perm"
 	storereg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
@@ -31,6 +33,19 @@ import (
 )
 
 var _ topology.Handler = (*Handler)(nil)
+
+var topologyNodeRules = bkerrs.Rules(
+	bkerrs.WhenIs(
+		topology.ErrInvalidNodeID,
+		bkerrs.ErrCodeInvalidArgument,
+		i18n.Msg("invalid topology node ID"),
+	),
+	bkerrs.WhenIs(
+		topology.ErrNodeNotInSnapshot,
+		bkerrs.ErrCodeNotFound,
+		i18n.Msg("topology node not found"),
+	),
+)
 
 // Handler handles Gin topology API requests.
 type Handler struct {
@@ -72,15 +87,13 @@ func (h *Handler) GetResourceTopology(c *gin.Context) {
 	}
 
 	graph, err := topology.NewService(
-		h.registry.ResourceSnapshotStore,
+		h.registry.DB,
 		topology.NewBuilder(),
-		h.registry.AppModelStore,
-		h.registry.ScopedEnvVarStore,
 		h.registry.AppDepsVarReader,
 		h.registry.PolarisVarReader,
 	).GetTopology(ctx, uriInput.AppID, uriInput.EnvName, queryInput.TrafficLaneName)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get resource topology"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "get resource topology"))
 		return
 	}
 
@@ -120,15 +133,17 @@ func (h *Handler) GetTopologyNodeDetail(c *gin.Context) {
 	}
 
 	detail, err := topology.NewService(
-		h.registry.ResourceSnapshotStore,
+		h.registry.DB,
 		topology.NewBuilder(),
-		h.registry.AppModelStore,
-		h.registry.ScopedEnvVarStore,
 		h.registry.AppDepsVarReader,
 		h.registry.PolarisVarReader,
 	).GetNodeDetail(ctx, uriInput.AppID, uriInput.EnvName, queryInput.TrafficLaneName, uriInput.NodeID)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get node detail"))
+		bkerrs.AbortWithErr(
+			c,
+			bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get node detail"),
+			topologyNodeRules,
+		)
 		return
 	}
 
@@ -173,10 +188,8 @@ func (h *Handler) ListTopologyNodeEvents(c *gin.Context) {
 	}
 
 	paginatedEvents, err := topology.NewService(
-		h.registry.ResourceSnapshotStore,
+		h.registry.DB,
 		topology.NewBuilder(),
-		h.registry.AppModelStore,
-		h.registry.ScopedEnvVarStore,
 		h.registry.AppDepsVarReader,
 		h.registry.PolarisVarReader,
 	).ListNodeEvents(
@@ -193,7 +206,11 @@ func (h *Handler) ListTopologyNodeEvents(c *gin.Context) {
 		queryInput.PageSize,
 	)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "list node events"))
+		bkerrs.AbortWithErr(
+			c,
+			bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "list node events"),
+			topologyNodeRules,
+		)
 		return
 	}
 
@@ -233,15 +250,17 @@ func (h *Handler) GetTopologyNodeManifest(c *gin.Context) {
 	}
 
 	manifest, err := topology.NewService(
-		h.registry.ResourceSnapshotStore,
+		h.registry.DB,
 		topology.NewBuilder(),
-		h.registry.AppModelStore,
-		h.registry.ScopedEnvVarStore,
 		h.registry.AppDepsVarReader,
 		h.registry.PolarisVarReader,
 	).GetNodeManifest(ctx, app, env, queryInput.TrafficLaneName, uriInput.NodeID)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get node manifest"))
+		bkerrs.AbortWithErr(
+			c,
+			bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get node manifest"),
+			topologyNodeRules,
+		)
 		return
 	}
 

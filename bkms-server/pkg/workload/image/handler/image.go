@@ -25,10 +25,18 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/pkg/errors"
+	"github.com/samber/lo"
 
+	imgbuild "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/image"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
+	log "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/logging"
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime"
 	bkmsenv "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env"
+	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
+	appmodeldeploy "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/appmodel"
+	helmdeploy "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/helm"
 	deploytypes "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/types"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
 	reginfra "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/registry"
@@ -37,6 +45,7 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/perm"
 	storereg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/image"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/image/promotion"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/image/serializer"
@@ -54,6 +63,10 @@ type Handler struct {
 // New creates a Handler.
 func New(registry *storereg.Registry) *Handler {
 	return &Handler{registry: registry}
+}
+
+func (h *Handler) promotions() *promotion.Store {
+	return store.Of(h.registry.DB, promotion.Meta)
 }
 
 // ListAppImages 获取应用镜像列表（从本地快照查询，含已部署环境信息和晋级状态）。
@@ -88,7 +101,7 @@ func (h *Handler) ListAppImages(c *gin.Context) {
 		return
 	}
 
-	snapshotService := snapshot.NewService(h.registry.SnapshotStore, h.registry.BuildConfigStore, h.registry.AppStore)
+	snapshotService := snapshot.NewService(h.registry.DB)
 	snapshots, total, status, err := snapshotService.ListAppSnapshots(
 		ctx,
 		uriInput.AppID,
@@ -97,42 +110,31 @@ func (h *Handler) ListAppImages(c *gin.Context) {
 		int(queryInput.PageSize),
 	)
 	if err != nil {
-		bkerrs.AbortWithErr(
-			c,
-			bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "list app %s images", uriInput.AppID),
-		)
+		bkerrs.AbortInternal(c, errors.Wrapf(err, "list app %s images", uriInput.AppID))
 		return
 	}
 
 	promotionMap, err := h.buildPromotionMap(ctx, uriInput.AppID, status)
 	if err != nil {
-		bkerrs.AbortWithErr(
-			c,
-			bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "build promotion map for app %s", uriInput.AppID),
-		)
+		bkerrs.AbortInternal(c, errors.Wrapf(err, "build promotion map for app %s", uriInput.AppID))
 		return
 	}
 
-	envTypeMap, err := h.registry.EnvStore.GetEnvTypeMap(ctx, app.WorkspaceID)
+	envMap, err := envmodel.GetAppEnvMap(ctx, h.registry.DB, app.WorkspaceID, app.ID)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "list environments"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "list environments"))
 		return
 	}
-	productionEnvNames := productionEnvNames(envTypeMap)
+	productionEnvNames := serializer.ProductionEnvNames(envMap)
 
 	deployedEnvsMap, err := h.buildDeployedEnvsMap(ctx, app, uriInput.AppID)
 	if err != nil {
-		bkerrs.AbortWithErr(
-			c,
-			bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "build deployed envs map for app %s", uriInput.AppID),
-		)
+		bkerrs.AbortInternal(c, errors.Wrapf(err, "build deployed envs map for app %s", uriInput.AppID))
 		return
 	}
 
-	repository := ""
-	if status != nil {
-		repository = status.RepoName
-	}
+	sourceRecords := h.buildSourceRecordMap(ctx, uriInput.AppID, snapshots)
+	repository := lo.FromPtr(status).RepoName
 	results := make([]*serializer.AppImageOutputObj, 0, len(snapshots))
 	for _, snap := range snapshots {
 		results = append(results, new(serializer.AppImageOutputObj).FromModel(
@@ -140,7 +142,8 @@ func (h *Handler) ListAppImages(c *gin.Context) {
 			repository,
 			promotionMap[snap.Tag],
 			deployedEnvsMap[snap.Tag],
-			envTypeMap,
+			envMap,
+			sourceRecords[snap.Tag],
 		))
 	}
 
@@ -187,10 +190,26 @@ func (h *Handler) RefreshAppImages(c *gin.Context) {
 		metrics.ImageSnapshotRefreshFinished(metricStatus, startedAt)
 	}()
 
-	snapshotService := snapshot.NewService(h.registry.SnapshotStore, h.registry.BuildConfigStore, h.registry.AppStore)
+	snapshotService := snapshot.NewService(h.registry.DB)
 	result, err := snapshotService.RefreshAppSnapshots(ctx, uriInput.AppID)
 	if err != nil {
 		metricStatus = metrics.StatusErr
+		if errors.Is(err, snapshot.ErrRepoNotFound) {
+			err = bkerrs.Wrap(
+				err,
+				bkerrs.ErrCodeNotFound,
+				i18n.Msg("image repository is empty or not found"),
+			).SetDetails(
+				bkerrs.NewDetail(
+					bkerrs.ErrDetailCodeImageRepositoryNotFound,
+					"image repository is empty or not found",
+					bkerrs.WithSystem(bkerrs.SystemName),
+					bkerrs.WithModule(bkerrs.ModuleName),
+				),
+			)
+		} else {
+			err = errors.Wrapf(err, "refresh images for app %s", uriInput.AppID)
+		}
 		bkerrs.AbortWithErr(c, err)
 		return
 	}
@@ -229,23 +248,32 @@ func (h *Handler) PromoteAppImage(c *gin.Context) {
 		return
 	}
 
-	snapshotService := snapshot.NewService(h.registry.SnapshotStore, h.registry.BuildConfigStore, h.registry.AppStore)
+	snapshotService := snapshot.NewService(h.registry.DB)
 	info, err := snapshotService.ResolveRepoKeyForApp(ctx, app.ID)
 	if err != nil {
-		bkerrs.AbortWithErr(
-			c,
-			bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "resolve repo key for app %s", app.ID),
-		)
+		bkerrs.AbortInternal(c, errors.Wrapf(err, "resolve repo key for app %s", app.ID))
 		return
 	}
 
-	if err = h.registry.PromotionStore.Upsert(
-		ctx, app.ID, info.RepoKey, uriInput.Tag, auth.MustGetUser(ctx).ID,
+	if err = promotion.Promote(
+		ctx,
+		h.promotions(),
+		store.Of(h.registry.DB, snapshot.ImageMeta),
+		app.ID,
+		info.RepoKey,
+		uriInput.Tag,
+		auth.MustGetUser(ctx).ID,
 	); err != nil {
-		bkerrs.AbortWithErr(
-			c,
-			bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "promote image %s:%s", app.ID, uriInput.Tag),
-		)
+		if errors.Is(err, promotion.ErrImageTagNotFound) {
+			bkerrs.AbortWithErr(c, bkerrs.Wrapf(
+				err,
+				bkerrs.ErrCodeNotFound,
+				i18n.Msg("image tag %q not found, refresh images first if it was just pushed"),
+				uriInput.Tag,
+			))
+			return
+		}
+		bkerrs.AbortInternal(c, errors.Wrapf(err, "promote image %s:%s", app.ID, uriInput.Tag))
 		return
 	}
 
@@ -282,27 +310,15 @@ func (h *Handler) ListAppImageUsages(c *gin.Context) {
 		return
 	}
 
-	svc := tagdeletion.NewService(
-		h.registry.SnapshotStore,
-		h.registry.PromotionStore,
-		h.registry.BuildConfigStore,
-		h.registry.AppStore,
-		h.registry.EnvStore,
-		h.registry.AppModelDeployRecordStore,
-		h.registry.HelmDeployRecordStore,
-	)
+	svc := tagdeletion.NewService(h.registry.DB)
 	usages, err := svc.ListImageUsages(ctx, uriInput.AppID, uriInput.Tag)
 	if err != nil {
-		bkerrs.AbortWithErr(
-			c,
-			bkerrs.Wrapf(
-				err,
-				bkerrs.ErrCodeInternalServerError,
-				"check image usage %s for app %s",
-				uriInput.Tag,
-				uriInput.AppID,
-			),
-		)
+		bkerrs.AbortInternal(c, errors.Wrapf(
+			err,
+			"check image usage %s for app %s",
+			uriInput.Tag,
+			uriInput.AppID,
+		))
 		return
 	}
 
@@ -347,23 +363,26 @@ func (h *Handler) DeleteAppImage(c *gin.Context) {
 		metrics.ImageTagDeleteFinished(metricStatus, startedAt)
 	}()
 
-	svc := tagdeletion.NewService(
-		h.registry.SnapshotStore,
-		h.registry.PromotionStore,
-		h.registry.BuildConfigStore,
-		h.registry.AppStore,
-		h.registry.EnvStore,
-		h.registry.AppModelDeployRecordStore,
-		h.registry.HelmDeployRecordStore,
-	)
+	svc := tagdeletion.NewService(h.registry.DB)
 	if err := svc.DeleteImageTag(ctx, uriInput.AppID, uriInput.Tag); err != nil {
 		metricStatus = metrics.StatusErr
-		code := bkerrs.ErrCodeInternalServerError
 		if reginfra.IsTagNotFound(err) {
-			code = bkerrs.ErrCodeNotFound
+			bkerrs.AbortWithErr(c, bkerrs.Wrapf(
+				err,
+				bkerrs.ErrCodeNotFound,
+				i18n.Msg("image tag %q not found"),
+				uriInput.Tag,
+			))
+			return
 		}
-		wrappedErr := bkerrs.Wrapf(err, code, "delete image %s for app %s", uriInput.Tag, app.ID)
-		if code == bkerrs.ErrCodeInternalServerError && errors.Is(err, tagdeletion.ErrImageRepoAuthRequired) {
+		wrappedErr := bkerrs.Wrapf(
+			err,
+			bkerrs.ErrCodeInternalServerError,
+			"delete image %s for app %s",
+			uriInput.Tag,
+			app.ID,
+		)
+		if errors.Is(err, tagdeletion.ErrImageRepoAuthRequired) {
 			wrappedErr = wrappedErr.SetDetails(
 				bkerrs.NewDetail(
 					bkerrs.ErrDetailCodeImageRepositoryAuthRequired,
@@ -429,46 +448,46 @@ func (h *Handler) ListImageTagDeployRecords(c *gin.Context) {
 		total   int64
 		results []*serializer.ImageTagDeployRecordOutputObj
 	)
-	if bkmsapp.IsAppModelType(app.Type) {
-		records, count, listErr := h.registry.AppModelDeployRecordStore.ListByImageTag(
+	if appruntime.IsAppModelType(app.Type) {
+		recordPage, listErr := store.Of(h.registry.DB, appmodeldeploy.RecordMeta).ListPage(
 			ctx,
-			uriInput.AppID,
-			uriInput.Tag,
 			queryInput.Page,
 			queryInput.PageSize,
+			appmodeldeploy.ByImageTag(uriInput.AppID, uriInput.Tag),
+			deploytypes.NewestFirst(),
 		)
 		if listErr != nil {
-			bkerrs.AbortWithErr(
-				c,
-				bkerrs.Wrapf(
-					listErr,
-					bkerrs.ErrCodeInternalServerError,
-					"list app model deploy records for app %s tag %s",
-					uriInput.AppID,
-					uriInput.Tag,
-				),
-			)
-			return
-		}
-		total = count
-		results = make([]*serializer.ImageTagDeployRecordOutputObj, 0, len(records))
-		for _, record := range records {
-			results = append(results, new(serializer.ImageTagDeployRecordOutputObj).FromAppModelRecord(record))
-		}
-	} else {
-		records, count, listErr := h.registry.HelmDeployRecordStore.ListByImageTag(
-			ctx, uriInput.AppID, uriInput.Tag, queryInput.Page, queryInput.PageSize,
-		)
-		if listErr != nil {
-			bkerrs.AbortWithErr(c, bkerrs.Wrapf(
-				listErr, bkerrs.ErrCodeInternalServerError,
-				"list helm deploy records for app %s tag %s", uriInput.AppID, uriInput.Tag,
+			bkerrs.AbortInternal(c, errors.Wrapf(
+				listErr,
+				"list app model deploy records for app %s tag %s",
+				uriInput.AppID,
+				uriInput.Tag,
 			))
 			return
 		}
-		total = count
-		results = make([]*serializer.ImageTagDeployRecordOutputObj, 0, len(records))
-		for _, record := range records {
+		total = recordPage.Total
+		results = make([]*serializer.ImageTagDeployRecordOutputObj, 0, len(recordPage.Items))
+		for _, record := range recordPage.Items {
+			results = append(results, new(serializer.ImageTagDeployRecordOutputObj).FromAppModelRecord(record))
+		}
+	} else {
+		recordPage, listErr := store.Of(h.registry.DB, helmdeploy.RecordMeta).ListPage(
+			ctx, queryInput.Page, queryInput.PageSize,
+			helmdeploy.ByImageTag(uriInput.AppID, uriInput.Tag),
+			deploytypes.NewestFirst(),
+		)
+		if listErr != nil {
+			bkerrs.AbortInternal(c, errors.Wrapf(
+				listErr,
+				"list helm deploy records for app %s tag %s",
+				uriInput.AppID,
+				uriInput.Tag,
+			))
+			return
+		}
+		total = recordPage.Total
+		results = make([]*serializer.ImageTagDeployRecordOutputObj, 0, len(recordPage.Items))
+		for _, record := range recordPage.Items {
 			results = append(results, new(serializer.ImageTagDeployRecordOutputObj).FromHelmRecord(record))
 		}
 	}
@@ -514,60 +533,52 @@ func (h *Handler) ListDeployableImageTags(c *gin.Context) {
 		return
 	}
 
-	snapshotService := snapshot.NewService(h.registry.SnapshotStore, h.registry.BuildConfigStore, h.registry.AppStore)
+	snapshotService := snapshot.NewService(h.registry.DB)
 	repoInfo, err := snapshotService.ResolveRepoKeyForApp(ctx, app.ID)
 	if err != nil {
-		bkerrs.AbortWithErr(
-			c,
-			bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "resolve repo key for app %s", app.ID),
-		)
+		bkerrs.AbortInternal(c, errors.Wrapf(err, "resolve repo key for app %s", app.ID))
 		return
 	}
 
-	page := int(queryInput.Page)
-	pageSize := int(queryInput.PageSize)
-
-	var (
-		snapshots []snapshot.Image
-		total     int64
-	)
+	// 生产环境只能部署已晋级的 tag
+	var conds []store.Opt
 	if bkmsenv.IsProductionType(bkmsenv.Type(env.Type)) {
-		promotedTags, listErr := h.registry.PromotionStore.ListTagsByAppAndRepoKey(ctx, app.ID, repoInfo.RepoKey)
+		promotedTags, listErr := promotion.ListPromotedTags(
+			ctx, h.promotions(), app.ID, repoInfo.RepoKey,
+		)
 		if listErr != nil {
-			bkerrs.AbortWithErr(
-				c,
-				bkerrs.Wrapf(listErr, bkerrs.ErrCodeInternalServerError, "list promoted tags for app %s", app.ID),
-			)
+			bkerrs.AbortInternal(c, errors.Wrapf(listErr, "list promoted tags for app %s", app.ID))
 			return
 		}
-		snapshots, total, err = h.registry.SnapshotStore.ListByRepoKeyAndTags(
-			ctx,
-			repoInfo.RepoKey,
-			promotedTags,
-			queryInput.Keyword,
-			page,
-			pageSize,
-		)
-	} else {
-		snapshots, total, err = h.registry.SnapshotStore.ListByRepoKey(
-			ctx, repoInfo.RepoKey, queryInput.Keyword, page, pageSize,
-		)
+		conds = append(conds, snapshot.TagIn(promotedTags))
 	}
+	snapshotPage, err := snapshot.ListImagePage(
+		ctx,
+		h.registry.DB,
+		repoInfo.RepoKey,
+		queryInput.Keyword,
+		int(queryInput.Page),
+		int(queryInput.PageSize),
+		conds...,
+	)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrapf(
-			err, bkerrs.ErrCodeInternalServerError, "list deployable image tags for app %s env %s", app.ID, env.Name,
+		bkerrs.AbortInternal(c, errors.Wrapf(
+			err,
+			"list deployable image tags for app %s env %s",
+			app.ID,
+			env.Name,
 		))
 		return
 	}
 
-	results := make([]*serializer.DeployableImageTagOutputObj, 0, len(snapshots))
-	for _, snap := range snapshots {
+	results := make([]*serializer.DeployableImageTagOutputObj, 0, len(snapshotPage.Items))
+	for _, snap := range snapshotPage.Items {
 		results = append(results, new(serializer.DeployableImageTagOutputObj).FromModel(snap))
 	}
 
 	ginutils.OK(c, serializer.ListDeployableImageTagsOutput{
 		Data: &serializer.PaginatedDeployableImageTagOutputObjs{
-			Count:   total,
+			Count:   snapshotPage.Total,
 			Results: results,
 		},
 	})
@@ -584,9 +595,11 @@ func (h *Handler) buildPromotionMap(
 		return nil, nil
 	}
 
-	promotions, err := h.registry.PromotionStore.ListByAppAndRepoKey(ctx, appID, status.RepoKey)
+	promotions, err := h.promotions().List(
+		ctx, promotion.ByAppAndRepoKey(appID, status.RepoKey),
+	)
 	if err != nil {
-		return nil, err
+		return nil, errors.Wrapf(err, "list promotions of app %s", appID)
 	}
 	result := make(map[string]*promotion.Image, len(promotions))
 	for i := range promotions {
@@ -595,9 +608,29 @@ func (h *Handler) buildPromotionMap(
 	return result, nil
 }
 
+// buildSourceRecordMap 按 tag + digest 找出产出各镜像的构建记录，供响应组装源材料。
+// 源材料只是展示列，查询失败只打日志并按「无关联」返回，不影响镜像列表本身
+func (h *Handler) buildSourceRecordMap(
+	ctx context.Context,
+	appID string,
+	snapshots []snapshot.Image,
+) map[string]*imgbuild.Record {
+	result, err := imgbuild.LatestSucceededRecordsByImages(
+		ctx,
+		store.Of(h.registry.DB, imgbuild.RecordMeta),
+		appID,
+		lo.SliceToMap(snapshots, func(snap snapshot.Image) (string, string) { return snap.Tag, snap.Digest }),
+	)
+	if err != nil {
+		log.Errorf(ctx, "match build records of app %s images failed, source material omitted: %v", appID, err)
+		return nil
+	}
+	return result
+}
+
 // buildDeployedEnvsMap groups deploy records by image tag. Environment
-// existence and type enrichment are applied later when serializer output is
-// assembled from the workspace env map.
+// existence and env info enrichment are applied later when serializer output is
+// assembled from the app env map.
 func (h *Handler) buildDeployedEnvsMap(
 	ctx context.Context,
 	app *bkmsapp.Application,
@@ -607,10 +640,10 @@ func (h *Handler) buildDeployedEnvsMap(
 		pairs []deploytypes.ImageTagEnvPair
 		err   error
 	)
-	if bkmsapp.IsAppModelType(app.Type) {
-		pairs, err = h.registry.AppModelDeployRecordStore.ListImageTagDeployedEnvs(ctx, appID)
+	if appruntime.IsAppModelType(app.Type) {
+		pairs, err = appmodeldeploy.ListImageTagDeployedEnvs(ctx, h.registry.DB, appID)
 	} else {
-		pairs, err = h.registry.HelmDeployRecordStore.ListImageTagDeployedEnvs(ctx, appID)
+		pairs, err = helmdeploy.ListImageTagDeployedEnvs(ctx, h.registry.DB, appID)
 	}
 	if err != nil {
 		return nil, err
@@ -621,16 +654,4 @@ func (h *Handler) buildDeployedEnvsMap(
 		result[pair.ImageTag] = append(result[pair.ImageTag], pair)
 	}
 	return result, nil
-}
-
-// productionEnvNames extracts production environment names from the workspace
-// env type map for frontend deploy guidance.
-func productionEnvNames(envTypeMap map[string]string) []string {
-	results := make([]string, 0, len(envTypeMap))
-	for envName, envType := range envTypeMap {
-		if bkmsenv.IsProductionType(bkmsenv.Type(envType)) {
-			results = append(results, envName)
-		}
-	}
-	return results
 }

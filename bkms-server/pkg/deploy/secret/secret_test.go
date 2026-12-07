@@ -36,6 +36,7 @@ import (
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/image"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/testutil"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/testutil/kubetest"
 	bkmsenv "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/kubernetes/cluster"
 )
@@ -57,7 +58,7 @@ var _ = Describe("imagePullSecretSyncer", func() {
 	)
 
 	BeforeEach(func() {
-		ctx = context.Background()
+		ctx = testutil.NewDefaultTenantContext()
 		// 工作空间 ID
 		workspaceID = "test-workspace"
 		// 集群 ID
@@ -83,11 +84,11 @@ var _ = Describe("imagePullSecretSyncer", func() {
 				"password": "blueking",
 			},
 		}
-		syncer = NewImagePullSecretSyncer(env, "", nil)
+		syncer = NewImagePullSecretSyncer(testutil.NewDB(GinkgoT()), env, "", nil)
 
 		var err error
-		cfg, err := testutil.TestClusterConfig("")
-		if errors.Is(err, testutil.ErrKubeConfigNotFound) {
+		cfg, err := kubetest.TestClusterConfig("")
+		if errors.Is(err, kubetest.ErrKubeConfigNotFound) {
 			Skip(err.Error())
 		}
 		Expect(err).NotTo(HaveOccurred())

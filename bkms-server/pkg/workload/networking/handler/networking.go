@@ -21,13 +21,15 @@ package handler
 
 import (
 	"github.com/gin-gonic/gin"
+	"github.com/pkg/errors"
 	"github.com/samber/lo"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/perm"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
+	storereg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/networking"
 	slz "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/networking/serializer"
 )
@@ -40,6 +42,10 @@ type Handler struct {
 // New creates a Handler.
 func New(registry *storereg.Registry) *Handler {
 	return &Handler{registry: registry}
+}
+
+func (h *Handler) services() *networking.ServiceStore {
+	return store.Of(h.registry.DB, networking.ServiceMeta)
 }
 
 // CreateAppService 创建应用下的 Service
@@ -90,8 +96,8 @@ func (h *Handler) CreateAppService(c *gin.Context) {
 		svc.TrafficLaneEnabled = *input.TrafficLaneEnabled
 	}
 
-	if err = h.registry.AppServiceStore.Create(ctx, svc); err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidRequest, "create app service"))
+	if err = h.services().Create(ctx, svc); err != nil {
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "create app service"))
 		return
 	}
 
@@ -125,9 +131,11 @@ func (h *Handler) ListAppServices(c *gin.Context) {
 		return
 	}
 
-	services, err := h.registry.AppServiceStore.ListByApp(ctx, appObj.ID)
+	services, err := h.services().List(
+		ctx, networking.ByApp(appObj.ID), store.Desc("createdAt"),
+	)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "list app services"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "list app services"))
 		return
 	}
 
@@ -185,8 +193,12 @@ func (h *Handler) UpdateAppService(c *gin.Context) {
 		TrafficLaneEnabled: input.TrafficLaneEnabled,
 	}
 
-	if err = h.registry.AppServiceStore.Update(ctx, appObj.ID, uriInput.Name, updateData); err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidRequest, "update app service"))
+	err = h.services().Update(
+		ctx, updateData.ToBSON(), networking.ByAppAndName(appObj.ID, uriInput.Name),
+	)
+	// 更新内容全为空时不做任何修改
+	if err != nil && !errors.Is(err, store.ErrNoFieldsToUpdate) {
+		bkerrs.AbortWithErr(c, errors.Wrapf(err, "update app service %s", uriInput.Name))
 		return
 	}
 
@@ -221,8 +233,11 @@ func (h *Handler) DeleteAppService(c *gin.Context) {
 		return
 	}
 
-	if err = h.registry.AppServiceStore.Delete(ctx, appObj.ID, uriInput.Name); err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidRequest, "delete app service"))
+	err = h.services().DeleteIfExists(
+		ctx, networking.ByAppAndName(appObj.ID, uriInput.Name),
+	)
+	if err != nil {
+		bkerrs.AbortWithErr(c, errors.Wrapf(err, "delete app service %s", uriInput.Name))
 		return
 	}
 
@@ -256,21 +271,19 @@ func (h *Handler) ListTrafficLaneCandidateApps(c *gin.Context) {
 		return
 	}
 
-	apps, err := h.registry.AppStore.ListApps(ctx, &app.ListOpts{
-		WorkspaceID: ws.ID,
-	})
+	apps, err := store.Of(h.registry.DB, app.AppMeta).List(ctx, app.InWorkspace(ws.ID))
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "list apps"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "list apps"))
 		return
 	}
 
-	appNames := lo.SliceToMap(apps, func(a *app.Application) (string, string) {
+	appNames := lo.SliceToMap(apps, func(a app.Application) (string, string) {
 		return a.ID, a.Name
 	})
 
-	grouped, err := h.registry.AppServiceStore.GroupByAppID(ctx, lo.Keys(appNames))
+	grouped, err := networking.GroupByAppID(ctx, h.services(), lo.Keys(appNames))
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "group services by app id"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "group services by app id"))
 		return
 	}
 

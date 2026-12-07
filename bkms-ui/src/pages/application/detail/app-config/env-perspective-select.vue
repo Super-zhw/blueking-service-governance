@@ -32,15 +32,32 @@
     <div
       v-bind="$attrs"
       :class="[
-        'flex items-center min-w-[280px] h-[32px] border border-[#c4c6cc] rounded-[2px] bg-[#FFF] cursor-pointer overflow-hidden transition-border-color duration-200 hover:border-[#979BA5]',
-        { '!border-[#3a84ff] shadow-[0_0_3px_0_#a3c5fd]': isPopoverVisible },
+        'flex items-center min-w-[280px] h-[32px] rounded-bkms-field cursor-pointer overflow-hidden transition-all duration-200',
+        isDarkTheme
+          ? 'h-full bg-bkms-navy-2 hover:bg-bkms-neutral-2'
+          : 'border border-bkms-navy-5 bkms-bg-card transition-border-color hover:bkms-line-hover',
+        {
+          'bkms-line-active shadow-[0_0_3px_0_var(--bkms-brand-4)]': isPopoverVisible && !isDarkTheme,
+        },
       ]"
+      :data-selected-env="modelValue"
+      :data-selected-env-type="selectedEnvItem?.type ?? (isDefaultSelected ? 'default' : '')"
     >
-      <div class="flex items-center h-full px-[10px] border-r-[1px] border-[#c4c6cc]">{{ $t('环境视角') }}</div>
+      <div
+        :class="[
+          'flex items-center h-full px-[10px] border-r-[1px] text-[12px]',
+          isDarkTheme ? 'bkms-text-secondary border-bkms-neutral-2' : 'border-bkms-navy-5',
+        ]"
+      >
+        {{ displayLabel }}
+      </div>
       <div class="flex items-center flex-1 min-w-0 px-[8px]">
         <span
           v-if="selectedEnvItem"
-          class="inline-flex items-center gap-[4px] min-w-0 text-[12px] leading-[22px] text-[#4D4F56]"
+          :class="[
+            'inline-flex items-center gap-[4px] min-w-0 text-[12px] leading-[22px]',
+            isDarkTheme ? 'text-bkms-neutral-5' : 'bkms-text-body',
+          ]"
         >
           <span class="truncate">{{ selectedEnvItem.displayName }}</span>
           <Tag
@@ -52,7 +69,7 @@
           </Tag>
           <Tag
             v-if="isFeatureEnv(selectedEnvItem)"
-            class="bg-[#E2F5F7] text-[#3A9EAA] shrink-0"
+            class="bg-bkms-cyan-6 text-bkms-cyan-2 shrink-0"
             size="small"
           >
             {{ $t('特性') }}
@@ -60,25 +77,32 @@
         </span>
         <span
           v-else-if="isDefaultSelected"
-          class="text-[12px] leading-[22px] text-[#4D4F56]"
+          :class="['text-[12px] leading-[22px]', isDarkTheme ? 'text-bkms-neutral-5' : 'bkms-text-body']"
         >
           {{ $t('默认配置') }}
         </span>
         <span
           v-else
-          class="text-[14px] leading-[22px] text-[#C4C6CC]"
+          :class="['text-[14px] leading-[22px]', isDarkTheme ? 'text-bkms-muted' : 'text-bkms-navy-5']"
         >
           {{ $t('请选择') }}
         </span>
       </div>
       <AngleDownLine
-        :class="['text-[#979BA5] mr-[10px] transition-transform duration-200', { 'rotate-180': isPopoverVisible }]"
+        :class="[
+          'text-[10px] mr-[10px] transition-transform duration-200',
+          isDarkTheme ? 'text-bkms-navy-5' : 'bkms-text-secondary',
+          { 'rotate-180': isPopoverVisible },
+        ]"
       />
     </div>
 
     <!-- 下拉面板 -->
     <template #content>
-      <div class="min-h-[100px]">
+      <div
+        class="min-h-[100px]"
+        data-testid="env-perspective-options"
+      >
         <div class="flex items-center mb-[8px]">
           <Input
             v-model.trim="searchKeyword"
@@ -88,19 +112,19 @@
             :placeholder="$t('请输入关键词')"
           >
             <template #prefix>
-              <div class="flex items-center justify-center text-[#979BA5]">
+              <div class="flex items-center justify-center bkms-text-secondary">
                 <Search class="ml-[2px] text-[16px]" />
               </div>
             </template>
           </Input>
           <div
-            class="h-[40px] flex items-center border-l-[1px] border-b-[1px] border-[#DCDEE5] ml-[-1px] pl-[8px] pb-[2px]"
+            class="h-[40px] flex items-center border-l-[1px] border-b-[1px] bkms-line-default ml-[-1px] pl-[8px] pb-[2px]"
           >
             <Checkbox
               v-model="onlyModified"
               class="shrink-0"
             >
-              <span class="text-[12px] text-[#63656E]">{{ $t('仅显示已修改环境') }}</span>
+              <span class="text-[12px] bkms-text-body">{{ displayFilterLabel }}</span>
             </Checkbox>
           </div>
         </div>
@@ -116,22 +140,26 @@
             class="flex-1 min-w-0"
           >
             <!-- 分组标题 -->
-            <div class="h-[32px] flex items-center px-[8px] bg-[#f5f7fa]">
-              <Tag :class="envTypeTagClassMap[group.type] || ''">
-                {{ group.label }}
-              </Tag>
+            <div
+              class="h-[32px] flex items-center px-[8px] bkms-bg-page text-[12px] font-bold bkms-text-body"
+              :class="envTypeTagClassMap[group.type] || ''"
+            >
+              {{ group.label }}
             </div>
             <!-- 环境项列表 -->
-            <div class="env-list-scroll max-h-[224px] overflow-y-auto">
+            <div class="env-list-scroll max-h-[clamp(160px,32vh,420px)] overflow-y-auto">
               <div
                 v-for="env in group.envs"
                 :key="env.name"
                 :class="[
-                  'flex flex-col justify-center h-[42px] px-[8px] cursor-pointer text-[12px] text-[#4D4F56] transition-bg-color duration-150',
+                  'flex flex-col justify-center h-[42px] px-[8px] cursor-pointer text-[12px] bkms-text-body transition-bg-color duration-150',
                   { 'feature-env-child': env.isFeatureChild },
-                  { '!bg-[#E1ECFF] !text-[#3a84ff]': isSelected(env) },
-                  { 'hover:bg-[#F5F7FA]': !isSelected(env) },
+                  { '!bkms-bg-active !bkms-text-brand': isSelected(env) },
+                  { 'hover:bkms-bg-page': !isSelected(env) },
                 ]"
+                :data-env-name="env.name"
+                :data-env-type="env.type"
+                data-testid="env-perspective-option"
                 @click="handleSelectEnv(env)"
               >
                 <span
@@ -147,34 +175,27 @@
                   </OverflowTitle>
                   <Tag
                     v-if="isFeatureEnv(env)"
-                    class="bg-[#E2F5F7] text-[#3A9EAA] ml-[4px] shrink-0"
+                    class="bg-bkms-cyan-6 text-bkms-cyan-2 ml-[4px] shrink-0"
                     size="small"
                   >
                     {{ $t('特性') }}
                   </Tag>
                 </div>
-                <!-- 已修改/未修改状态（默认配置不显示） -->
+                <!-- 环境状态（默认配置不显示） -->
                 <span
                   v-if="env.type !== 'default'"
-                  :class="['text-[10px] shrink-0', isModified(env.name) ? 'text-[#F8B64F]' : 'text-[#C4C6CC]']"
+                  :class="['text-[10px] shrink-0', isModified(env.name) ? 'text-bkms-warning-3' : 'text-bkms-navy-5']"
                 >
-                  {{ isModified(env.name) ? $t('已修改') : $t('未修改') }}
+                  {{ isModified(env.name) ? displayStatusLabels.active : displayStatusLabels.inactive }}
                 </span>
-              </div>
-              <!-- 空状态 -->
-              <div
-                v-if="group.envs.length === 0"
-                class="py-[16px] px-[12px] text-[12px] text-[#c4c6cc] text-center"
-              >
-                {{ searchKeyword.trim() ? $t('无匹配数据') : $t('暂无数据') }}
               </div>
             </div>
           </div>
         </div>
-        <!-- 全局空状态：仅显示已修改环境但无匹配数据 -->
+        <!-- 全局空状态：筛选后无匹配数据 -->
         <div
           v-else
-          class="py-[16px] px-[12px] text-[12px] text-[#c4c6cc] text-center"
+          class="py-[16px] px-[12px] text-[12px] text-bkms-navy-5 text-center"
         >
           {{ $t('无匹配数据') }}
         </div>
@@ -188,6 +209,7 @@
 
   import { Checkbox, Input, OverflowTitle, Popover, Tag } from 'bkui-vue';
   import { AngleDownLine, Search } from 'bkui-vue/lib/icon';
+  import { useI18n } from 'vue-i18n';
   import {
     buildStandardEnvMap,
     envTypeMap,
@@ -204,19 +226,37 @@
   interface IProps {
     /** 环境列表（不含默认配置） */
     envList: EnvOutput[];
+    /** 右上角筛选文案 */
+    filterLabel?: string;
+    /** 左侧文案，默认为「环境视角」 */
+    label?: string;
     /** 选中的值（环境 name，默认配置传 '__default__' 或空字符串） */
     modelValue?: string;
     /** 已修改的环境 name 列表 */
     modifiedEnvNames?: string[];
+    /** 环境状态文案 */
+    statusLabels?: { active: string; inactive: string };
+    /** 主题：light 浅色（默认），dark 深色（用于编辑器标题栏等深色背景） */
+    theme?: 'dark' | 'light';
   }
 
   defineOptions({ inheritAttrs: false });
 
+  const { t } = useI18n();
+
   const props = withDefaults(defineProps<IProps>(), {
     modelValue: '__default__',
     modifiedEnvNames: () => [],
+    theme: 'light',
   });
   const emits = defineEmits<Emits>();
+
+  /** 左侧文案，未传入时默认为「环境视角」 */
+  const displayLabel = computed(() => props.label ?? t('环境'));
+  const displayFilterLabel = computed(() => props.filterLabel ?? t('仅显示已修改环境'));
+  const displayStatusLabels = computed(() => props.statusLabels ?? { active: t('已修改'), inactive: t('未修改') });
+
+  const isDarkTheme = computed(() => props.theme === 'dark');
 
   const popoverRef = ref<InstanceType<typeof Popover> | null>(null);
   const isPopoverVisible = ref(false);
@@ -235,7 +275,6 @@
 
   interface GroupItem {
     envs: GroupEnvItem[];
-    isDefault?: boolean;
     label: string;
     type: string;
   }
@@ -274,7 +313,6 @@
         type: 'default',
         label: '默认',
         envs: [{ name: '__default__', displayName: '默认配置', type: 'default' }],
-        isDefault: true,
       });
     }
 
@@ -350,8 +388,8 @@
       });
     });
 
-    // 过滤空分组（仅显示已修改环境时）
-    return groups.filter(group => group.isDefault || !onlyModified.value || group.envs.length > 0);
+    // 没有环境的分类不展示
+    return groups.filter(group => group.envs.length > 0);
   });
 
   function handlePopoverHidden() {
@@ -383,23 +421,28 @@
 
 <style lang="postcss" scoped>
   :deep(.bk-input.is-simplicity) {
-    border-bottom-color: #dcdee5 !important;
-    border-radius: 0 !important;
+    border-bottom-color: var(--bkms-neutral-5) !important;
+    border-radius: var(--bkms-radius-none) !important;
+
     &:hover {
       background-color: transparent !important;
     }
-    .bk-input--text {
+
+    [class~='bk-input--text'] {
       background-color: transparent !important;
     }
   }
+
   /* 覆盖 Popover 面板样式 */
   :deep(.bk-popover-reference) {
     outline: none;
   }
+
   .feature-env-child {
     position: relative;
     padding-left: 28px;
   }
+
   .feature-env-branch {
     position: absolute;
     top: 0;
@@ -414,19 +457,22 @@
       left: -12px;
       width: 16px;
       height: 16px;
-      border-left: 1px solid #dcdee5;
-      border-bottom: 1px solid #dcdee5;
-      border-bottom-left-radius: 8px;
       content: '';
+      border-bottom: 1px solid var(--bkms-neutral-5);
+      border-left: 1px solid var(--bkms-neutral-5);
+      border-bottom-left-radius: var(--bkms-radius-field);
     }
   }
 </style>
 <style lang="postcss">
   .c-env-select-v2-popover {
-    padding: 0 8px 8px 8px !important;
-    border-radius: 2px !important;
+    max-width: calc(100vw - 32px) !important;
+    padding: 0 8px 8px !important;
     border: none;
-    box-shadow: 0 2px 4px 0 #1919290d !important;
+    border-radius: var(--bkms-radius-overlay) !important;
+
+    /* 跟浅色下拉同一档，不要用 shadow-card（太浅，看起来像没阴影） */
+    box-shadow: 0 2px 6px var(--bkms-shadow-popover) !important;
 
     .env-list-scroll {
       &::-webkit-scrollbar {
@@ -435,11 +481,11 @@
       }
 
       &::-webkit-scrollbar-thumb {
-        background: #dcdee5;
-        box-shadow: inset 0 0 6px #cccccc4d;
+        background: var(--bkms-neutral-5);
+        box-shadow: inset 0 0 6px var(--bkms-shadow-inset);
 
         &:hover {
-          background: #dcdee5;
+          background: var(--bkms-neutral-5);
         }
       }
     }

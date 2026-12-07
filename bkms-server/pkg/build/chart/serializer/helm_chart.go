@@ -29,6 +29,7 @@ import (
 
 	helmbuild "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/chart"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/chart/semver"
+	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
 	_ "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/validators" // register global validators
 	helmrepo "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/helmcore/source"
 )
@@ -68,8 +69,12 @@ type CreateHelmChartBuildInput struct {
 	// semver 递增段类型（默认 patch）
 	// 经典归零语义：递增 major 时 minor+patch 归零，递增 minor 时 patch 归零
 	BumpType string `json:"bumpType" binding:"required,oneof=patch minor major"`
-	// Git 分支名称
-	Branch string `json:"branch" binding:"required,min=1"`
+	// 代码来源类型（branch / tag / commit），缺省为 branch
+	RevisionType string `json:"revisionType" binding:"omitempty,oneof=branch tag commit"`
+	// 代码修订：分支名、Tag 名或 CommitID（7–40 位十六进制），与 branch 至少填一个
+	Revision string `json:"revision"`
+	// 兼容字段：按分支检出，仅在 revision 为空且 revisionType 为空或 branch 时生效
+	Branch string `json:"branch"`
 }
 
 // GetHelmChartSemverQueryInput 是查询 Helm Chart semver 和预览下一个版本的 query 输入。
@@ -145,8 +150,22 @@ type GetHelmChartSemverOutput struct {
 type DeployedEnvInfo struct {
 	// envName 环境名称
 	EnvName string `json:"envName"`
-	// envType 环境类型
+	// envDisplayName 环境展示名称
+	EnvDisplayName string `json:"envDisplayName"`
+	// envType 环境类型，特性环境为其继承的类型
 	EnvType string `json:"envType"`
+	// envKind 环境类别（standard / feature）
+	EnvKind string `json:"envKind"`
+}
+
+// NewDeployedEnvInfo 根据部署记录中的环境名与对应环境构造已部署环境信息。
+func NewDeployedEnvInfo(envName string, env envmodel.Environment) *DeployedEnvInfo {
+	return &DeployedEnvInfo{
+		EnvName:        envName,
+		EnvDisplayName: env.DisplayName,
+		EnvType:        env.Type,
+		EnvKind:        string(env.GetKind()),
+	}
 }
 
 // AppHelmChartOutputObj 是 Helm Chart 制品列表中的一条记录。

@@ -62,6 +62,8 @@ const (
 type Image struct {
 	// ID 记录 ID
 	ID string `bson:"_id,omitempty"`
+	// TenantID 所属租户，由 store 层自动写入
+	TenantID string `json:"-" bson:"tenantID"`
 	// WorkspaceID 所属工作空间，官方镜像无此维度
 	WorkspaceID string `bson:"workspaceID"`
 	// Type 镜像类型，取值为 builder 或 runner，决定该镜像出现在构建配置的哪个字段的候选中
@@ -73,14 +75,6 @@ type Image struct {
 	CreatedAt time.Time `bson:"createdAt"`
 	// UpdatedAt 更新时间
 	UpdatedAt time.Time `bson:"updatedAt"`
-}
-
-// ListOptions 自定义运行时镜像查询选项
-type ListOptions struct {
-	// Type 镜像类型，为空时查询全部类型
-	Type ImageType
-	// Keyword 搜索关键字，按名称模糊匹配
-	Keyword string
 }
 
 // Validate 校验自定义运行时镜像记录
@@ -100,7 +94,7 @@ func (i *Image) Validate() error {
 
 // validateWorkspaceID 校验所属工作空间
 func (i *Image) validateWorkspaceID() error {
-	// 只拒绝空白，不在这里改写原值；落库时由 Upsert 再 trim，保证查询与写入口径一致
+	// 只拒绝空白，不在这里改写原值；落库前由 Meta 的 BeforeSave 再 trim，保证查询与写入口径一致
 	if strings.TrimSpace(i.WorkspaceID) == "" {
 		return errors.New("workspaceID is required")
 	}

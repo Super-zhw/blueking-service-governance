@@ -10,7 +10,7 @@ bkApp:
 account:
   # AuthBaseURL 是 auth 服务的基础 URL，通常由蓝鲸网关服务提供，usertoken 令牌相关功能使用
   authBaseURL: http://auth.example.com
-  # LoginURL 是蓝鲸登录服务的基础 URL，auth 令牌认证、usertoken 拼接登录地址时会用到
+  # LoginURL 是登录页根地址（可带路径，协议按配置使用），用于拼接 /plain/
   loginURL: http://login.example.com
 # 蓝鲸平台地址配置
 bkPlatUrls:
@@ -27,6 +27,10 @@ bkApiStages:
   bkiam: prod
   # DBM 数据库管理平台
   bkdbm: prod
+  # bk-login 蓝鲸登陆
+  bkLogin: prod
+  # bk-user 用户管理
+  bkUser: prod
 # IAM 中业务系统 ID 配置
 bkIAMSystemIDs:
   bkms: bkms
@@ -44,9 +48,9 @@ bkci:
   pipelineTmpl:
     baseDir: /app/assets/pipeline_templates
     # 流水线模板使用的构建机镜像标识，为空时由 bkci 模板加载逻辑决定默认值
-    builderImageCode: "tlinux3_ci"
+    builderImageCode: "bkci"
     # 流水线模板使用的构建机镜像版本，为空时由 bkci 模板加载逻辑决定默认值
-    builderImageVersion: "2.*"
+    builderImageVersion: "1.*"
 # 蓝盾制品库配置，用于项目 & 仓库初始化
 bkrepo:
   baseUrl: https://bkrepo.example.com
@@ -81,6 +85,10 @@ bkMonitor:
 bscp:
   # BSCP sidecar watch 地址
   feedAddr: bscp.example.com
+  # bscp-init 镜像
+  initImage: mirrors.example.com/bscp/bscp-init:latest
+  # bscp-sidecar 镜像
+  sidecarImage: mirrors.example.com/bscp/bscp-sidecar:latest
 # Tx CMDB
 cmdb:
   baseUrl: https://cmdb.example.com
@@ -90,6 +98,10 @@ cmdb:
 polaris:
   # API 测试栈不启动真实 Polaris 服务，此地址仅用于满足 SDK 初始化校验
   address: 127.0.0.1:8091
+# 代码源
+sourceProviders:
+  - {name: TGit, spec: bkci_git, label: 工蜂, enabled: true}
+  - {name: Git, spec: bare_git, label: Git, enabled: true}
 # ------------------------------ 基础设施依赖 ------------------------------
 # 数据库相关配置
 mongo:
@@ -161,6 +173,12 @@ helm:
   toolchainBaseURL: https://bkrepo.example.com/generic/bkms/public-assets/helm-toolchain
   # Helm 仓库 URL
   builtinRepoURLTmpl: https://bkrepo.example.com/helm/%s/helm
+  # 测试环境允许访问的内网 Helm 仓库主机
+  repoFetch:
+    allowedInternalHosts:
+      - localhost
+      - 127.0.0.1
+      - chartmuseum
 # 镜像构建相关配置
 imageBuild:
   # 镜像构建工具链下载基础 URL（流水线中使用，需拼接具体工具名称）
@@ -173,6 +191,17 @@ taskPoller:
     timeout: 60
     # 轮询间隔（单位：秒）
     interval: 1
+# 多租户配置
+tenant:
+  enableMultiTenantMode: false
+# 可选平台集成与功能特性开关
+featureIntegrations:
+  enableBkLoginUserinfoAuth: false   # bk_token 走 bk-login 网关 userinfo
+  enableBkUserTenantVerify: false    # 用 bk-user 校验用户所属租户/状态
+  enableIndependentBkRepo: false     # 制品库独立部署，不接入权限中心
+  # 测试配置显式关闭：创建空间时 BCS 复用蓝盾项目，不单独创建 BCS 项目。
+  enableIndependentBCSProject: false
+  disableBSCP: false                 # 关闭 BSCP 对接
 # ------------------------------ 开发环境专用 ------------------------------
 # 重要：测试环境下不启用真实的外部依赖组件，使用 Stub 组件代替
 development:
@@ -183,6 +212,7 @@ development:
   useStubPerm: true
   useStubBkCMDB: true
   useStubTxCMDB: true
+  useStubTof: true
   useStubBkHCM: true
   useStubBCS: true
   useStubBSCP: true

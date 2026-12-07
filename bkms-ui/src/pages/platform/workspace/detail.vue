@@ -17,18 +17,27 @@
 -->
 
 <template>
-  <section class="min-h-full bg-[#F5F7FA]">
+  <section class="min-h-full bkms-bg-page">
     <MsHeader
+      class="!shadow-none"
       :title="t('空间详情')"
       :trigger-back="handleBack"
     >
-      <span class="mx-[8px] h-[20px] w-[1px] bg-[#dcdee5]"></span>
-      <span class="text-[16px] leading-[24px] text-[#979ba5]">{{ workspaceTitle }}</span>
+      <span class="mx-[8px] h-[20px] w-[1px] bkms-bg-title"></span>
+      <span class="text-[16px] leading-[24px] bkms-text-secondary">{{ workspaceTitle }}</span>
     </MsHeader>
 
-    <div class="p-[24px]">
+    <TabHeader
+      v-model:active-tab="activeTab"
+      :tabs="tabs"
+    />
+
+    <div
+      v-show="activeTab === 'overview'"
+      class="p-[24px]"
+    >
       <!-- 加载失败 -->
-      <Exception
+      <BkmsException
         v-if="isError"
         class="mt-[120px]"
         :description="t('空间详情加载失败，请稍后重试')"
@@ -42,7 +51,7 @@
         >
           {{ t('重试') }}
         </Button>
-      </Exception>
+      </BkmsException>
 
       <Skeleton
         v-else
@@ -111,16 +120,18 @@
         </template>
 
         <!-- 空间基本信息 -->
-        <div class="flex items-center min-h-[160px] p-[24px] pt-[28px] bg-white shadow-[0_2px_4px_0_#1919290d]">
+        <div
+          class="flex items-center min-h-[160px] p-[24px] pt-[28px] bkms-bg-card shadow-[0_2px_4px_0_var(--bkms-shadow-card)] rounded-bkms-card"
+        >
           <!-- 首字母头像 -->
           <div
-            class="relative flex shrink-0 items-center justify-center w-[72px] h-[72px] text-[32px] font-bold text-white rounded-[8px] bg-[#3a84ff]"
+            class="relative flex shrink-0 items-center justify-center w-[72px] h-[72px] text-[32px] font-bold bkms-text-inverse rounded-bkms-base bg-bkms-brand-2"
           >
             {{ workspaceInitial }}
           </div>
 
           <div class="min-w-0 ml-[26px] flex flex-col">
-            <div class="text-[16px] font-bold text-[#313238] truncate">
+            <div class="text-[16px] font-bold bkms-text-title truncate">
               {{ workspaceTitle }}
             </div>
             <div class="flex flex-col">
@@ -138,13 +149,15 @@
                 <ProbeDetailItem
                   :label="t('创建者')"
                   :line-height="22"
-                  :value="workspaceDetail?.creator || '--'"
-                />
+                >
+                  <UserDisplay :value="workspaceDetail?.creator" />
+                </ProbeDetailItem>
                 <ProbeDetailItem
                   :label="t('更新者')"
                   :line-height="22"
-                  :value="workspaceDetail?.updater || '--'"
-                />
+                >
+                  <UserDisplay :value="workspaceDetail?.updater" />
+                </ProbeDetailItem>
               </div>
               <ProbeDetailItem
                 :label="t('描述')"
@@ -155,20 +168,88 @@
           </div>
         </div>
 
+        <!-- 镜像仓库 -->
+        <BkmsContent
+          class="mt-[24px] shadow-[0_2px_4px_0_var(--bkms-shadow-card)]"
+          :collapsible="true"
+          :edit-disabled="imageRegistryLoadFailed"
+          :edit-disabled-tips="t('镜像仓库加载失败，请刷新页面后再修改')"
+          :show-edit-icon="true"
+          :title="t('镜像仓库')"
+          @edit="handleEditImageRegistry"
+        >
+          <div class="flex items-center min-h-[80px] px-[120px] bkms-bg-card">
+            <div
+              v-if="imageRegistryLoadFailed"
+              class="flex items-center text-[14px] text-bkms-danger-2"
+            >
+              <span>{{ t('镜像仓库加载失败') }}</span>
+              <Button
+                class="ml-[8px]"
+                text
+                theme="primary"
+                @click="fetchWorkspaceDetail"
+              >
+                {{ t('重试') }}
+              </Button>
+            </div>
+            <div
+              v-else-if="!imageRegistry?.registry"
+              class="text-[14px] bkms-text-secondary"
+            >
+              {{ t('暂未配置镜像仓库') }}
+            </div>
+            <div
+              v-else
+              class="flex flex-wrap gap-x-[80px]"
+            >
+              <ProbeDetailItem
+                :label="t('仓库类型')"
+                :line-height="22"
+                :value="imageRegistryTypeText"
+              />
+              <ProbeDetailItem
+                :label="t('镜像仓库地址')"
+                :line-height="22"
+                :value="imageRegistry.registry"
+              />
+              <ProbeDetailItem
+                :label="t('镜像账号')"
+                :line-height="22"
+                :value="imageRegistry.username || '--'"
+              />
+              <ProbeDetailItem
+                :label="t('镜像密码')"
+                :line-height="22"
+              >
+                <SecretToggle :value="imageRegistry.password || ''" />
+              </ProbeDetailItem>
+            </div>
+          </div>
+        </BkmsContent>
+
         <!-- 快捷操作 -->
         <BkmsContent
-          class="mt-[24px] shadow-[0_2px_4px_0_#1919290d]"
+          class="mt-[24px] shadow-[0_2px_4px_0_var(--bkms-shadow-card)]"
           :collapsible="true"
           :title="t('快捷操作')"
         >
-          <div class="flex items-center h-[100px] px-[120px] text-[14px] text-[#63656e] bg-[#fff]">
+          <div class="flex items-center h-[100px] px-[120px] text-[14px] bkms-text-body bkms-bg-card">
             <span>{{ t('空间权限') }}：</span>
-            <span class="mr-[12px] text-[#313238]">{{ quickPermissionText }}</span>
+            <span class="mr-[12px] bkms-text-title">{{ quickPermissionText }}</span>
             <!-- 管理员：退出空间 | 非管理员：成为管理员 -->
             <Button
               :class="{ 'mr-[1px]': !isCurrentUserWorkspaceAdmin }"
               :loading="isPermissionSubmitting"
-              :style="{ borderRadius: isCurrentUserWorkspaceAdmin ? '2px' : '2px 0 0 2px' }"
+              :style="{
+                borderRadius: 'var(--bkms-radius-base)',
+                ...(isCurrentUserWorkspaceAdmin
+                  ? {}
+                  : {
+                      borderStartEndRadius: 'var(--bkms-radius-none)',
+                      borderEndEndRadius: 'var(--bkms-radius-none)',
+                    }),
+              }"
               :theme="quickPermissionButtonTheme"
               @click="handleQuickPermissionAction"
             >
@@ -183,7 +264,11 @@
             >
               <Button
                 class="!min-w-[32px] !px-0"
-                style="border-radius: 0 2px 2px 0"
+                style="
+                  border-radius: var(--bkms-radius-base);
+                  border-start-start-radius: var(--bkms-radius-none);
+                  border-end-start-radius: var(--bkms-radius-none);
+                "
                 theme="primary"
               >
                 <AngleDownLine class="text-[12px]" />
@@ -216,34 +301,60 @@
         </BkmsContent>
       </Skeleton>
     </div>
+
+    <FeatureManagement
+      v-if="hasOpenedFeatures"
+      :key="workspaceID"
+      :active="activeTab === 'features'"
+      :workspace-id="workspaceID"
+    />
+
+    <ImageRegistryDialog
+      v-model:is-show="isImageRegistryDialogShow"
+      :registry="imageRegistry"
+      :workspace-id="workspaceID"
+      @saved="imageRegistry = $event"
+    />
   </section>
 </template>
 
 <script setup lang="ts">
   import { computed, onMounted, ref, watch } from 'vue';
 
-  import { Button, Dropdown, Exception, Message } from 'bkui-vue';
+  import { Button, Dropdown, Message } from 'bkui-vue';
   import { AngleDownLine } from 'bkui-vue/lib/icon';
   import { useI18n } from 'vue-i18n';
   import { useRoute, useRouter } from 'vue-router';
   import { PlatmgtService } from '~/api/modules/v1';
   import BkmsContent from '~/components/bkms-content.vue';
   import MsHeader from '~/components/ms-header.vue';
+  import SecretToggle from '~/components/secret-toggle.vue';
   import Layout from '~/components/skeleton/skeleton-layout';
   import Skeleton from '~/components/skeleton/skeleton.vue';
   import StatusIcon from '~/components/status-icon.vue';
+  import TabHeader from '~/components/tab-header.vue';
   import { useSpaceStore } from '~/stores/space';
   import { useUserStore } from '~/stores/user';
 
   import ProbeDetailItem from '../../application/detail/app-config/components/probe-detail-item.vue';
+  import FeatureManagement from './components/feature-management.vue';
+  import ImageRegistryDialog from './components/image-registry-dialog.vue';
 
-  import type { WorkspaceInfoOutput } from '~/@types/v1/platmgt';
+  import type { ImageRegistryOutput, WorkspaceInfoOutput } from '~/@types/v1/platmgt';
 
   const { t } = useI18n();
   const route = useRoute();
   const router = useRouter();
   const spaceStore = useSpaceStore();
   const userStore = useUserStore();
+
+  const activeTab = ref('overview');
+  /** 首次进入特性管理时挂载组件，切回概览后保留列表状态和尚未完成的提交。 */
+  const hasOpenedFeatures = ref(false);
+  const tabs = computed(() => [
+    { name: 'overview', label: t('概览') },
+    { name: 'features', label: t('特性管理') },
+  ]);
 
   // --- state ---
   const workspaceDetail = ref<null | WorkspaceInfoOutput>(null);
@@ -252,6 +363,11 @@
   const isLoading = ref(false);
   const isError = ref(false);
   const isPermissionSubmitting = ref(false);
+  /** 空间当前生效的镜像仓库，含明文密码，仅通过 SecretToggle 展示 */
+  const imageRegistry = ref<ImageRegistryOutput | null>(null);
+  /** 与「未配置」分开：加载失败时不能打开编辑弹窗，否则会默认选中平台仓库并可能误切换 */
+  const imageRegistryLoadFailed = ref(false);
+  const isImageRegistryDialogShow = ref(false);
   /** 竞态控制：workspaceID 快速切换时，仅最后一次请求的结果生效 */
   const requestSequence = ref(0);
 
@@ -275,14 +391,30 @@
   };
   const workspaceStatusTextMap = computed(() => ({
     Ready: t('启用中'),
-    Processing: t('处理中'),
+    Processing: t('初始化中'),
     Disabled: t('已停用'),
   }));
+  const imageRegistryTypeText = computed(() =>
+    imageRegistry.value?.type === 'external' ? t('外部镜像仓库') : t('平台镜像仓库'),
+  );
   /** 空间名称首字母，用于头像展示 */
   const workspaceInitial = computed(() => {
     const name = (workspaceDetail.value?.displayName || workspaceDetail.value?.id || workspaceID.value).trim();
     return Array.from(name)[0] || '--';
   });
+
+  /** 拉取镜像仓库。失败时返回 failed，避免和「确实未配置」共用同一个空值 */
+  async function fetchImageRegistry(id: string) {
+    try {
+      const registry = await PlatmgtService.getPlatWorkspaceImageRegistry(
+        { workspaceID: id },
+        { interceptorErr: false, validateCode: false },
+      );
+      return { registry, failed: false };
+    } catch {
+      return { registry: null, failed: true };
+    }
+  }
 
   /** 查询当前用户空间管理员状态，驱动快捷操作按钮的展示状态 */
   async function fetchWorkspaceAdminStatus(id: string) {
@@ -310,15 +442,21 @@
     isError.value = false;
 
     try {
-      const [detail] = await Promise.all([
+      const [detail, registryState] = await Promise.all([
         PlatmgtService.getPlatWorkspace({ workspaceID: workspaceID.value }),
+        // 镜像仓库加载失败只影响这张卡片，不让整个详情页进入失败态
+        fetchImageRegistry(workspaceID.value),
         fetchWorkspaceAdminStatus(workspaceID.value),
       ]);
       if (currentSequence !== requestSequence.value) return; // 丢弃过期请求
       workspaceDetail.value = detail;
+      imageRegistry.value = registryState.registry;
+      imageRegistryLoadFailed.value = registryState.failed;
     } catch {
       if (currentSequence !== requestSequence.value) return;
       workspaceDetail.value = null;
+      imageRegistry.value = null;
+      imageRegistryLoadFailed.value = false;
       isCurrentUserWorkspaceAdmin.value = false;
       isError.value = true;
     } finally {
@@ -335,6 +473,13 @@
         menuName: 'workspace',
       },
     });
+  }
+
+  /** 仓库状态未知时不打开弹窗，弹窗会把空配置默认成平台仓库 */
+  function handleEditImageRegistry() {
+    if (imageRegistryLoadFailed.value) return;
+
+    isImageRegistryDialogShow.value = true;
   }
 
   /** 授予当前用户空间管理员身份，isTemporary=true 表示临时管理员 */
@@ -408,6 +553,9 @@
     return true;
   }
 
+  watch(activeTab, tab => {
+    if (tab === 'features') hasOpenedFeatures.value = true;
+  });
   watch(workspaceID, fetchWorkspaceDetail);
 
   onMounted(async () => {
@@ -421,6 +569,6 @@
 <style lang="postcss" scoped>
   /* 折叠面板标题背景 */
   :deep(.bkms-content-title) {
-    background-color: #eaebf0;
+    background-color: var(--bkms-bg-title);
   }
 </style>

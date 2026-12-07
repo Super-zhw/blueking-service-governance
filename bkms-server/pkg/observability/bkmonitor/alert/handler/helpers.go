@@ -25,17 +25,17 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace"
 	alertstrategy "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/observability/bkmonitor/alert/strategy"
 	ginperm "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/perm"
 	storereg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 )
 
 func (h *Handler) alertStrategyService() *alertstrategy.Service {
-	return alertstrategy.NewService(
-		h.registry.AlertStrategyStore, h.registry.EnvStore, h.registry.AppStore, h.registry.ResourceSnapshotStore,
-	)
+	return alertstrategy.NewService(h.registry.DB)
 }
 
 func (h *Handler) loadStrategyContext(
@@ -47,13 +47,15 @@ func (h *Handler) loadStrategyContext(
 	if err != nil {
 		return nil, nil, bson.NilObjectID, err
 	}
-	ws, err := h.registry.WorkspaceStore.Get(ctx, app.WorkspaceID)
+	ws, err := h.workspaces().Get(ctx, workspace.ByWorkspaceID(app.WorkspaceID))
 	if err != nil {
 		return nil, nil, bson.NilObjectID, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get workspace")
 	}
 	strategyObjID, err := bson.ObjectIDFromHex(strategyID)
 	if err != nil {
-		return nil, nil, bson.NilObjectID, bkerrs.Errorf(bkerrs.ErrCodeInvalidRequest, "invalid strategy ID")
+		return nil, nil, bson.NilObjectID, bkerrs.Errorf(
+			bkerrs.ErrCodeInvalidRequest, i18n.Msg("invalid alert strategy ID"),
+		)
 	}
 	if _, err = getAlertStrategyInApp(ctx, h.registry, strategyObjID, workspaceID, appID); err != nil {
 		return nil, nil, bson.NilObjectID, wrapAlertStrategyLookupErr(err)
@@ -63,7 +65,7 @@ func (h *Handler) loadStrategyContext(
 
 func wrapAlertStrategyLookupErr(err error) error {
 	if errors.Is(err, alertstrategy.ErrNotFound) {
-		return bkerrs.Wrap(err, bkerrs.ErrCodeNotFound, "alert strategy not found")
+		return bkerrs.Wrap(err, bkerrs.ErrCodeNotFound, i18n.Msg("alert strategy not found"))
 	}
 	return bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get alert strategy")
 }
@@ -74,14 +76,9 @@ func getAlertStrategyInApp(
 	strategyID bson.ObjectID,
 	workspaceID, appID string,
 ) (*alertstrategy.AlertStrategy, error) {
-	rule, err := registry.AlertStrategyStore.Get(ctx, strategyID)
-	if err != nil {
-		return nil, err
-	}
-	if rule.WorkspaceID != workspaceID || rule.AppID != appID {
-		return nil, alertstrategy.ErrNotFound
-	}
-	return rule, nil
+	return store.Of(registry.DB, alertstrategy.Meta).Get(
+		ctx, store.ByID(strategyID), alertstrategy.ByApp(workspaceID, appID),
+	)
 }
 
 func validateAppInWorkspace(
@@ -95,7 +92,9 @@ func validateAppInWorkspace(
 		return nil, err
 	}
 	if app.WorkspaceID != workspaceID {
-		return nil, bkerrs.Errorf(bkerrs.ErrCodeNotFound, "app %s not found in workspace %s", appID, workspaceID)
+		return nil, bkerrs.Errorf(
+			bkerrs.ErrCodeNotFound, i18n.Msg("app %s not found in workspace %s"), appID, workspaceID,
+		)
 	}
 	return app, nil
 }

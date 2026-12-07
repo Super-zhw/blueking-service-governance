@@ -30,6 +30,8 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/component"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/component/migrate"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/database"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/tenant"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 )
 
 const (
@@ -96,19 +98,27 @@ var _ = Describe("Component patch migration", func() {
 	)
 
 	BeforeEach(func() {
-		ctx = context.Background()
+		ctx = testutil.NewDefaultTenantContext()
 		Expect(testutil.CleanupCollection(componentDefsCollection)).To(Succeed())
 		db = database.Client().Database(database.Name())
 		migrator = migrate.New(db)
+		platform, err := tenant.PlatformTenantID()
+		Expect(err).NotTo(HaveOccurred())
+		// 旧格式数据按真实部署分布：自建定义在请求租户，内置定义在平台租户。
+		// 多租户模式下两者不同，内置定义放错租户会让后续 LoadBuiltinFromFolder 另写一份而不是覆盖
 		insertLegacyComponents = func() {
 			_, err := db.Collection(componentDefsCollection).InsertMany(ctx, []any{
 				bson.M{
-					"name": "Demo", "version": component.DefaultComponentDefVersion,
-					"properties": bson.A{}, "output": "patcher:\n  spec.replicas: 2\n",
+					"tenantID":   tenant.DefaultTenantID,
+					"name":       "Demo",
+					"version":    component.DefaultComponentDefVersion,
+					"properties": bson.A{},
+					"output":     "patcher:\n  spec.replicas: 2\n",
 				},
 				bson.M{
-					"name": importPolarisComponentName, "version": component.DefaultComponentDefVersion,
-					"properties": bson.A{}, "output": legacyImportPolarisOutput, "isBuiltin": true,
+					"tenantID": platform, "name": importPolarisComponentName,
+					"version": component.DefaultComponentDefVersion, "properties": bson.A{},
+					"output": legacyImportPolarisOutput, "isBuiltin": true,
 				},
 			})
 			Expect(err).NotTo(HaveOccurred())
@@ -160,17 +170,15 @@ var _ = Describe("Component patch migration", func() {
 		Expect(migratedImportPolaris.Specs).To(HaveLen(2))
 		Expect(migratedImportPolaris.Specs[0]).To(ContainSubstring("{{- if .serviceLabels }}"))
 
-		store, err := component.NewComponentDefStoreMongo(database.Client(), database.Name())
-		Expect(err).NotTo(HaveOccurred())
+		defs := store.Of(db, component.ComponentDefMeta)
 		Expect(component.LoadBuiltinFromFolder(
 			ctx,
-			store,
+			defs,
 			"../assets/comps/ImportPolaris_v1.0.0.yaml",
 		)).To(Succeed())
-		loadedImportPolaris, err := store.Get(
-			ctx,
-			importPolarisComponentName,
-			component.DefaultComponentDefVersion,
+		loadedImportPolaris, err := defs.Get(
+			ctx, component.ByNameVersion(importPolarisComponentName, component.DefaultComponentDefVersion),
+			store.TenantWithPlatform(component.BuiltinShared()),
 		)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loadedImportPolaris.Patchers).To(Equal(migratedImportPolaris.Patchers))
@@ -183,9 +191,7 @@ var _ = Describe("Component patch migration", func() {
 	})
 
 	It("skips a one-sided definition persisted by the component store", func() {
-		store, err := component.NewComponentDefStoreMongo(database.Client(), database.Name())
-		Expect(err).NotTo(HaveOccurred())
-		Expect(store.Create(ctx, &component.ComponentDef{
+		Expect(store.Of(db, component.ComponentDefMeta).Create(ctx, &component.ComponentDef{
 			Name:     "PatchOnly",
 			Version:  component.DefaultComponentDefVersion,
 			Patchers: []string{"spec:\n  replicas: 1\n"},

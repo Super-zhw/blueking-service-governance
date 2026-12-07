@@ -28,6 +28,7 @@ import (
 
 	"github.com/go-playground/validator/v10"
 	"github.com/pkg/errors"
+	"github.com/samber/lo"
 	"github.com/spf13/viper"
 )
 
@@ -55,35 +56,17 @@ func init() {
 
 var G *Config
 
+// WorkspaceClusterTokensEnabled 返回当前全局配置是否使用空间登记的集群 Token。
+func WorkspaceClusterTokensEnabled() bool {
+	return G != nil && G.BCS.UseWorkspaceClusterTokens()
+}
+
 // Load 加载项目配置，返回配置对象和错误信息（如果有的话），同时也会设置模块级全部变量
 // `G` 以方便其他模块读取。
 func Load(ctx context.Context, cfgFile string) (*Config, error) {
-	var cfg Config
-
-	// 检查配置文件是否存在
-	if _, err := os.Stat(cfgFile); err != nil {
-		if os.IsNotExist(err) {
-			return nil, errors.Errorf("config file %s not found", cfgFile)
-		}
-		return nil, errors.Wrapf(err, "config file %s unavailable", cfgFile)
-	}
-
-	// 使用 viper 从 cfgFile 加载配置
-	vp := viper.New()
-	vp.SetConfigFile(cfgFile)
-	setDefaultConfigValues(vp)
-
-	// logger 尚未初始化，使用 slog 默认 handler（Go 1.21+ 默认输出到 stderr），
-	// 确保配置错误场景下仍能看到启动日志。
-	logger := slog.Default()
-	logger.Info("loading config from file", "filename", cfgFile)
-
-	if err := vp.ReadInConfig(); err != nil {
-		return nil, errors.Wrapf(err, "read config file %s", cfgFile)
-	}
-
-	if err := vp.Unmarshal(&cfg); err != nil {
-		return nil, errors.Wrapf(err, "unmarshal config file %s", cfgFile)
+	cfg, err := readConfigFile(cfgFile)
+	if err != nil {
+		return nil, err
 	}
 
 	if cfg.Encrypt.Secret != "" {
@@ -103,17 +86,94 @@ func Load(ctx context.Context, cfgFile string) (*Config, error) {
 		return nil, errors.Wrap(err, "validate HTTPServerConfig")
 	}
 
+	if err := validate.Struct(cfg.Helm); err != nil {
+		return nil, errors.Wrap(err, "validate HelmConfig")
+	}
+
 	// Set default values
 	cfg.Account.AuthEnvName = cmp.Or(cfg.Account.AuthEnvName, "prod")
-	cfg.Account.BackendType = cmp.Or(cfg.Account.BackendType, "bk_token")
+	cfg.Account.BackendType = cmp.Or(cfg.Account.BackendType, AuthBackendBkToken)
 
 	if err := validate.Struct(cfg.Account); err != nil {
 		return nil, errors.Wrap(err, "validate AccountConfig")
 	}
 
+	if !cfg.Account.UseSSMTokenService() && cfg.Account.AuthBaseURL == "" {
+		return nil, errors.New("account.authBaseURL is required unless backendType is bk_token and ssmBaseURL is set")
+	}
+
+	if err := validate.Struct(cfg.FeatureIntegrations); err != nil {
+		return nil, errors.Wrap(err, "validate FeatureIntegrationsConfig")
+	}
+
+	cfg.BCS.ClusterTokenSource = cmp.Or(cfg.BCS.ClusterTokenSource, ClusterTokenSourcePlatform)
+	if err := validate.Struct(cfg.BCS); err != nil {
+		return nil, errors.Wrap(err, "validate BCSConfig")
+	}
+
+	if err := validateBkLoginDependencies(&cfg); err != nil {
+		return nil, err
+	}
+	if err := validateTenantDependencies(&cfg); err != nil {
+		return nil, err
+	}
+	if err := ValidateSourceProviders(cfg.SourceProviders); err != nil {
+		return nil, errors.Wrap(err, "validate sourceProviders")
+	}
+
 	// 设置全局环境变量
 	G = &cfg
 	return &cfg, nil
+}
+
+// readConfigFile 从 cfgFile 读取配置，未配置的项使用默认值
+func readConfigFile(cfgFile string) (Config, error) {
+	var cfg Config
+
+	// 检查配置文件是否存在
+	if _, err := os.Stat(cfgFile); err != nil {
+		if os.IsNotExist(err) {
+			return cfg, errors.Errorf("config file %s not found", cfgFile)
+		}
+		return cfg, errors.Wrapf(err, "config file %s unavailable", cfgFile)
+	}
+
+	// 使用 viper 从 cfgFile 加载配置
+	vp := viper.New()
+	vp.SetConfigFile(cfgFile)
+	setDefaultConfigValues(vp)
+
+	// logger 尚未初始化，使用 slog 默认 handler（Go 1.21+ 默认输出到 stderr），
+	// 确保配置错误场景下仍能看到启动日志。
+	logger := slog.Default()
+	logger.Info("loading config from file", "filename", cfgFile)
+
+	if err := vp.ReadInConfig(); err != nil {
+		return cfg, errors.Wrapf(err, "read config file %s", cfgFile)
+	}
+	if err := vp.Unmarshal(&cfg); err != nil {
+		return cfg, errors.Wrapf(err, "unmarshal config file %s", cfgFile)
+	}
+	return cfg, nil
+}
+
+// ValidateSourceProviders 校验代码源：至少一个、名称唯一、至少启用一个
+func ValidateSourceProviders(providers []SourceProviderConfig) error {
+	if len(providers) == 0 {
+		return errors.New("at least one source provider is required")
+	}
+	for _, p := range providers {
+		if err := validate.Struct(p); err != nil {
+			return errors.Wrapf(err, "source provider %s", p.Name)
+		}
+	}
+	if dup := lo.FindDuplicatesBy(providers, func(p SourceProviderConfig) string { return p.Name }); len(dup) > 0 {
+		return errors.Errorf("duplicated source provider name %s", dup[0].Name)
+	}
+	if !lo.SomeBy(providers, func(p SourceProviderConfig) bool { return p.Enabled }) {
+		return errors.New("at least one enabled source provider is required")
+	}
+	return nil
 }
 
 // setDefaultConfigValues 设置可选配置的默认值，必填配置仍需由配置文件显式提供
@@ -124,4 +184,36 @@ func setDefaultConfigValues(vp *viper.Viper) {
 	vp.SetDefault("httpServer.writeTimeout", DefaultHTTPServerWriteTimeout)
 	vp.SetDefault("httpServer.idleTimeout", DefaultHTTPServerIdleTimeout)
 	vp.SetDefault("httpServer.shutdownTimeout", DefaultHTTPServerShutdownTimeout)
+}
+
+func validateBkLoginDependencies(cfg *Config) error {
+	if !cfg.FeatureIntegrations.EnableBkLoginUserinfoAuth || cfg.Account.BackendType != AuthBackendBkToken {
+		return nil
+	}
+	if cfg.BkPlatUrls.BkApiUrlTmpl == "" {
+		return errors.New(
+			"bkPlatUrls.bkApiUrlTmpl is required when featureIntegrations.enableBkLoginUserinfoAuth is enabled",
+		)
+	}
+	if cfg.BkApp.Code == "" || cfg.BkApp.Secret == "" {
+		return errors.New(
+			"bkApp.code and bkApp.secret are required when featureIntegrations.enableBkLoginUserinfoAuth is enabled",
+		)
+	}
+	return nil
+}
+
+func validateTenantDependencies(cfg *Config) error {
+	if !cfg.Tenant.EnableMultiTenantMode {
+		return nil
+	}
+	if !cfg.FeatureIntegrations.EnableBkUserTenantVerify {
+		return errors.New(
+			"featureIntegrations.enableBkUserTenantVerify is required when tenant.enableMultiTenantMode is enabled",
+		)
+	}
+	if cfg.BkPlatUrls.BkApiUrlTmpl == "" {
+		return errors.New("bkPlatUrls.bkApiUrlTmpl is required when tenant.enableMultiTenantMode is enabled")
+	}
+	return nil
 }

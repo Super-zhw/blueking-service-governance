@@ -67,7 +67,7 @@
     containerHeight?: number | string;
     /** 右侧值(value)为空时展示(默认'--') */
     emptyPlaceholder?: string;
-    /** 左侧字段(key)文本颜色(默认#979BA5) */
+    /** 左侧字段(key)文本颜色(默认var(--bkms-neutral-3)) */
     fieldColor?: string;
     /** 左侧字段(key)文本方向(默认right) */
     fieldDirection?: 'center' | 'left' | 'right';
@@ -96,7 +96,7 @@
     fieldSplitCode: '：',
     fieldDirection: 'right',
     fieldWidth: 100,
-    fieldColor: '#979BA5',
+    fieldColor: 'var(--bkms-neutral-3)',
     fieldSize: 12,
     isLabelOverflow: true,
     emptyPlaceholder: '--',
@@ -107,8 +107,15 @@
 
   // 根据语言自动调整 fieldWidth（英文翻倍）
   const computedFieldWidth = computed(() => {
-    const baseWidth = typeof props.fieldWidth === 'number' ? props.fieldWidth : parseInt(String(props.fieldWidth), 10);
-    return i18n.global.locale.value === 'en-US' ? baseWidth * 2 : baseWidth;
+    if (typeof props.fieldWidth === 'string') {
+      const baseWidth = Number.parseFloat(props.fieldWidth);
+      return Number.isNaN(baseWidth)
+        ? props.fieldWidth
+        : i18n.global.locale.value === 'en-US'
+          ? baseWidth * 2
+          : baseWidth;
+    }
+    return i18n.global.locale.value === 'en-US' ? props.fieldWidth * 2 : props.fieldWidth;
   });
 
   const containerStyle = computed<CSSProperties>(() => ({

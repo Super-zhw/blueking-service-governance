@@ -24,14 +24,19 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/pkg/errors"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app/appcfg"
+	admincap "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime/capability/admincommand"
+	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/audit"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/perm"
-	tafadmincmd "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/taf/admincmd"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/trpc/admincmd"
+	tafadmincmd "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/framework/taf/admincmd"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/framework/trpc/admincmd"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/envvars"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/instance/serializer"
 )
@@ -67,7 +72,11 @@ func (h *Handler) ListTrpcAdminCmds(c *gin.Context) {
 	}
 	service, err := h.newTrpcAdminService(ctx, app, uriInput.EnvName, queryInput.InstanceIDs)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidArgument, "new admin service failed"))
+		bkerrs.AbortWithErr(c, bkerrs.Wrap(
+			err,
+			bkerrs.ErrCodeInvalidArgument,
+			i18n.Msg("tRPC admin commands are unavailable for this app"),
+		))
 		return
 	}
 	// 预检查 admin 配置
@@ -79,7 +88,8 @@ func (h *Handler) ListTrpcAdminCmds(c *gin.Context) {
 	// 查询 admin cmds 列表
 	results, err := service.ListTrpcAdminCmds(ctx)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "list trpc admin cmds"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "list tRPC admin commands"),
+			trpcAdminConfigInvalidRule(app.ID, uriInput.EnvName))
 		return
 	}
 	sort.Strings(results)
@@ -123,7 +133,11 @@ func (h *Handler) ExecuteTrpcAdminCmd(c *gin.Context) {
 	}
 	service, err := h.newTrpcAdminService(ctx, app, uriInput.EnvName, input.InstanceIDs)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidArgument, "new admin service failed"))
+		bkerrs.AbortWithErr(c, bkerrs.Wrap(
+			err,
+			bkerrs.ErrCodeInvalidArgument,
+			i18n.Msg("tRPC admin commands are unavailable for this app"),
+		))
 		return
 	}
 	// 预检查 admin 配置
@@ -135,7 +149,8 @@ func (h *Handler) ExecuteTrpcAdminCmd(c *gin.Context) {
 	// 执行 Admin 命令
 	results, err := service.ExecuteTrpcAdminCmd(ctx, input.URL, input.Method, input.Body, input.Params)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "execute trpc admin cmd"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "execute tRPC admin command"),
+			trpcAdminConfigInvalidRule(app.ID, uriInput.EnvName))
 		return
 	}
 
@@ -193,7 +208,6 @@ func (h *Handler) ExecuteTafAdminCmd(c *gin.Context) {
 		bkerrs.AbortWithErr(c, err)
 		return
 	}
-
 	ctx := c.Request.Context()
 	// 校验 App 编辑权限
 	app, err := perm.ValidateAppByID(ctx, h.registry, uriInput.AppID, perm.TypeEdit)
@@ -201,42 +215,49 @@ func (h *Handler) ExecuteTafAdminCmd(c *gin.Context) {
 		bkerrs.AbortWithErr(c, err)
 		return
 	}
-
 	service, err := tafadmincmd.NewAdminService(
-		app,
-		uriInput.EnvName,
-		input.InstanceIDs,
+		app, uriInput.EnvName, input.InstanceIDs,
 		&tafadmincmd.AdminServiceStores{
-			TafDeployRecordStore:  h.registry.AppModelDeployRecordStore,
-			AppConfigFileStore:    h.registry.AppConfigFileStore,
-			AppConfigFileDefStore: h.registry.AppConfigFileDefStore,
-			EnvStore:              h.registry.EnvStore,
-			AppStore:              h.registry.AppStore,
-			AppModelStore:         h.registry.AppModelStore,
-			EnvVarsReader: envvars.NewUnifiedEnvVarsReader(
-				h.registry.ScopedEnvVarStore,
+			DB:                    h.registry.DB,
+			MountableFileProvider: appcfg.NewMountableFileProvider(h.registry.DB),
+			EnvVarsReader: envvars.NewUnifiedEnvVarsReader(h.registry.DB,
 				h.registry.AppDepsVarReader,
 				h.registry.PolarisVarReader,
 			),
 		},
 	)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidArgument, "new taf admin service failed"))
+		bkerrs.AbortWithErr(c, bkerrs.Wrap(
+			err, bkerrs.ErrCodeInvalidArgument,
+			i18n.Msg("TAF admin commands are unavailable for this app"),
+		))
 		return
 	}
 	// 初始化服务
 	if err = service.Init(ctx); err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "init taf admin service failed"))
+		bkerrs.AbortWithErr(
+			c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "initialize TAF admin service"),
+			bkerrs.WhenIs(
+				admincap.ErrInvalidConfig,
+				bkerrs.ErrCodeInvalidRequest,
+				i18n.Msg("TAF admin configuration of environment %s is incorrect"),
+				uriInput.EnvName,
+			),
+			bkerrs.WhenIs(
+				envmodel.ErrEnvNotFound,
+				bkerrs.ErrCodeNotFound,
+				i18n.Msg("environment %s not found"),
+				uriInput.EnvName,
+			),
+		)
 		return
 	}
-
 	// 执行 Admin 命令
 	results, err := service.ExecuteTafAdminCmd(ctx, input.Command)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "execute taf admin cmd"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "execute TAF admin command"))
 		return
 	}
-
 	// 执行管理命令操作记录
 	go audit.AddOperationRecordAsync(
 		context.WithoutCancel(ctx),
@@ -249,7 +270,6 @@ func (h *Handler) ExecuteTafAdminCmd(c *gin.Context) {
 		audit.WithAppID(app.ID),
 		audit.WithEnvName(uriInput.EnvName),
 	)
-
 	data := &serializer.ExecuteTafAdminCmdOutputObjs{
 		Results: make([]*serializer.InstanceExecuteTafAdminCmdResultOutputObj, 0, len(results)),
 	}
@@ -271,19 +291,13 @@ func (h *Handler) newTrpcAdminService(
 	envName string,
 	instanceIDs []string,
 ) (*admincmd.TrpcAdminService, error) {
-	return admincmd.NewAdminService(
-		ctx,
-		app,
-		envName,
-		instanceIDs,
-		h.registry.AppModelDeployRecordStore,
-		h.registry.AppConfigFileStore,
-		h.registry.AppConfigFileDefStore,
-		h.registry.EnvStore,
-		h.registry.AppStore,
-		h.registry.AppModelStore,
-		h.registry.ScopedEnvVarStore,
-		h.registry.AppDepsVarReader,
-		h.registry.PolarisVarReader,
-	)
+	return admincmd.NewAdminService(ctx, app, envName, instanceIDs, h.registry.DB, appcfg.NewMountableFileProvider(
+		h.registry.DB,
+	), h.registry.AppDepsVarReader, h.registry.PolarisVarReader)
+}
+
+func trpcAdminConfigInvalidRule(appID, envName string) bkerrs.Rule {
+	return bkerrs.WhenIsFunc(admincap.ErrInvalidConfig, func(err error) *bkerrs.Error {
+		return bkerrs.WrapTrpcAdminPrecheckFailed(err, appID, envName)
+	})
 }

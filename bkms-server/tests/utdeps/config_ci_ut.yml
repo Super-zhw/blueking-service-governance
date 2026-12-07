@@ -11,7 +11,7 @@ bkApp:
 account:
   # AuthBaseURL 是 auth 服务的基础 URL，通常由蓝鲸网关服务提供，usertoken 令牌相关功能使用
   authBaseURL: http://apigw.example.com
-  # LoginURL 是蓝鲸登录服务的基础 URL，auth 令牌认证、usertoken 拼接登录地址时会用到
+  # LoginURL 是登录页根地址（可带路径，协议按配置使用），用于拼接 /plain/
   loginURL: http://login.example.com
 # 蓝鲸平台地址配置
 bkPlatUrls:
@@ -47,9 +47,9 @@ bkci:
   pipelineTmpl:
     baseDir: /app/assets/pipeline_templates
     # 流水线模板使用的构建机镜像标识，为空时由 bkci 模板加载逻辑决定默认值
-    builderImageCode: "tlinux3_ci"
+    builderImageCode: "bkci"
     # 流水线模板使用的构建机镜像版本，为空时由 bkci 模板加载逻辑决定默认值
-    builderImageVersion: "2.*"
+    builderImageVersion: "1.*"
 # 蓝盾制品库配置，用于项目 & 仓库初始化
 bkrepo:
   baseUrl: https://bkrepo.example.com
@@ -84,6 +84,13 @@ bkMonitor:
 bscp:
   # BSCP sidecar watch 地址
   feedAddr: bscp.example.com
+  # bscp-init 镜像
+  initImage: mirrors.example.com/bscp/bscp-init:latest
+  # bscp-sidecar 镜像
+  sidecarImage: mirrors.example.com/bscp/bscp-sidecar:latest
+# 代码源
+sourceProviders:
+  - {name: TGit, spec: bkci_git, label: 工蜂, enabled: true}
 # ------------------------------ 基础设施依赖 ------------------------------
 # 数据库相关配置
 mongo:
@@ -132,6 +139,14 @@ encrypt:
   # 加密密钥（base64 编码）仅用于测试
   secret: 15RQgSBLUfCBjhcGzzFQu5WScClbSVrVzoEkWbJJhB4=
 # ------------------------------ 业务功能配置 ------------------------------
+# Helm 相关配置
+helm:
+  # 测试环境允许访问的内网 Helm 仓库主机
+  repoFetch:
+    allowedInternalHosts:
+      - localhost
+      - 127.0.0.1
+      - chartmuseum
 # 轮询相关配置
 taskPoller:
   # 部署状态
@@ -148,6 +163,7 @@ development:
   useStubPerm: true
   useStubBkHCM: true
   useStubBkCMDB: true
+  useStubTof: true
   useStubBCS: true
   useStubBSCP: true
   useStubDBM: true

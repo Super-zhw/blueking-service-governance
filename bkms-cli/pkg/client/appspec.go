@@ -45,6 +45,8 @@ const (
 // AppDetail represents the app detail response from GET /apps/:appID.
 type AppDetail struct {
 	Type         string        `json:"type"`
+	Framework    string        `json:"framework"`
+	Language     string        `json:"language"`
 	AppModelSpec *AppModelSpec `json:"appModelSpec"`
 }
 
@@ -52,6 +54,7 @@ type AppDetail struct {
 type AppModelSpec struct {
 	Command    []string         `json:"command"`
 	Args       []string         `json:"args"`
+	ShCommand  string           `json:"shCommand"`
 	Components []AppComponent   `json:"components"`
 	TrpcSpec   *TrpcSpec        `json:"trpcSpec,omitempty"`
 	TafSpec    *TafSpec         `json:"tafSpec,omitempty"`

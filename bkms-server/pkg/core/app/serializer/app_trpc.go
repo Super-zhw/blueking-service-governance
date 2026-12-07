@@ -21,17 +21,19 @@ package serializer
 
 import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appmodel"
-	trpcapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/trpc"
+	trpcapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/framework/trpc"
 )
 
 // TrpcSpecInput is the tRPC spec input.
 type TrpcSpecInput struct {
 	// 编程语言
-	Language string `json:"language" binding:"required,oneof=go cpp"`
-	// 配置文件名
-	FileName string `json:"fileName" binding:"required"`
-	// 配置文件路径
-	FilePath string `json:"filePath" binding:"required"`
+	Language string `json:"language" binding:"required,oneof=go cpp python"`
+	// 配置文件名，创建应用时必填，写入 framework def，应用模型不保存。
+	// todo 兼容：更新时可不传；传了仍同步到 def。更新改走 def 接口后，该字段只用于创建。
+	FileName string `json:"fileName"`
+	// 配置文件路径，创建应用时必填，写入 framework def 的挂载目录，应用模型不保存。
+	// todo 兼容：更新时可不传；传了仍同步到 def。更新改走 def 接口后，该字段只用于创建。
+	FilePath string `json:"filePath" binding:"omitempty,mount_dir"`
 	// 配置文件内容
 	FileContent string `json:"fileContent"`
 }
@@ -40,9 +42,11 @@ type TrpcSpecInput struct {
 type TrpcSpecOutputObj struct {
 	// 编程语言
 	Language string `json:"language"`
-	// 配置文件名
+	// 配置文件名。
+	// todo 兼容：详情仍返回该字段，值从 framework def 填回。调用方改读 def 后删除。
 	FileName string `json:"fileName"`
-	// 配置文件路径
+	// 配置文件路径。
+	// todo 兼容：详情仍返回该字段，值从 framework def 填回。调用方改读 def 后删除。
 	FilePath string `json:"filePath"`
 	// 配置文件内容
 	FileContent string `json:"fileContent"`
@@ -51,9 +55,10 @@ type TrpcSpecOutputObj struct {
 // ToTrpcCreateParams 将 AppModelSpecInput 转换为 trpc 内部创建参数类型
 func (input *AppModelSpecInput) ToTrpcCreateParams() *trpcapp.CreateParams {
 	params := &trpcapp.CreateParams{
-		Command: input.Command,
-		Args:    input.Args,
-		EnvVars: variableInputsToModel(input.EnvVars),
+		Command:   input.Command,
+		Args:      input.Args,
+		ShCommand: input.ShCommand,
+		EnvVars:   variableInputsToModel(input.EnvVars),
 	}
 	if input.TrpcSpec != nil {
 		params.TrpcConfig = &trpcapp.TrpcConfigParams{
@@ -70,8 +75,9 @@ func (input *AppModelSpecInput) ToTrpcCreateParams() *trpcapp.CreateParams {
 func (input *AppModelSpecInput) ToTrpcUpdateParams() *trpcapp.UpdateParams {
 	// 更新 Spec 时忽略 EnvVars 以兼容旧客户端，应用环境变量应通过独立 CRUD 接口修改。
 	params := &trpcapp.UpdateParams{
-		Command: input.Command,
-		Args:    input.Args,
+		Command:   input.Command,
+		Args:      input.Args,
+		ShCommand: input.ShCommand,
 	}
 	if input.TrpcSpec != nil {
 		params.TrpcConfig = &trpcapp.TrpcConfigParams{

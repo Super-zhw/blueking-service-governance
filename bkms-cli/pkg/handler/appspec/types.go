@@ -126,16 +126,6 @@ type SetDefaultProbeRequest struct {
 	AppSpecProbe *ProbeInput `json:"appSpecProbe"`
 }
 
-// SetDefaultLabelsRequest 设置默认标签的请求体
-type SetDefaultLabelsRequest struct {
-	AppSpecLabels *LabelsInput `json:"appSpecLabels"`
-}
-
-// SetDefaultAnnotationsRequest 设置默认注解的请求体
-type SetDefaultAnnotationsRequest struct {
-	AppSpecAnnotations *AnnotationsInput `json:"appSpecAnnotations"`
-}
-
 // SetEnvDevModeRequest 设置环境级开发模式的请求体。
 type SetEnvDevModeRequest struct {
 	AppSpecDevMode *EnabledInput `json:"appSpecDevMode"`
@@ -148,12 +138,14 @@ type UpdateStartCommandRequest struct {
 	AppModelSpec *StartCommandInput `json:"appModelSpec"`
 }
 
-// StartCommandInput holds the command, args and spec for the start command update.
+// StartCommandInput holds the command, args, shell command and spec for the start command update.
+// ShCommand is mutually exclusive with Command and Args.
 type StartCommandInput struct {
-	Command  []string         `json:"command" yaml:"command"`
-	Args     []string         `json:"args" yaml:"args"`
-	TrpcSpec *client.TrpcSpec `json:"trpcSpec,omitempty" yaml:"trpcSpec,omitempty"`
-	TafSpec  *client.TafSpec  `json:"tafSpec,omitempty" yaml:"tafSpec,omitempty"`
+	Command   []string         `json:"command" yaml:"command"`
+	Args      []string         `json:"args" yaml:"args"`
+	ShCommand string           `json:"shCommand,omitempty" yaml:"shCommand,omitempty"`
+	TrpcSpec  *client.TrpcSpec `json:"trpcSpec,omitempty" yaml:"trpcSpec,omitempty"`
+	TafSpec   *client.TafSpec  `json:"tafSpec,omitempty" yaml:"tafSpec,omitempty"`
 }
 
 // ViewAllResult holds the aggregated result of all sections for the view command.

@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -73,10 +74,24 @@ const (
 	defaultTLSHandshakeTimeout = 10 * time.Second
 )
 
+// ErrRegistryEndpointNotFound 仓库的 /v2/ 端点返回 404，地址不是 Docker Registry V2 兼容仓库或路径有误
+var ErrRegistryEndpointNotFound = errors.New("registry v2 endpoint not found")
+
 // IsTagNotFound 判断错误链中是否包含“镜像 tag 不存在”错误
 func IsTagNotFound(err error) bool {
+	return hasStatusCode(err, http.StatusNotFound)
+}
+
+// IsRepoNotFound 判断错误链中是否包含“仓库名不存在”（NAME_UNKNOWN）错误。
+// mirrors 等制品库在仓库内的 manifest 全部删除后，tags/list 返回的是该错误而不是空列表
+func IsRepoNotFound(err error) bool {
 	var transportErr *transport.Error
-	return errors.As(err, &transportErr) && transportErr.StatusCode == http.StatusNotFound
+	if !errors.As(err, &transportErr) || transportErr.StatusCode != http.StatusNotFound {
+		return false
+	}
+	return slices.ContainsFunc(transportErr.Errors, func(d transport.Diagnostic) bool {
+		return d.Code == transport.NameUnknownErrorCode
+	})
 }
 
 // IsAuthRequired 判断错误链中是否包含“镜像仓库鉴权失败”错误。
@@ -96,15 +111,19 @@ func IsAuthRequired(err error) bool {
 type Client struct {
 	nameOpts   []name.Option
 	remoteOpts []remote.Option
+	// auth 与 baseTransport 供需要自行完成鉴权握手的方法（如 CheckPushPermission）使用
+	auth          authn.Authenticator
+	baseTransport http.RoundTripper
 }
 
 // New ...
 func New(username, password string, insecure bool) *Client {
-	client := &Client{}
+	client := &Client{auth: authn.Anonymous}
 
 	// 设置用户认证
 	if username != "" && password != "" {
 		auth := &authn.Basic{Username: username, Password: password}
+		client.auth = auth
 		client.remoteOpts = append(client.remoteOpts, remote.WithAuth(auth))
 	}
 	// 构建 Transport，强制设置超时时间
@@ -120,9 +139,73 @@ func New(username, password string, insecure bool) *Client {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // G402
 	}
 
+	client.baseTransport = transport
 	client.remoteOpts = append(client.remoteOpts, remote.WithTransport(transport))
 
 	return client
+}
+
+// CheckPushPermission 发起一次 blob 上传并立即取消，确认账密对该仓库路径有推送权限，不会留下镜像
+//
+// 与 remote.CheckPushPermission 思路相同，但它内部使用 context.TODO()，无法受调用方超时控制，所以自行实现；
+// /v2/ 返回 404 时返回 ErrRegistryEndpointNotFound
+func (c *Client) CheckPushPermission(ctx context.Context, repoName string) error {
+	// 不用 name.Insecure。它会把 scheme 固定成 http，HTTPS 仓库上的 POST 上传遇到 301/302 会被降级成 GET
+	// 自签证书由 New 的 insecure 参数通过 InsecureSkipVerify 放行；localhost 与私网地址仍由 name 库走 http
+	repo, err := name.NewRepository(repoName)
+	if err != nil {
+		return errors.Wrapf(err, "parse repo name %s", repoName)
+	}
+
+	authed, err := transport.NewWithContext(
+		ctx, repo.Registry, c.auth, c.baseTransport, []string{repo.Scope(transport.PushScope)},
+	)
+	if err != nil {
+		if hasStatusCode(err, http.StatusNotFound) {
+			return errors.Wrapf(ErrRegistryEndpointNotFound, "handshake with %s: %s", repo.RegistryStr(), err)
+		}
+		return errors.Wrapf(err, "handshake with registry %s", repo.RegistryStr())
+	}
+
+	client := &http.Client{Transport: authed}
+	uploadURL := &url.URL{
+		Scheme: repo.Scheme(),
+		Host:   repo.RegistryStr(),
+		Path:   fmt.Sprintf("/v2/%s/blobs/uploads/", repo.RepositoryStr()),
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, uploadURL.String(), nil)
+	if err != nil {
+		return errors.Wrapf(err, "build upload request for %s", repoName)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return errors.Wrapf(err, "initiate upload to %s", repoName)
+	}
+	defer resp.Body.Close()
+
+	if err = transport.CheckError(resp, http.StatusCreated, http.StatusAccepted); err != nil {
+		return errors.Wrapf(err, "initiate upload to %s", repoName)
+	}
+
+	if location := resp.Header.Get("Location"); location != "" {
+		c.cancelUpload(ctx, client, uploadURL, location)
+	}
+	return nil
+}
+
+// cancelUpload 取消上传会话以释放仓库侧资源；只是清理，失败不影响权限检查的结论
+func (c *Client) cancelUpload(ctx context.Context, client *http.Client, base *url.URL, location string) {
+	loc, err := base.Parse(location)
+	if err != nil {
+		return
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, loc.String(), nil)
+	if err != nil {
+		return
+	}
+	if resp, err := client.Do(req); err == nil {
+		_ = resp.Body.Close()
+	}
 }
 
 // ListAllTags 获取仓库的全量 TAG 列表（按名称降序排列）
@@ -252,6 +335,9 @@ func (c *Client) HeadManifest(ctx context.Context, repoName, tagName string) err
 // DeleteTag 删除远端仓库中的指定镜像标签
 // 利用开源库 go-containerregistry 删除镜像，只能删除底层镜像，无法删除对应仓库如 bkrepo、mirrors 仓库自己额外的元数据
 // 删除后在仓库相应页面还有可能看到镜像，但使用命令拉取/同步仓库无法拉到对应镜像，在 bkms 侧不受影响
+//
+// 返回的错误满足 IsTagNotFound 时，表示远端已确认该 tag 不存在：按 tag 查 digest 时 404，
+// 或按 digest 删除返回 404 后再次按 tag 查询仍是 404
 func (c *Client) DeleteTag(ctx context.Context, repoName, tagName string) error {
 	// 获取镜像 desc 信息
 	desc, err := c.headDescriptor(ctx, repoName, tagName)
@@ -267,6 +353,20 @@ func (c *Client) DeleteTag(ctx context.Context, repoName, tagName string) error 
 
 	// 按 digest 删除
 	if err = remote.Delete(digestRef, c.withContext(ctx)...); err != nil {
+		if !IsTagNotFound(err) {
+			return errors.Wrap(err, "delete tag")
+		}
+		// digest 删除返回 404 时，tag 可能已被并发推送指向新 digest，必须再查一次 tag 才能当作已删除。
+		if _, headErr := c.headDescriptor(ctx, repoName, tagName); headErr == nil {
+			return errors.Errorf(
+				"delete tag %s: digest %s is gone but tag still exists: %v",
+				tagName,
+				desc.Digest,
+				err,
+			)
+		} else if !IsTagNotFound(headErr) {
+			return errors.Wrap(headErr, "confirm tag after digest delete returned 404")
+		}
 		return errors.Wrap(err, "delete tag")
 	}
 	return nil
@@ -345,4 +445,10 @@ func (c *Client) withContext(ctx context.Context) []remote.Option {
 	opts := make([]remote.Option, 0, len(c.remoteOpts)+1)
 	opts = append(opts, c.remoteOpts...)
 	return append(opts, remote.WithContext(ctx))
+}
+
+// hasStatusCode 错误链中的 transport.Error 是否为指定 HTTP 状态码
+func hasStatusCode(err error, statusCode int) bool {
+	var transportErr *transport.Error
+	return errors.As(err, &transportErr) && transportErr.StatusCode == statusCode
 }

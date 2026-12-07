@@ -20,6 +20,7 @@ package appmodeldeploypoll
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync/atomic"
 	"time"
@@ -29,12 +30,18 @@ import (
 	"github.com/hibiken/asynq"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/samber/lo"
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/testutil"
+	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
+	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
 	appmodeldeploy "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/appmodel"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/database"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/batchrelease"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/taskq"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/audit"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 )
 
 func newDeployingRecord(appID string) *appmodeldeploy.Record {
@@ -62,7 +69,8 @@ var _ = Describe("Poller Handle", func() {
 		ctx       context.Context
 		args      Args
 		rec       *appmodeldeploy.Record
-		store     appmodeldeploy.RecordStore
+		db        *mongo.Database
+		records   *appmodeldeploy.RecordStore
 		enqCount  int
 		topoCount atomic.Int32
 		hookCount atomic.Int32
@@ -70,22 +78,20 @@ var _ = Describe("Poller Handle", func() {
 	)
 
 	insert := func() {
-		id, err := store.Create(ctx, rec)
-		Expect(err).NotTo(HaveOccurred())
-		args.DeployID = id
+		Expect(records.Create(ctx, rec)).To(Succeed())
+		args.DeployID = rec.ID.Hex()
 	}
 
 	reload := func() *appmodeldeploy.Record {
-		got, err := store.Get(ctx, rec.AppID, args.DeployID)
+		got, err := appmodeldeploy.GetRecord(ctx, db, rec.AppID, args.DeployID)
 		Expect(err).NotTo(HaveOccurred())
 		return got
 	}
 
 	BeforeEach(func() {
-		var err error
-		ctx = context.Background()
-		store, err = appmodeldeploy.NewRecordStoreMongo(database.Client(), database.Name())
-		Expect(err).NotTo(HaveOccurred())
+		ctx = testutil.NewDefaultTenantContext()
+		db = testutil.NewDB(GinkgoT())
+		records = store.Of(db, appmodeldeploy.RecordMeta)
 
 		appID := "app-" + stringx.Random(8)
 		rec = newDeployingRecord(appID)
@@ -93,7 +99,7 @@ var _ = Describe("Poller Handle", func() {
 		enqCount = 0
 		topoCount.Store(0)
 		hookCount.Store(0)
-		plr = NewPoller(store, nil)
+		plr = NewPoller(db)
 
 		mockey.Mock(taskq.Enqueue).To(func(context.Context, *taskq.Task, ...asynq.Option) error {
 			enqCount++
@@ -190,7 +196,7 @@ var _ = Describe("Poller Handle", func() {
 		insert()
 		stubFetch(appmodeldeploy.StatusDeployed)
 		// 只在本例模拟落库失败，其余用例走真实 Mongo Update
-		mockey.Mock((*appmodeldeploy.RecordStoreMongo).Update).Return(errors.New("db down")).Build()
+		mockey.Mock((*mongo.Collection).UpdateOne).Return(nil, errors.New("db down")).Build()
 		err := plr.Handle(ctx, args)
 		Expect(err).To(HaveOccurred())
 		Expect(errors.Is(err, taskq.ErrStopRetry)).To(BeFalse())
@@ -203,13 +209,152 @@ var _ = Describe("Poller Handle", func() {
 		insert()
 		stubFetch(appmodeldeploy.StatusDeploying)
 		time.Sleep(5 * time.Millisecond)
-		_, err := store.Create(ctx, newDeployingRecord(rec.AppID))
-		Expect(err).NotTo(HaveOccurred())
+		Expect(records.Create(ctx, newDeployingRecord(rec.AppID))).To(Succeed())
 		Expect(plr.Handle(ctx, args)).To(Succeed())
 		got := reload()
 		Expect(got.Status).To(Equal(appmodeldeploy.StatusCanceled))
 		Expect(got.Message).To(ContainSubstring("superseded"))
 		Expect(enqCount).To(Equal(0))
+	})
+
+	// 新部署是全量部署时 Rollout 已删除，查状态必然失败，不能计入失败额度、耗尽后落 pollingBroken
+	It("marks canceled instead of pollingBroken when fetching fails after a newer deploy", func() {
+		insert()
+		args.FailureRetryRemain = 1
+		mockey.Mock((*appmodeldeploy.DeployStateGetter).Get).Return(nil, errors.New("rollout not found")).Build()
+		time.Sleep(5 * time.Millisecond)
+		Expect(records.Create(ctx, newDeployingRecord(rec.AppID))).To(Succeed())
+		Expect(plr.Handle(ctx, args)).To(Succeed())
+		Expect(reload().Status).To(Equal(appmodeldeploy.StatusCanceled))
+		Expect(enqCount).To(Equal(0))
+	})
+
+	Context("with a batch release", func() {
+		pausedProgress := &appmodeldeploy.BatchProgress{
+			CurrentBatchIndex: lo.ToPtr(int64(0)),
+			BatchPhase:        batchrelease.BatchPhaseManualPaused,
+			RolloutPhase:      "Running",
+			PauseStartTime:    lo.ToPtr(time.Date(2026, 10, 22, 2, 0, 0, 0, time.UTC)),
+			UpdatedReplicas:   1,
+			Replicas:          4,
+			OldImageTag:       "v1",
+			NewImageTag:       "v2",
+		}
+
+		stubBatchFetch := func(status appmodeldeploy.Status, progress *appmodeldeploy.BatchProgress) {
+			mockey.Mock((*appmodeldeploy.DeployStateGetter).Get).Return(
+				&appmodeldeploy.DeployState{Status: status, BatchProgress: progress}, nil,
+			).Build()
+		}
+
+		BeforeEach(func() {
+			rec.ImageTag = "v2"
+			rec.ReleaseMode = appmodeldeploy.ReleaseModeCanary
+			rec.BatchProgress = &appmodeldeploy.BatchProgress{
+				BatchPhase: batchrelease.BatchPhasePending, Replicas: 4, OldImageTag: "v1", NewImageTag: "v2",
+			}
+		})
+
+		It("writes the progress and keeps polling", func() {
+			insert()
+			stubBatchFetch(appmodeldeploy.StatusDeploying, pausedProgress)
+			Expect(plr.Handle(ctx, args)).To(Succeed())
+			got := reload()
+			Expect(got.Status).To(Equal(appmodeldeploy.StatusDeploying))
+			Expect(got.BatchProgress).To(Equal(pausedProgress))
+			Expect(enqCount).To(Equal(1))
+		})
+
+		It("does not mark pollingTimeout when the window is exceeded", func() {
+			rec.StartedAt = time.Now().Add(-pollingTimeout() - time.Minute)
+			insert()
+			stubBatchFetch(appmodeldeploy.StatusDeploying, pausedProgress)
+			Expect(plr.Handle(ctx, args)).To(Succeed())
+			Expect(reload().Status).To(Equal(appmodeldeploy.StatusDeploying))
+			Expect(enqCount).To(Equal(1))
+		})
+
+		It("keeps the last progress when fetching fails", func() {
+			rec.StartedAt = time.Now().Add(-pollingTimeout() - time.Minute)
+			insert()
+			args.FailureRetryRemain = 3
+			mockey.Mock((*appmodeldeploy.DeployStateGetter).Get).Return(nil, errors.New("cluster down")).Build()
+			Expect(plr.Handle(ctx, args)).To(Succeed())
+			got := reload()
+			Expect(got.Status).To(Equal(appmodeldeploy.StatusDeploying))
+			Expect(got.BatchProgress).To(Equal(rec.BatchProgress))
+			Expect(enqCount).To(Equal(1))
+		})
+
+		It("marks pollingBroken after remaining retries are exhausted", func() {
+			insert()
+			args.FailureRetryRemain = 1
+			mockey.Mock((*appmodeldeploy.DeployStateGetter).Get).Return(nil, errors.New("cluster down")).Build()
+			Expect(plr.Handle(ctx, args)).To(Succeed())
+			Expect(reload().Status).To(Equal(appmodeldeploy.StatusPollingBroken))
+			Expect(enqCount).To(Equal(0))
+		})
+
+		// 新部署再次分批时会重新下发同名 Rollout，读到的是新一轮的进度
+		It("keeps the progress when a newer deploy exists before fetching", func() {
+			insert()
+			stubBatchFetch(appmodeldeploy.StatusDeploying, pausedProgress)
+			time.Sleep(5 * time.Millisecond)
+			Expect(records.Create(ctx, newDeployingRecord(rec.AppID))).To(Succeed())
+			Expect(plr.Handle(ctx, args)).To(Succeed())
+			got := reload()
+			Expect(got.Status).To(Equal(appmodeldeploy.StatusCanceled))
+			Expect(got.BatchProgress).To(Equal(rec.BatchProgress))
+			Expect(enqCount).To(Equal(0))
+		})
+
+		It("keeps the progress when a newer deploy is created while fetching", func() {
+			insert()
+			mockey.Mock((*appmodeldeploy.DeployStateGetter).Get).To(
+				func(*appmodeldeploy.DeployStateGetter, context.Context) (*appmodeldeploy.DeployState, error) {
+					time.Sleep(5 * time.Millisecond)
+					Expect(records.Create(ctx, newDeployingRecord(rec.AppID))).To(Succeed())
+					return &appmodeldeploy.DeployState{
+						Status: appmodeldeploy.StatusDeploying, BatchProgress: pausedProgress,
+					}, nil
+				},
+			).Build()
+			Expect(plr.Handle(ctx, args)).To(Succeed())
+			got := reload()
+			Expect(got.Status).To(Equal(appmodeldeploy.StatusCanceled))
+			Expect(got.BatchProgress).To(Equal(rec.BatchProgress))
+			Expect(enqCount).To(Equal(0))
+		})
+
+		DescribeTable("stops polling at the terminal status",
+			func(status appmodeldeploy.Status, wantHook int32) {
+				insert()
+				progress := *pausedProgress
+				progress.BatchPhase = batchrelease.BatchPhaseUpdating
+				stubBatchFetch(status, &progress)
+				Expect(plr.Handle(ctx, args)).To(Succeed())
+				got := reload()
+				Expect(got.Status).To(Equal(status))
+				Expect(got.EndedAt).NotTo(BeZero())
+				Expect(got.ImageTag).To(Equal(rec.ImageTag))
+				Expect(got.BatchProgress).To(Equal(&progress))
+				Expect(enqCount).To(Equal(0))
+				Expect(hookCount.Load()).To(Equal(wantHook))
+			},
+			Entry("deployed", appmodeldeploy.StatusDeployed, int32(1)),
+			Entry("rolled back", appmodeldeploy.StatusRolledBack, int32(0)),
+		)
+
+		It("returns a retryable error when saving the terminal progress fails", func() {
+			insert()
+			stubBatchFetch(appmodeldeploy.StatusDeployed, pausedProgress)
+			mockey.Mock(appmodeldeploy.UpdateBatchProgress).Return(errors.New("db down")).Build()
+			err := plr.Handle(ctx, args)
+			Expect(err).To(HaveOccurred())
+			Expect(errors.Is(err, taskq.ErrStopRetry)).To(BeFalse())
+			Expect(reload().Status).To(Equal(appmodeldeploy.StatusDeploying))
+			Expect(hookCount.Load()).To(Equal(int32(0)))
+		})
 	})
 
 	DescribeTable("maps terminal status from fetch helper",
@@ -225,4 +370,67 @@ var _ = Describe("Poller Handle", func() {
 		Entry("failed", appmodeldeploy.StatusFailed, int32(0)),
 		Entry("canceled", appmodeldeploy.StatusCanceled, int32(0)),
 	)
+})
+
+var _ = Describe("stableAuditOptions", func() {
+	args := Args{WorkspaceID: "ws", AppID: "app", EnvName: "prod", TrafficLaneName: "lane", DeployID: "deploy-1"}
+
+	apply := func(record *appmodeldeploy.Record) (*audit.OperationRecord, map[string]string) {
+		r := &audit.OperationRecord{}
+		for _, opt := range stableAuditOptions(record, args) {
+			opt(r)
+		}
+		var extras map[string]string
+		if len(r.Data.Extras) > 0 {
+			Expect(json.Unmarshal(r.Data.Extras, &extras)).To(Succeed())
+		}
+		return r, extras
+	}
+
+	DescribeTable("releasing all at once keeps the plain deploy audit",
+		func(status appmodeldeploy.Status, result audit.Result) {
+			r, extras := apply(&appmodeldeploy.Record{Status: status})
+			Expect(r.Result).To(Equal(result))
+			Expect(r.Attribute).To(BeEmpty())
+			Expect(extras).To(BeNil())
+		},
+		Entry("deployed", appmodeldeploy.StatusDeployed, audit.ResultSuccess),
+		Entry("failed", appmodeldeploy.StatusFailed, audit.ResultFailed),
+	)
+
+	DescribeTable("canary release pairs with the dispatch audit by deployID",
+		func(status appmodeldeploy.Status, result audit.Result) {
+			r, extras := apply(&appmodeldeploy.Record{
+				Status:          status,
+				ReleaseMode:     appmodeldeploy.ReleaseModeCanary,
+				ReleaseStrategy: &appmodeldeploy.ReleaseStrategySnapshot{ID: "strategy-1", Name: "careful"},
+			})
+			Expect(r.Result).To(Equal(result))
+			Expect(r.Attribute).To(Equal(audit.AttributeReleaseStrategy))
+			Expect(r.Group.EnvName).To(Equal("prod"))
+			Expect(extras).To(Equal(map[string]string{
+				"trafficLaneName":     "lane",
+				"deployID":            "deploy-1",
+				"releaseMode":         "canary",
+				"releaseStrategyID":   "strategy-1",
+				"releaseStrategyName": "careful",
+				"status":              string(status),
+			}))
+		},
+		Entry("deployed", appmodeldeploy.StatusDeployed, audit.ResultSuccess),
+		Entry("rolled back by the user", appmodeldeploy.StatusRolledBack, audit.ResultSuccess),
+		Entry("polling broken", appmodeldeploy.StatusPollingBroken, audit.ResultFailed),
+		Entry("canceled by a newer deploy", appmodeldeploy.StatusCanceled, audit.ResultFailed),
+	)
+})
+
+var _ = Describe("newApmServiceConfigRequest", func() {
+	It("skips apps that do not support apm service name before reading any data", func() {
+		app := &bkmsapp.Application{
+			ID: "blank-app", Type: bkmsapp.AppTypeBKMSApp, Framework: "blank", Language: "go",
+		}
+		// registry 为 nil：一旦读库就会 panic，用于确认在读取框架配置之前就已跳过
+		req := newApmServiceConfigRequest(context.Background(), nil, app, &envmodel.Environment{}, nil, "", "")
+		Expect(req).To(BeNil())
+	})
 })

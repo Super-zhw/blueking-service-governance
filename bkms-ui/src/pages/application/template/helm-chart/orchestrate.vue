@@ -21,7 +21,7 @@
     <!-- 文件列表面板 -->
     <CollapsiblePanel
       v-model:collapsed="isFileListCollapsed"
-      panel-class="box-shadow-[#191929] bg-[#fff]"
+      panel-class="box-shadow-[var(--bkms-navy-1)] bkms-bg-card"
       position="left"
       :width="260"
     >
@@ -37,31 +37,28 @@
     <!-- 空状态 -->
     <div
       v-if="!fileList?.length"
-      class="flex-1 h-full flex items-center min-w-0 bg-[#F5F7FA]"
+      class="flex-1 h-full flex items-center min-w-0 bkms-bg-page"
     >
-      <Exception
+      <BkmsException
         class="large-exception"
         scene="part"
         type="empty"
       >
-        <template #type>
-          <img src="/empty.svg" />
-        </template>
         <template #description>
-          <div class="text-[#4D4F56] text-[14px] leading-[22px]">{{ $t('请先在左侧添加文件') }}</div>
+          <div class="bkms-text-body text-[14px] leading-[22px]">{{ $t('请先在左侧添加文件') }}</div>
         </template>
-      </Exception>
+      </BkmsException>
     </div>
     <div
       v-else
-      class="flex-1 h-full pt-[12px] flex flex-col min-w-0 bg-[#F5F7FA]"
+      class="flex-1 h-full pt-[12px] flex flex-col min-w-0 bkms-bg-page"
     >
       <FlexRow class="mb-[8px] mx-[24px]">
         <template #left>
           <span class="font-bold text-[14px]">{{ curFileInfo?.name || '' }}</span>
           <span
             v-if="isReadonlyFile"
-            class="text-[#F59500] text-[12px]"
+            class="text-bkms-warning-2 text-[12px]"
             >{{ $t('（来源于 BSCP 的文件仅能查看，不能编辑）') }}</span
           >
           <Tag
@@ -80,7 +77,7 @@
         </template>
         <template #right>
           <!-- 覆盖层展示 -->
-          <template v-if="curFileInfo?.type === 'overlay'">
+          <template v-if="curFileInfo?.fileType === 'overlay'">
             <IconTextButton
               :active="showType === 'completeValues'"
               icon="bkms-icon bkms-icon-yanjing-kejian"
@@ -89,7 +86,7 @@
             />
             <Divider
               class="h-[12px]"
-              color="#C4C6CC"
+              color="var(--bkms-navy-5)"
               direction="vertical"
               type="solid"
             />
@@ -102,7 +99,7 @@
           />
           <Divider
             class="h-[12px]"
-            color="#C4C6CC"
+            color="var(--bkms-navy-5)"
             direction="vertical"
             type="solid"
           />
@@ -114,7 +111,7 @@
           />
           <Divider
             class="h-[12px]"
-            color="#C4C6CC"
+            color="var(--bkms-navy-5)"
             direction="vertical"
             type="solid"
           />
@@ -155,7 +152,7 @@
                     extCls: '!w-[400px]',
                     theme: 'light',
                   }"
-                  class="ml-[6px] text-[14px] text-[#979BA5] transform translate-y-[2px]"
+                  class="ml-[6px] text-[14px] bkms-text-secondary transform translate-y-[2px]"
                 />
               </template>
             </MsHighlightjs>
@@ -192,17 +189,16 @@
                 :loading="isLoading"
                 :opacity="0.3"
               >
-                <!-- BSCP 为只读状态 -->
                 <MsEditor
                   v-model="overrideValues"
                   class="h-full"
-                  :readonly="isReadonlyFile"
+                  :readonly="!isSaveReady"
                   @error="handleYamlError"
                 >
                   <template #title>
                     {{ curFileInfo?.name || '' }}
                     <Popover
-                      v-if="curFileInfo?.type === 'overlay'"
+                      v-if="curFileInfo?.fileType === 'overlay'"
                       allow-html
                       ext-cls="multi-values-tag-popover"
                       placement="top"
@@ -211,7 +207,7 @@
                       width="240"
                     >
                       <Tag
-                        class="!text-[#CDDFFE] !bg-[#2759AE] ml-[4px] h-[16px] text-[10px] px-[4px]"
+                        class="!text-bkms-brand-5 !bg-bkms-brand-1 ml-[4px] h-[16px] text-[10px] px-[4px]"
                         theme="info"
                       >
                         {{ $t('覆盖层') }}
@@ -236,7 +232,7 @@
                       theme="light"
                     >
                       <Tag
-                        class="!text-[#FDF4E8] !bg-[#6D5B42] ml-[4px] h-[16px] text-[10px] px-[4px]"
+                        class="!text-bkms-warning-7 !bg-bkms-tag-bscp ml-[4px] h-[16px] text-[10px] px-[4px]"
                         theme="warning"
                       >
                         BSCP
@@ -255,13 +251,14 @@
                   </template>
                   <template #tools>
                     <IconButton
+                      v-if="isSaveReady"
                       class="mr-[8px]"
                       :desc="$t('支持上传 .yaml 和 .yml 格式的文件')"
                       @click="handleUpload"
                     >
                       <template #icon>
                         <Upload
-                          color="#979BA5"
+                          fill="var(--bkms-neutral-3)"
                           height="16"
                           width="16"
                         />
@@ -272,9 +269,7 @@
               </Loading>
             </div>
             <HelmErrorStatus
-              v-if="editable && (!!validateData?.length || !!yamlErrorLines.length)"
-              ref="errorStatusRef"
-              :data="validateData"
+              v-if="editable && !!yamlErrorLines.length"
               :error-lines="yamlErrorLines"
             />
           </div>
@@ -295,8 +290,9 @@
   <!-- 版本列表侧边栏 -->
   <VersionListSideslider
     v-model:visible="showVersionListSideslider"
-    :config-file-list="fileList"
-    :current-file="latestFileInfo"
+    :current-file-id="latestFileInfo?.fileId"
+    :current-file-name="latestFileInfo?.name"
+    :current-version="latestFileInfo?.currentVersion"
     @refresh="handleVersionRefresh"
     @rollback="handleVersionRollback"
   />
@@ -304,7 +300,7 @@
 <script setup lang="ts">
   import { computed, nextTick, onMounted, ref, watch } from 'vue';
 
-  import { Divider, Exception, Loading, Message, Popover, ResizeLayout, Select, Tag } from 'bkui-vue';
+  import { Divider, Loading, Message, Popover, ResizeLayout, Select, Tag } from 'bkui-vue';
   import { InfoLine, Upload } from 'bkui-vue/lib/icon';
   import { useI18n } from 'vue-i18n';
   import { ApiServerService } from '~/api/modules/bkmsserver';
@@ -318,12 +314,7 @@
   import HelmFileList from './helm-file-list.vue';
   import Variables from './variables.vue';
 
-  import type {
-    AppConfigFileOutputObj,
-    ArrgResultItemOutputObj,
-    GetAppConfigFileDetailsOutput,
-    ValidateArrgValuesYAMLOutputObj,
-  } from '~/@types/v1/app-config-files';
+  import type { DefDetailObj } from '~/@types/v1/app-config-file-defs';
   import type { ChartVersionOutputObj } from '~/@types/v1/helm-charts';
   import type { IMonacoEditorErrorMarkerItem } from '~/common/util';
 
@@ -335,13 +326,13 @@
   }
 
   interface FileDetailChangeEvent {
-    fileDetail: GetAppConfigFileDetailsOutput | null;
-    fileInfo: AppConfigFileOutputObj;
+    fileDetail: DefDetailObj | null;
+    fileInfo: DefDetailObj;
   }
 
   interface IEmit {
     (e: 'validate-change', isValidate: boolean): void;
-    (e: 'current-file-change', fileInfo: AppConfigFileOutputObj | null): void;
+    (e: 'current-file-change', fileInfo: DefDetailObj | null): void;
   }
 
   const props = defineProps({
@@ -359,7 +350,6 @@
   const { t } = useI18n();
 
   const isLoading = ref<boolean>(false);
-  const errorStatusRef = ref<InstanceType<typeof HelmErrorStatus>>();
   const editorLayoutRef = ref<InstanceType<typeof ResizeLayout> | null>(null);
   const helmFileListRef = ref<InstanceType<typeof HelmFileList> | null>(null);
   const showType = ref<'completeValues' | 'history' | 'values' | 'variables'>();
@@ -373,7 +363,7 @@
 
   // 覆盖层 Popover
   const overlayPopoverData = computed(() => {
-    const baseFile = fileList.value.find(file => file.id === curFileInfo.value?.baseAppConfigFileID);
+    const baseFile = fileList.value.find(file => file.fileId === curFileInfo.value?.baseAppConfigFileId);
     return [
       {
         label: t('基础 values'),
@@ -480,46 +470,52 @@
     return overrideValues.value !== originalOverrideValues.value;
   });
 
-  // 点击校验
-  const validateData = ref<ArrgResultItemOutputObj[]>([]);
-
   // yaml校验
   const yamlErrorLines = ref<IMonacoEditorErrorMarkerItem[]>([]);
   const isValidate = computed(() => !yamlErrorLines.value?.length);
   // 清空校验异常信息
   function clearValidationMessage() {
-    validateData.value = [];
     yamlErrorLines.value = [];
-  }
-
-  function getValue() {
-    return overrideValues.value;
   }
 
   function handleYamlError(data: IMonacoEditorErrorMarkerItem[]) {
     yamlErrorLines.value = data;
   }
 
-  // 滚动到异常信息组件
-  function scrollErrorView() {
-    nextTick(() => {
-      if (!!validateData.value?.length || !!yamlErrorLines.value.length) {
-        errorStatusRef.value?.$el?.scrollIntoView();
-      }
-    });
-  }
-
   // 文件列表
-  const fileList = ref<AppConfigFileOutputObj[]>([]);
+  const fileList = ref<DefDetailObj[]>([]);
   // 文件信息
-  const curFileInfo = ref<AppConfigFileOutputObj | null>(null);
-  const curFileDetail = ref({} as GetAppConfigFileDetailsOutput | null);
+  const curFileInfo = ref<DefDetailObj | null>(null);
+  const curFileDetail = ref<DefDetailObj | null>(null);
 
   /** 从 fileList 实时获取当前文件最新数据（保证 currentVersion 等字段始终最新，用于版本列表等需要乐观锁的场景） */
   const latestFileInfo = computed(() => {
     if (!curFileInfo.value?.id) return null;
     return fileList.value.find(file => file.id === curFileInfo.value?.id) ?? null;
   });
+
+  function getEditableValues(file: DefDetailObj | null) {
+    const field = file?.editableContentField;
+    return field === 'content' || field === 'overlayContent' ? (file?.[field] ?? '') : '';
+  }
+
+  const saveBase = computed(() => {
+    const file = curFileDetail.value;
+    if (!file?.id || isLoading.value || isReadonlyFile.value) return null;
+    return {
+      // 列表可以独立刷新，保存基准版本必须和编辑器加载的原文来自同一详情。
+      currentVersion: file.currentVersion ?? 0,
+      fileName: file.name ?? '',
+      id: file.id,
+      lang: 'yaml',
+      originalContent: getEditableValues(file),
+    };
+  });
+  const isSaveReady = computed(() => saveBase.value !== null);
+
+  function getSavePreview() {
+    return saveBase.value && { ...saveBase.value, content: overrideValues.value };
+  }
 
   function handleFileDetailChange(data: FileDetailChangeEvent) {
     curFileInfo.value = data.fileInfo;
@@ -528,7 +524,7 @@
     clearValidationMessage();
 
     if (showType.value === 'completeValues') {
-      if (data.fileInfo?.type === 'overlay') {
+      if (data.fileInfo?.fileType === 'overlay') {
         getCompleteValues();
       } else {
         showType.value = undefined;
@@ -540,10 +536,11 @@
   }
 
   // 文件列表变化
-  function handleFileListChange(list: AppConfigFileOutputObj[]) {
+  function handleFileListChange(list: DefDetailObj[]) {
     fileList.value = list;
     if (!list.length) {
       curFileInfo.value = null;
+      curFileDetail.value = null;
       overrideValues.value = '';
       originalOverrideValues.value = '';
     }
@@ -553,19 +550,8 @@
   }
 
   // 更新 values 内容
-  function updateEditorContent(fileDetail: GetAppConfigFileDetailsOutput | null) {
-    overrideValues.value = '';
-    if (fileDetail) {
-      const { editableContentField, content, overlayContent } = fileDetail;
-      switch (editableContentField) {
-        case 'content':
-          overrideValues.value = content || '';
-          break;
-        case 'overlayContent':
-          overrideValues.value = overlayContent || '';
-          break;
-      }
-    }
+  function updateEditorContent(fileDetail: DefDetailObj | null) {
+    overrideValues.value = getEditableValues(fileDetail);
     originalOverrideValues.value = overrideValues.value;
   }
 
@@ -579,8 +565,8 @@
     try {
       const res = await ApiServerService.PreviewOverlayMerge({
         appID: appDetailStore.appID,
-        id: curFileInfo.value?.baseAppConfigFileID || '',
-        overlayContent: curFileInfo.value?.bscpConfig ? '' : overrideValues.value,
+        id: curFileInfo.value?.baseAppConfigFileId || '',
+        overlayContent: overrideValues.value,
       });
       if (res) {
         completeValues.value = res;
@@ -630,9 +616,8 @@
   }
 
   /** 版本回滚成功回调，刷新当前文件内容 */
-  function handleVersionRollback() {
-    helmFileListRef.value?.fetchFileList();
-    helmFileListRef.value?.refetchCurrentFile();
+  async function handleVersionRollback() {
+    await refreshFileList();
   }
 
   watch(
@@ -666,27 +651,23 @@
     handleHideAside();
   });
 
-  // 保存成功，重置状态
-  function markAsSaved() {
-    originalOverrideValues.value = overrideValues.value;
+  // 保存成功后保留已提交的内容，等详情刷新再允许编辑。
+  function markAsSaved(content: string) {
+    originalOverrideValues.value = content;
+    overrideValues.value = content;
+    curFileDetail.value = null;
   }
 
   /** 刷新文件列表（供外部调用，如保存后） */
-  function refreshFileList() {
-    return helmFileListRef.value?.fetchFileList();
-  }
-
-  function updateValidationData(data: ValidateArrgValuesYAMLOutputObj) {
-    validateData.value = (Object.keys(data) as Array<keyof typeof data>)
-      .map(key => data[key])
-      .filter((item): item is ArrgResultItemOutputObj => !!item?.skippedReason);
-    scrollErrorView();
+  async function refreshFileList({ afterSave = false } = {}) {
+    await helmFileListRef.value?.fetchFileList(afterSave ? { interceptorErr: false } : undefined);
+    await helmFileListRef.value?.refetchCurrentFile({ preserveContent: afterSave });
   }
 
   defineExpose({
-    getValue,
+    getSavePreview,
+    isSaveReady,
     markAsSaved,
-    updateValidationData,
     refreshFileList,
   });
 </script>
@@ -694,7 +675,8 @@
   :deep(.multi-values-tag-popover) {
     padding: 8px !important;
   }
+
   :deep(.bk-resize-layout-aside) {
-    border: 0px;
+    border: 0;
   }
 </style>

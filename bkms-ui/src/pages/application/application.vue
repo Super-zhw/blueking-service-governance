@@ -17,7 +17,7 @@
 -->
 
 <template>
-  <main class="flex flex-col h-full w-full relative overflow-hidden bg-[#F5F7FA] px-[24px] py-[16px]">
+  <main class="flex flex-col h-full w-full relative overflow-hidden bkms-bg-page px-[24px] py-[16px]">
     <Skeleton
       :loading="isLoading"
       theme="gray"
@@ -53,10 +53,10 @@
           </div>
         </template>
         <template #right>
-          <div class="flex items-center gap-[12px] justify-end">
+          <div class="flex items-center gap-[8px] justify-end">
             <SearchSelect
               v-model="searchValue"
-              class="w-[520px] bg-[#fff] relative z-[100]"
+              class="w-[520px] bkms-bg-card relative z-[100]"
               :data="appSearchData"
               :placeholder="
                 createPlaceholder({
@@ -69,28 +69,11 @@
             >
             </SearchSelect>
             <!-- 排序 -->
-            <div class="flex items-center">
-              <Select
-                v-model="curSortOption"
-                class="w-[136px] bg-[#fff]"
-                :clearable="false"
-              >
-                <Select.Option
-                  v-for="(item, index) in sortOptions"
-                  :id="item.value"
-                  :key="index"
-                  :name="item.label"
-                />
-              </Select>
-              <Button
-                :key="`${curSortOption}-${sortOrder}`"
-                v-bk-tooltips="sortTip"
-                class="!min-w-[32px] !px-[8px] !ml-[-1px] text-[#3A84FF]"
-                @click="toggleSortOrder"
-              >
-                <i :class="['bkms-icon', sortOrder === 'asc' ? 'bkms-icon-shengxu' : 'bkms-icon-jiangxu']" />
-              </Button>
-            </div>
+            <SortDropdown
+              v-model="curSortOption"
+              v-model:order="sortOrder"
+              :options="sortOptions"
+            />
             <Radio.Group
               v-model="appTableMode"
               type="capsule"
@@ -125,6 +108,8 @@
             isHover: true,
             isCurrent: true,
           }"
+          :settings="settings"
+          :show-settings="true"
           @cell-click="({ row }) => handleShowAppDetail(row)"
           @filter-change="handleFilterChange"
           @page-limit-change="
@@ -133,6 +118,7 @@
             }
           "
           @page-value-change="updateCurrent"
+          @setting-change="handleSettingChange"
         >
           <template #empty>
             <TableException
@@ -158,6 +144,7 @@
           <TableColumn
             field="kind"
             :filters="kindFilterOptions"
+            :label="$t('应用类型')"
             show-overflow="tooltip"
           >
             <template #header>
@@ -172,6 +159,8 @@
               <TypeIcon
                 class="w-[100px]"
                 classes="min-w-[40px] inline-block"
+                :framework="row.framework"
+                :language="row.language"
                 :show-label="false"
                 :type="row?.type"
               />
@@ -180,6 +169,7 @@
           <TableColumn
             field="language"
             :filters="languageFilterOptions"
+            :label="$t('语言')"
             show-overflow="tooltip"
           >
             <template #header>
@@ -197,6 +187,7 @@
           <TableColumn
             field="deployedEnvs"
             :filters="deployedEnvsFilterOptions"
+            :label="$t('已部署环境')"
             min-width="200"
           >
             <template #header>
@@ -236,7 +227,7 @@
                           :size="14"
                         />
                         <span>{{ item.displayName || item.name }}</span>
-                        <span class="text-[#979BA5]">
+                        <span class="bkms-text-secondary">
                           （{{ getDeployStatusInfo(row.type as AppType, item.deployStatus || '').text }}）
                         </span>
                       </div>
@@ -248,12 +239,42 @@
             </template>
           </TableColumn>
           <TableColumn
+            field="lastOperator"
+            :label="$t('最近操作人')"
+            min-width="120"
+            show-overflow="tooltip"
+          >
+            <template #default="{ row }: { row: AppInfoOutputObj }">
+              <UserDisplay :value="row?.lastOperator" />
+            </template>
+          </TableColumn>
+          <TableColumn
+            field="lastOperatedAt"
+            :label="$t('最近操作时间')"
+            min-width="160"
+            show-overflow="tooltip"
+          >
+            <template #default="{ row }: { row: AppInfoOutputObj }">
+              {{ row?.lastOperatedAt ? formatDateString(row.lastOperatedAt) : '--' }}
+            </template>
+          </TableColumn>
+          <TableColumn
             field="creator"
             :label="$t('创建者')"
             show-overflow="tooltip"
           >
             <template #default="{ row }: { row: AppInfoOutputObj }">
-              {{ row?.creator || '--' }}
+              <UserDisplay :value="row?.creator" />
+            </template>
+          </TableColumn>
+          <TableColumn
+            field="createdAt"
+            :label="$t('创建时间')"
+            min-width="160"
+            show-overflow="tooltip"
+          >
+            <template #default="{ row }: { row: AppInfoOutputObj }">
+              {{ row?.createdAt ? formatDateString(row.createdAt) : '--' }}
             </template>
           </TableColumn>
           <TableColumn
@@ -295,7 +316,7 @@
   import { computed, onBeforeMount, ref, watch } from 'vue';
 
   import { Table, TableColumn } from '@blueking/table';
-  import { Button, Popover, Radio, SearchSelect, Select, Tag } from 'bkui-vue';
+  import { Button, Popover, Radio, SearchSelect, Tag } from 'bkui-vue';
   import { Plus } from 'bkui-vue/lib/icon';
   import { useI18n } from 'vue-i18n';
   import { useRouter } from 'vue-router';
@@ -305,12 +326,16 @@
   import CustomFilter from '~/components/custom-filter.vue';
   import MoreTag from '~/components/more-tag.vue';
   import Layout from '~/components/skeleton/skeleton-layout';
+  import SortDropdown from '~/components/sort-dropdown.vue';
+  import { getAppDisplayKind, getAppDisplayLabel } from '~/composables/app-type';
   import { useDeployStatusMap } from '~/composables/use-deploy-status';
   import { useElementHeight } from '~/composables/use-element-height';
   import usePersistentStorage from '~/composables/use-persistent-storage';
   import useSearchFilter from '~/composables/use-search-filter';
   import { useSearchPlaceholder } from '~/composables/use-search-placeholder';
   import useTableEmpty from '~/composables/use-table-empty';
+  import { useTableSettings } from '~/composables/use-table-settings';
+  import useTime from '~/composables/use-time';
   import { useAppDetail } from '~/stores/app-detail';
   import { useSpaceStore } from '~/stores/space';
 
@@ -319,6 +344,7 @@
 
   import type { ISearchItem, ISearchValue } from 'bkui-vue/lib/search-select/utils';
   import type { AppDeployedEnvOutputObj, AppInfoOutputObj } from '~/@types/v1/app';
+  import type { ISortOption, SortOrder } from '~/components/sort-dropdown.vue';
   import type { AppType } from '~/composables/app-type';
 
   type AppSortField = 'createdAt' | 'lastOperatedAt' | 'name';
@@ -336,24 +362,27 @@
   const spaceStore = useSpaceStore();
   const appDetailStore = useAppDetail();
   const { getDeployStatusInfo } = useDeployStatusMap();
+  const { formatDateString } = useTime();
+
+  // 列设置：应用名称列不可隐藏，操作列无 field 天然不进面板
+  const { settings, handleSettingChange } = useTableSettings('application-list', {
+    defaultChecked: ['name', 'kind', 'language', 'deployedEnvs', 'lastOperator', 'lastOperatedAt'],
+    disabled: ['name'],
+  });
 
   const isLoading = ref(false);
   const appList = ref<AppInfoOutputObj[]>([]);
 
   const curSortOption = ref<AppSortField>('lastOperatedAt');
-  const sortOrder = ref<'asc' | 'desc'>('asc');
-  const sortOptions: { label: string; value: AppSortField }[] = [
-    { label: t('应用名称'), value: 'name' },
-    { label: t('操作时间'), value: 'lastOperatedAt' },
-    { label: t('创建时间'), value: 'createdAt' },
+  const sortOrder = ref<SortOrder>('desc');
+  const sortOptions: ISortOption<AppSortField>[] = [
+    { label: t('应用名称'), value: 'name', ascName: 'A → Z', descName: 'Z → A' },
+    { label: t('操作时间'), value: 'lastOperatedAt', ascName: t('升序'), descName: t('降序') },
+    { label: t('创建时间'), value: 'createdAt', ascName: t('升序'), descName: t('降序') },
   ];
   const appNameCollator = new Intl.Collator('zh-CN', { sensitivity: 'base' });
   const compareAppID = (left: AppInfoOutputObj, right: AppInfoOutputObj) =>
     appNameCollator.compare(left.id || '', right.id || '');
-  const sortTip = computed(() => {
-    if (curSortOption.value === 'name') return sortOrder.value === 'asc' ? 'A-Z' : 'Z-A';
-    return sortOrder.value === 'asc' ? t('最新') : t('最早');
-  });
 
   // 使用持久化分页hooks - 自动使用当前路由路径作为存储key
   const { usePagination } = usePersistentStorage();
@@ -436,7 +465,8 @@
         case 'kind':
           filteredList = filteredList.filter(
             item =>
-              (selectedValues.includes(EMPTY_FILTER_ID) && !item.type) || selectedValues.includes(item.type || ''),
+              (selectedValues.includes(EMPTY_FILTER_ID) && !getAppDisplayKind(item)) ||
+              selectedValues.includes(getAppDisplayKind(item)),
           );
           break;
         case 'language':
@@ -466,9 +496,8 @@
     const data = [...tableDataMatchSearch.value];
 
     if (field !== 'name') {
-      // 时间字段的升序交互表示最近时间优先，与时间戳的自然排序方向相反
-      const dateSortOrder = sortOrder.value === 'asc' ? 'desc' : 'asc';
-      return sortByDate(data, item => item[field], dateSortOrder, compareAppID);
+      // 时间字段：asc = 最早优先，desc = 最新优先，与 sortByDate 自然方向一致
+      return sortByDate(data, item => item[field], sortOrder.value, compareAppID);
     }
 
     const direction = sortOrder.value === 'asc' ? 1 : -1;
@@ -539,6 +568,7 @@
 
   // 构建管理
   function handleGoBuild(row: AppInfoOutputObj) {
+    appDetailStore.setNavigationApp(props.space, row);
     router.push({
       name: 'detail',
       params: {
@@ -551,6 +581,7 @@
 
   // 部署管理
   function handleGoDeploy(row: AppInfoOutputObj) {
+    appDetailStore.setNavigationApp(props.space, row);
     router.push({
       name: 'detail',
       params: {
@@ -575,8 +606,9 @@
     let hasEmptyEnvs = false;
 
     for (const item of data) {
-      if (item.type) {
-        kindSet.set(item.type, item.type);
+      const kind = getAppDisplayKind(item);
+      if (kind) {
+        kindSet.set(kind, t(getAppDisplayLabel(kind)));
       } else {
         hasEmptyKind = true;
       }
@@ -612,7 +644,7 @@
   }
   // 应用详情
   function handleShowAppDetail(row: AppInfoOutputObj) {
-    appDetailStore.updateAppID(row.id || '');
+    appDetailStore.setNavigationApp(props.space, row);
     router.push({
       name: 'detail',
       params: {
@@ -621,10 +653,6 @@
         type: row?.type || '',
       },
     });
-  }
-
-  function toggleSortOrder() {
-    sortOrder.value = sortOrder.value === 'asc' ? 'desc' : 'asc';
   }
 
   watch(searchValue, () => {

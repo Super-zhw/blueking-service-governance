@@ -31,7 +31,7 @@
           class="mx-[12px]"
           direction="vertical"
         />
-        <div class="flex items-center text-[#979BA5] text-[14px] leading-[24px]">
+        <div class="flex items-center bkms-text-secondary text-[14px] leading-[24px]">
           <span class="mr-[30px]">{{ $t('已选 {0} 个实例', [instanceIds.length]) }}</span>
           <span
             v-if="envDisplayName"
@@ -43,7 +43,10 @@
       </div>
     </template>
     <template #default>
-      <ManagementCommand :data="instanceIds" />
+      <ManagementCommand
+        :data="instanceIds"
+        :env-name="envName"
+      />
     </template>
   </Sideslider>
 </template>
@@ -56,6 +59,7 @@
 
   defineProps<{
     envDisplayName?: string;
+    envName: string;
     instanceIds: string[];
   }>();
 

@@ -44,7 +44,7 @@
         >
           <Input
             v-model="formData.name"
-            :placeholder="rules.name[0].message"
+            :placeholder="rules.name[1].message"
           />
         </Form.FormItem>
         <Form.FormItem
@@ -80,7 +80,7 @@
             </Select.Option>
           </Select>
         </Form.FormItem>
-        <div class="mb-[16px] font-700 text-[14px] text-[#313238]">
+        <div class="mb-[16px] font-700 text-[14px] bkms-text-title">
           {{ `APM ${$t('配置')}` }}
         </div>
         <Radio.Group
@@ -90,21 +90,21 @@
           <div
             v-for="item in apmModeOptions"
             :key="item.value"
-            class="apm-radio-card cursor-pointer rounded-[2px] border border-solid border-[#dcdee5] px-[16px] py-[12px] transition-all duration-300"
+            class="apm-radio-card cursor-pointer rounded-bkms-control border border-solid bkms-line-default px-[16px] py-[12px] transition-all duration-300"
             :class="{ 'is-active': apmMode === item.value }"
             @click="apmMode = item.value"
           >
             <Radio :label="item.value">
               <div class="ml-[8px]">
-                <div class="font-700 text-[14px] text-[#4D4F56]">{{ item.title }}</div>
-                <div class="mt-[4px] text-[12px] text-[#979BA5]">{{ item.desc }}</div>
+                <div class="font-700 text-[14px] bkms-text-body">{{ item.title }}</div>
+                <div class="mt-[4px] text-[12px] bkms-text-secondary">{{ item.desc }}</div>
               </div>
             </Radio>
           </div>
         </Radio.Group>
         <div
           v-if="apmMode === 'bindExist'"
-          class="bg-[#F5F7FA] px-[16px] py-[12px] mt-[24px]"
+          class="bkms-bg-page rounded-bkms-card px-[16px] py-[12px] mt-[24px]"
         >
           <Form.FormItem
             class="mb-[0]"
@@ -210,7 +210,6 @@
   import { BKMS_REGEX } from '~/common/const';
   import useClusterSelector from '~/components/cluster-selector/use-cluster-selector';
   import { envTypeMap } from '~/composables/use-env-manager';
-  import { useErrorHandler } from '~/composables/use-error-handler';
   import useLeaveConfirm from '~/composables/use-leave-confirm';
   import { useSpaceStore } from '~/stores/space';
 
@@ -286,8 +285,13 @@
   const rules = ref({
     name: [
       {
+        validator: () => !(formData.value.name || '').endsWith('-'),
+        message: t('不能以中划线结尾'),
+        trigger: 'blur',
+      },
+      {
         validator: () => BKMS_REGEX.envNameRegex.test(formData.value.name || ''),
-        message: t('请输入 1-20 个字符小写字母、数字、中划线，以小写字母开头，提交后不可修改'),
+        message: t('请输入 1-20 个字符的小写字母、数字、中划线，以小写字母开头，提交后不可修改'),
         trigger: 'blur',
       },
     ],
@@ -349,9 +353,6 @@
         isShow.value = false;
         emit('confirm');
       });
-    } catch (err: unknown) {
-      const { handleError } = useErrorHandler();
-      handleError((err as { error: { code?: string; message?: string } }).error);
     } finally {
       isLoading.value = false;
     }
@@ -479,12 +480,12 @@
 
   .apm-radio-card {
     &:hover {
-      border-color: #3a84ff;
+      border-color: var(--bkms-line-active);
     }
 
     &.is-active {
-      border-color: #3a84ff;
-      background: #f5f7fa;
+      background: var(--bkms-bg-active);
+      border-color: var(--bkms-line-active);
     }
 
     :deep(.bk-radio) {

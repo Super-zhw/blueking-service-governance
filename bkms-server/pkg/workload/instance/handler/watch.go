@@ -20,12 +20,13 @@ package handler
 
 import (
 	"context"
-	"errors"
 
 	"github.com/gin-gonic/gin"
+	"github.com/pkg/errors"
 	"k8s.io/apimachinery/pkg/labels"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris"
 	devmode "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/component/devmode"
 	k8sclient "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/kubernetes/client"
@@ -36,6 +37,9 @@ import (
 	polarisplugin "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/instance/watch/plugin/polaris"
 	publishplugin "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/instance/watch/plugin/publish"
 )
+
+// Watch 基础层通过 PodSource 读集群 Pod；断言放在组装处，避免 infras 反向依赖 workload
+var _ watch.PodSource = (*k8sclient.PodClient)(nil)
 
 // WatchAppInstances 订阅应用实例投影变更（SSE）
 // 本函数只做编排：绑定参数、鉴权取部署记录、从续传位点起推增量
@@ -97,7 +101,12 @@ func (h *Handler) WatchAppInstances(c *gin.Context) {
 	// 作用域与 List 一致：部署记录上的集群 / 命名空间 / LabelSelector
 	// 从 List 带回的 resourceVersion 起只推增量，不推首包快照
 	// 已成流后的集群中断由 Manager 推 ENDED 并收流，这里只处理未成流的失败
-	err = h.newWatchManager(record.ClusterID, app.ID, record.EnvName).Run(ctx, c.Writer, watch.RunParams{
+	clusterCfg, err := cluster.NewConfigForWorkspace(ctx, record.WorkspaceID, record.ClusterID)
+	if err != nil {
+		bkerrs.AbortInternal(c, errors.Wrap(err, "build cluster config"))
+		return
+	}
+	err = h.newWatchManager(clusterCfg, app.ID, record.EnvName).Run(ctx, c.Writer, watch.RunParams{
 		Namespace:       record.Namespace,
 		LabelSelector:   labels.SelectorFromSet(record.LabelSelector).String(),
 		ResourceVersion: queryInput.ResourceVersion,
@@ -107,32 +116,30 @@ func (h *Handler) WatchAppInstances(c *gin.Context) {
 		// 位点过期必须与其他集群故障分开：前端据此重新 List，而不是当 500 重试旧位点
 		if errors.Is(err, watch.ErrResourceVersionGone) {
 			bkerrs.AbortWithErr(c, bkerrs.Wrap(
-				err, bkerrs.ErrCodeAborted, "resourceVersion expired, re-list required",
+				err,
+				bkerrs.ErrCodeAborted,
+				i18n.Msg("resourceVersion has expired, list instances again"),
 			))
 			return
 		}
 
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "watch app instances"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "watch app instances"))
 	}
 }
 
 // newWatchManager 绑定目标集群的 Pod Watch，并把附属数据插件（北极星、开发模式发布状态）注册进去
 // 插件注册只发生在这里：Watch 基础层不认识具体附属数据源，附属数据一律走插件层
 // 插件拉取失败由 Runner 跳过本轮，不推事件也不拆流
-func (h *Handler) newWatchManager(clusterID, appID, envName string) *watch.Manager {
+func (h *Handler) newWatchManager(clusterCfg *cluster.Config, appID, envName string) *watch.Manager {
 	return watch.NewManager(
-		k8sclient.NewPodClient(cluster.NewConfig(clusterID)),
+		k8sclient.NewPodClient(clusterCfg),
 		polarisplugin.New(func(ctx context.Context) ([]*polaris.PolarisServiceInstances, error) {
-			mgr := polaris.NewPolarisPlatformManager(
-				h.registry.DepSvcStore,
-				h.registry.DepSvcInstStore,
-				h.registry.PolarisConfigStore,
-			)
+			mgr := polaris.NewPolarisPlatformManager(h.registry.DB)
 			return mgr.ListPolarisServiceInstances(ctx, appID, envName)
 		}),
 		publishplugin.New(
 			func(ctx context.Context, instanceIDs []string) (map[string]*devmode.PublishRecord, error) {
-				return h.registry.PublishRecordStore.ListLatestByInstance(ctx, appID, envName, instanceIDs)
+				return devmode.ListLatestByInstance(ctx, h.registry.DB, appID, envName, instanceIDs)
 			},
 		),
 	)

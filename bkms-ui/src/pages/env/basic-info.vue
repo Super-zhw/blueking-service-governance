@@ -18,117 +18,202 @@
 
 <template>
   <Skeleton
-    class="bg-[#fff]"
+    :full-height="false"
     :loading="isLoading"
+    theme="gray"
   >
     <template #loading>
-      <Layout.shape
-        :height="28"
-        width="100%"
-      />
-      <Layout.formItem
-        class="mt-[12px] ml-[50px]"
-        :item-height="18"
-        :label-height="18"
-      />
-      <Layout.formItem
-        class="mt-[12px] ml-[50px]"
-        :item-height="18"
-        :label-height="18"
-      />
-      <Layout.formItem
-        class="mt-[12px] ml-[50px]"
-        :item-height="18"
-        :label-height="18"
-      />
-      <Layout.formItem
-        class="mt-[12px] ml-[50px]"
-        :item-height="18"
-        :label-height="18"
-      />
-      <Layout.formItem
-        class="mt-[12px] ml-[50px]"
-        :item-height="18"
-        :label-height="18"
-      />
-      <Layout.shape
-        class="mt-[24px]"
-        :height="28"
-        width="100%"
-      />
-      <div class="flex mt-[12px]">
-        <Layout.shape
-          class="!block"
-          :height="136"
-          :width="240"
-        />
-        <div>
-          <Layout.formItem
-            class="ml-[30px]"
-            :item-height="18"
-            :label-height="18"
+      <div class="flex flex-col gap-[16px]">
+        <!-- 环境概览 -->
+        <div
+          class="flex items-start p-[24px] bkms-bg-card rounded-bkms-card shadow-[0_2px_4px_0_var(--bkms-shadow-card)]"
+        >
+          <Layout.shape
+            :height="72"
+            :width="72"
           />
-          <Layout.formItem
-            class="mt-[12px] ml-[30px]"
-            :item-height="18"
-            :label-height="18"
+          <div class="flex-1 min-w-0 ml-[20px]">
+            <div class="flex items-center min-h-[24px]">
+              <Layout.shape
+                :height="20"
+                :width="176"
+              />
+              <Layout.shape
+                class="ml-[8px]"
+                :height="22"
+                :width="48"
+              />
+              <Layout.shape
+                class="ml-auto"
+                :height="20"
+                :width="52"
+              />
+            </div>
+            <div class="flex flex-wrap gap-x-[40px] gap-y-[12px] mt-[16px]">
+              <Layout.formItem
+                :item-height="22"
+                :item-width="112"
+                :label-height="22"
+                :label-width="72"
+              />
+              <Layout.formItem
+                :item-height="22"
+                :item-width="96"
+                :label-height="22"
+                :label-width="72"
+              />
+              <Layout.formItem
+                :item-height="22"
+                :item-width="160"
+                :label-height="22"
+                :label-width="72"
+              />
+            </div>
+          </div>
+        </div>
+
+        <!-- 集群资源 -->
+        <div class="overflow-hidden rounded-bkms-card shadow-[0_2px_4px_0_var(--bkms-shadow-card)]">
+          <div class="h-[32px] bg-bkms-neutral-6"></div>
+          <div class="overflow-x-auto p-[24px] bkms-bg-card">
+            <div class="flex min-w-max items-center gap-[40px]">
+              <div class="flex shrink-0 items-center gap-[40px]">
+                <Layout.formItem
+                  :item-height="22"
+                  :item-width="120"
+                  :label-height="22"
+                  :label-width="60"
+                />
+                <Layout.formItem
+                  :item-height="22"
+                  :item-width="148"
+                  :label-height="22"
+                  :label-width="36"
+                />
+                <Layout.formItem
+                  :item-height="22"
+                  :item-width="128"
+                  :label-height="22"
+                  :label-width="60"
+                />
+              </div>
+              <div
+                v-if="featuresStore.enableKubeInsight"
+                class="ml-auto flex shrink-0 items-center gap-[16px]"
+              >
+                <Layout.shape
+                  :height="16"
+                  :width="80"
+                />
+                <Layout.shape
+                  :height="16"
+                  :width="144"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 集群组件 -->
+        <div class="overflow-hidden rounded-bkms-card shadow-[0_2px_4px_0_var(--bkms-shadow-card)]">
+          <div class="h-[32px] bg-bkms-neutral-6"></div>
+          <div class="min-h-[200px] p-[16px] bkms-bg-card">
+            <Layout.shape
+              v-for="index in 3"
+              :key="index"
+              class="!block"
+              :class="{ 'mt-[8px]': index > 1 }"
+              :height="38"
+              width="80%"
+            />
+          </div>
+        </div>
+
+        <div class="flex items-center gap-[12px] mt-[8px]">
+          <Layout.shape
+            :height="32"
+            :width="100"
           />
-          <Layout.formItem
-            class="mt-[12px] ml-[30px]"
-            :item-height="18"
-            :label-height="18"
+          <Layout.shape
+            :height="22"
+            :width="300"
           />
         </div>
       </div>
     </template>
-    <!-- 基础信息 -->
-    <BkmsContent
-      collapsible
-      :editing="isBasicInfoEditing"
-      :show-edit-icon="!isBasicInfoEditing"
-      :title="$t('基本信息')"
-      @edit="handleBasicInfoEdit"
-    >
-      <div class="mt-[16px] text-[12px]">
+    <div class="flex flex-col gap-[16px]">
+      <!-- 环境概览 -->
+      <div class="bkms-bg-card shadow-[0_2px_4px_0_var(--bkms-shadow-card)] rounded-bkms-card">
         <template v-if="!isBasicInfoEditing">
-          <DetailItem
-            class="items-center"
-            :label="$t('环境名称')"
-            :label-width="160"
-            :value="envData?.name"
-          >
-          </DetailItem>
-          <DetailItem
-            class="items-center"
-            :label="$t('环境展示名')"
-            :label-width="160"
-            :value="envData?.displayName"
-          >
-          </DetailItem>
-          <DetailItem
-            class="items-center"
-            :label="$t('环境分类')"
-            :label-width="160"
-            :value="selectedEnvName"
-          >
-          </DetailItem>
-          <DetailItem
-            class="items-center"
-            :label="$t('创建人')"
-            :label-width="160"
-            :value="envData.creator"
-          >
-          </DetailItem>
-          <DetailItem
-            class="items-center"
-            :label="$t('创建时间')"
-            :label-width="160"
-            :value="formatTimeByTimezone(envData?.createdAt?.toString() || '')"
-          >
-          </DetailItem>
+          <div class="flex items-start p-[24px]">
+            <div
+              class="relative flex shrink-0 items-center justify-center w-[72px] h-[72px] text-[32px] font-bold bkms-text-inverse rounded-bkms-base"
+              :style="{ backgroundColor: envAvatarColor }"
+            >
+              {{ envInitial }}
+            </div>
+            <div class="min-w-0 flex-1 ml-[20px]">
+              <div class="flex items-center min-h-[24px]">
+                <span class="text-[16px] leading-[24px] font-bold bkms-text-title truncate">
+                  {{ envData?.displayName || envData?.name || '--' }}
+                </span>
+                <Tag
+                  v-if="selectedEnvName"
+                  class="ml-[8px] shrink-0"
+                  :class="envTypeTagClassMap[envData?.type || '']"
+                >
+                  {{ selectedEnvName }}
+                </Tag>
+                <Button
+                  class="ml-auto shrink-0"
+                  @click="handleBasicInfoEdit"
+                >
+                  {{ $t('编辑') }}
+                </Button>
+              </div>
+              <div class="flex flex-wrap items-center gap-x-[40px] gap-y-[12px] mt-[16px]">
+                <FieldItem
+                  class="!w-auto"
+                  :container-height="22"
+                  field-direction="left"
+                  :field-value="$t('环境名称')"
+                  field-width="auto"
+                  :value="envData?.name"
+                  value-color="var(--bkms-text-title)"
+                />
+                <FieldItem
+                  class="!w-auto"
+                  :container-height="22"
+                  field-direction="left"
+                  :field-value="$t('创建人')"
+                  field-width="auto"
+                >
+                  <template #value>
+                    <OverflowTitle
+                      class="max-w-[220px] text-[12px] bkms-text-title"
+                      type="tips"
+                    >
+                      <UserDisplay :value="envData.creator" />
+                    </OverflowTitle>
+                  </template>
+                </FieldItem>
+                <FieldItem
+                  class="!w-auto"
+                  :container-height="22"
+                  field-direction="left"
+                  :field-value="$t('创建时间')"
+                  field-width="auto"
+                  :value="formatTimeByTimezone(envData?.createdAt?.toString() || '')"
+                  value-color="var(--bkms-text-title)"
+                />
+              </div>
+            </div>
+          </div>
         </template>
-        <!-- 编辑态 -->
-        <div v-else>
+        <div
+          v-else
+          class="p-[24px]"
+        >
           <Form
             ref="basicInfoFormRef"
             :model="formData"
@@ -179,20 +264,17 @@
                 ></Select.Option>
               </Select>
             </Form.FormItem>
-            <Form.FormItem
-              :label="$t('创建人')"
-              property="creator"
-            >
-              <Input
-                v-model.trim="envData.creator"
-                class="w-[400px]"
-                readonly
-              />
+            <Form.FormItem :label="$t('创建人')">
+              <div class="flex items-center h-[32px] w-[400px] px-[8px] border border-bkms-navy-5 rounded-bkms-base">
+                <OverflowTitle type="tips">
+                  <UserDisplay
+                    empty-text=""
+                    :value="envData.creator"
+                  />
+                </OverflowTitle>
+              </div>
             </Form.FormItem>
-            <Form.FormItem
-              :label="$t('创建时间')"
-              property="createdAt"
-            >
+            <Form.FormItem :label="$t('创建时间')">
               <DatePicker
                 class="w-[400px]"
                 :model-value="formattedCreatedAt"
@@ -216,77 +298,99 @@
           </Form>
         </div>
       </div>
-    </BkmsContent>
-    <!-- 集群资源 -->
-    <BkmsContent
-      class="mt-[24px]"
-      collapsible
-      :editing="clusterResources.isEdit"
-      :show-edit-icon="!clusterResources.isEdit"
-      :title="$t('集群资源')"
-      @edit="handleClusterResourcesEdit"
-    >
-      <div class="mt-[16px] text-[12px] flex">
+
+      <!-- 集群资源 -->
+      <BkmsContent
+        class="info-title shadow-[0_2px_4px_0_var(--bkms-shadow-card)]"
+        collapsible
+        :editing="clusterResources.isEdit"
+        :show-edit-icon="!clusterResources.isEdit"
+        :title="$t('集群资源')"
+        @edit="handleClusterResourcesEdit"
+      >
         <div
           v-show="!clusterResources.isEdit"
-          v-bkloading="{
-            loading: clusterScoreLoading || isLoading,
-            opacity: 1,
-            size: 'small',
-          }"
+          class="overflow-x-auto p-[24px] bkms-bg-card"
         >
-          <div class="p-[12px] bg-[#FAFBFD] w-[240px] flex flex-col items-center">
-            <ClusterHealthScore
-              :count="{
-                RISK: clusterScore?.RISK,
-                WARN: clusterScore?.WARN,
-              }"
-              :radius="40"
-              :value-size="18"
-            />
-          </div>
-          <div class="w-full bg-[#F0F5FF] flex justify-center items-center h-[32px]">
-            <Button
-              v-bk-tooltips="{
-                content: curDisabledClusterTips,
-                placement: 'bottom',
-                disabled: clusterScore,
-              }"
-              :disabled="clusterScore === null"
-              text
-              theme="primary"
-              @click="$router.push({ name: 'clusterHealthDiagnosis', params: { envId: env } })"
+          <div class="flex min-w-max items-center gap-[40px]">
+            <div class="flex shrink-0 items-center gap-[40px]">
+              <FieldItem
+                class="!w-auto shrink-0"
+                :container-height="22"
+                field-direction="left"
+                :field-value="$t('容器项目')"
+                field-width="auto"
+                :value="envData?.cluster?.projectCode"
+                value-color="var(--bkms-text-title)"
+                :value-max-width="220"
+              />
+              <FieldItem
+                class="!w-auto shrink-0"
+                :container-height="22"
+                field-direction="left"
+                :field-value="$t('集群')"
+                field-width="auto"
+                :value="envData?.cluster?.clusterID"
+                value-color="var(--bkms-text-title)"
+                :value-max-width="220"
+              />
+              <FieldItem
+                class="!w-auto shrink-0"
+                :container-height="22"
+                field-direction="left"
+                :field-value="$t('命名空间')"
+                field-width="auto"
+                :value="envData?.cluster?.namespace"
+                value-color="var(--bkms-text-title)"
+                :value-max-width="220"
+              />
+            </div>
+            <div
+              v-if="featuresStore.enableKubeInsight && (clusterHealthLoading || clusterHealthCounts)"
+              :aria-busy="clusterHealthLoading"
+              :aria-label="$t('集群诊断')"
+              class="ml-auto flex shrink-0 items-center gap-[16px] whitespace-nowrap text-[12px]"
+              role="status"
             >
-              {{ $t('集群诊断') }}
-              <i class="bkms-icon bkms-icon-arrows-right text-[24px]"></i>
-            </Button>
+              <Layout.shape
+                v-if="clusterHealthLoading"
+                :height="16"
+                :width="208"
+              />
+              <template v-else-if="clusterHealthCounts">
+                <span class="bkms-text-secondary">{{ $t('集群诊断') }}</span>
+                <template v-if="hasClusterAlerts">
+                  <span class="inline-flex items-center gap-[6px] text-bkms-danger-2">
+                    <span class="w-[6px] h-[6px] rounded-bkms-full bg-bkms-danger-2"></span>
+                    {{ $t('致命') }} {{ clusterHealthCounts.RISK }}
+                  </span>
+                  <span class="inline-flex items-center gap-[6px] text-bkms-warning-2">
+                    <span class="w-[6px] h-[6px] rounded-bkms-full bg-bkms-warning-2"></span>
+                    {{ $t('预警') }} {{ clusterHealthCounts.WARN }}
+                  </span>
+                </template>
+                <span
+                  v-else
+                  class="inline-flex items-center gap-[6px] text-bkms-success-2"
+                >
+                  <span class="w-[6px] h-[6px] rounded-bkms-full bg-bkms-success-2"></span>
+                  {{ $t('未发现异常') }}
+                </span>
+                <Button
+                  text
+                  theme="primary"
+                  @click="router.push({ name: 'clusterHealthDiagnosis', params: { envId, space: workspaceId } })"
+                >
+                  {{ hasClusterAlerts ? $t('查看详情') : $t('查看报告') }}
+                </Button>
+              </template>
+            </div>
           </div>
         </div>
-        <div v-if="!clusterResources.isEdit">
-          <DetailItem
-            class="items-center"
-            :label="$t('容器项目')"
-            :label-width="80"
-            :value="envData?.cluster?.projectCode || '--'"
-          >
-          </DetailItem>
-          <DetailItem
-            class="items-center"
-            :label="$t('集群')"
-            :label-width="80"
-            :value="envData?.cluster?.clusterID || '--'"
-          >
-          </DetailItem>
-          <DetailItem
-            class="items-center"
-            :label="$t('命名空间')"
-            :label-width="80"
-            :value="envData?.cluster?.namespace || '--'"
-          >
-          </DetailItem>
-        </div>
-        <!-- 编辑态 -->
-        <div v-else>
+        <div
+          v-if="clusterResources.isEdit"
+          class="p-[24px] bkms-bg-card"
+        >
           <Form
             ref="clusterResourcesFormRef"
             :model="formData"
@@ -315,7 +419,7 @@
                 :project-code="formData.cluster?.projectCode"
                 :value="formData.cluster?.clusterID || ''"
                 @update:cluster-type="val => (selectedClusterType = val)"
-                @update:value="val => (formData.cluster!.clusterID = val)"
+                @update:value="handleClusterIDChange"
               />
             </Form.FormItem>
             <Form.FormItem
@@ -323,7 +427,6 @@
               property="cluster.namespace"
               required
             >
-              <!-- projectID 容器项目ID -->
               <NamespaceSelector
                 class="flex-1 w-[400px]"
                 :cluster-id="formData.cluster?.clusterID || ''"
@@ -347,61 +450,99 @@
             </Form.FormItem>
           </Form>
         </div>
+      </BkmsContent>
+
+      <!-- 集群组件 -->
+      <BkmsContent
+        class="info-title shadow-[0_2px_4px_0_var(--bkms-shadow-card)]"
+        collapsible
+        :title="$t('集群组件')"
+      >
+        <div class="px-[16px] py-[16px] bkms-bg-card">
+          <ClusterComponents
+            :auto-expand-app-type="focusedAppType"
+            :env-id="envId"
+            :has-cluster-config="hasClusterConfig"
+          />
+        </div>
+      </BkmsContent>
+
+      <div class="flex items-center gap-[12px] mt-[8px]">
+        <Button
+          class="shrink-0"
+          theme="danger"
+          @click="deleteEnvActionRef?.show(envData)"
+        >
+          {{ $t('删除环境') }}
+        </Button>
+        <div class="flex items-center gap-[4px] text-[12px] min-w-0">
+          <ExclamationCircleShape class="text-[14px] text-bkms-warning-2 shrink-0" />
+          <span class="bkms-text-body">
+            {{ $t('删除环境后，所有配置、环境变量和操作记录将永久删除') }}
+          </span>
+        </div>
       </div>
-    </BkmsContent>
-    <!-- 集群组件 -->
-    <BkmsContent
-      class="mt-[24px]"
-      collapsible
-      :title="$t('集群组件')"
-    >
-      <ClusterComponents
-        :auto-expand-app-type="focusedAppType"
-        :env-id="env"
-        :has-cluster-config="hasClusterConfig"
-      />
-    </BkmsContent>
+    </div>
     <DeployedAppsWarning
       v-model:is-show="showDeployedWarning"
-      :deployed-apps="deployedApps"
+      :deployed-apps="warningDeployedApps"
       :dialog-title="$t('无法修改集群信息')"
       :tips-text="$t('该环境已部署应用，请先卸载后再修改集群信息')"
+    />
+    <DeleteEnvAction
+      ref="deleteEnvActionRef"
+      @deleted="router.push({ name: 'env', params: { space: workspaceId } })"
     />
   </Skeleton>
 </template>
 <script lang="ts" setup>
-  import { computed, ref, watch } from 'vue';
+  import { computed, onBeforeUnmount, ref, watch } from 'vue';
 
-  import { Button, DatePicker, Form, Input, Message, Select } from 'bkui-vue';
+  import { Button, DatePicker, Form, Input, Message, OverflowTitle, Select, Tag } from 'bkui-vue';
+  import { ExclamationCircleShape } from 'bkui-vue/lib/icon';
   import { cloneDeep, countBy } from 'lodash-es';
   import { useI18n } from 'vue-i18n';
-  import { useRoute } from 'vue-router';
-  import { EnvDetailOutput, UpdateEnvBasicInfoInput } from '~/@types/v1/env';
+  import { useRoute, useRouter } from 'vue-router';
+  import { EnvAppDeployStatusOutput, EnvDetailOutput, UpdateEnvBasicInfoInput } from '~/@types/v1/env';
   import { BkintegrationsKubeinsightService, EnvService } from '~/api/modules/v1';
   import { BKMS_REGEX } from '~/common/const';
   import { formatTimeByTimezone } from '~/common/util';
   import useClusterSelector from '~/components/cluster-selector/use-cluster-selector';
   import Layout from '~/components/skeleton/skeleton-layout';
-  import useEnvManager from '~/composables/use-env-manager';
-  import { useErrorHandler } from '~/composables/use-error-handler';
+  import { envTypeAvatarColorMap, envTypeTagClassMap } from '~/composables/use-env-manager';
+  import { useEnvDetailStore } from '~/stores/env-detail';
+  import { useFrontendFeaturesStore } from '~/stores/frontend-features';
   import { useSpaceStore } from '~/stores/space';
 
   import ClusterComponents from './cluster-components/cluster-components.vue';
+  import DeleteEnvAction from './components/delete-env-action.vue';
   import EnvCategoryDescription from './components/env-category-description.vue';
   import DeployedAppsWarning from './components/project-selector/deployed-apps-warning.vue';
   import ProjectSelector from './components/project-selector/project-selector.vue';
 
   const props = defineProps<{
-    env: string;
-    workspace: string;
+    env?: string;
+    workspace?: string;
   }>();
   const emits = defineEmits(['update']);
   const { t } = useI18n();
   const route = useRoute();
+  const router = useRouter();
   const spaceStore = useSpaceStore();
-  const { handleError } = useErrorHandler();
+  const featuresStore = useFrontendFeaturesStore();
+  const envDetailStore = useEnvDetailStore();
+  let disposed = false;
+  onBeforeUnmount(() => {
+    disposed = true;
+  });
+
+  const envId = computed(() => props.env || String(route.params.envId || '') || envDetailStore.currentEnv?.id || '');
+  const workspaceId = computed(
+    () => props.workspace || String(route.params.space || '') || spaceStore.currentSpace || '',
+  );
 
   const envData = ref<EnvDetailOutput>({} as EnvDetailOutput);
+  const formattedCreatedAt = computed(() => (envData.value.createdAt ? new Date(envData.value.createdAt) : ''));
   const formData = ref<EnvDetailOutput>({} as EnvDetailOutput);
   const hasClusterConfig = computed(() => !!envData.value?.cluster?.clusterID);
 
@@ -431,12 +572,10 @@
 
   // 环境中文名称
   const selectedEnvName = computed(() => envTypeList.find(item => item.id === envData.value?.type)?.name || '');
-
-  // 处理创建时间的时区转换，用于 DatePicker 显示
-  const formattedCreatedAt = computed(() => {
-    if (!envData.value?.createdAt) return '';
-    // 直接返回原始 Date 对象，DatePicker 会自动按本地时区显示
-    return new Date(envData.value.createdAt);
+  const envAvatarColor = computed(() => envTypeAvatarColorMap[envData.value?.type || ''] || 'var(--bkms-brand-2)');
+  const envInitial = computed(() => {
+    const label = envData.value?.displayName || envData.value?.name || '';
+    return label.slice(0, 1) || '-';
   });
 
   // 基础信息确认
@@ -445,9 +584,8 @@
       await basicInfoFormRef.value?.validate();
       basicInfoLoading.value = true;
       // 更新基础信息
-      await handleUpdateEnvBasicInfo();
+      if (await handleUpdateEnvBasicInfo()) isBasicInfoEditing.value = false;
       basicInfoLoading.value = false;
-      isBasicInfoEditing.value = false;
     } catch {
       basicInfoLoading.value = false;
     }
@@ -466,6 +604,9 @@
     loading: false,
   });
   const showDeployedWarning = ref(false);
+  const deleteEnvActionRef = ref<InstanceType<typeof DeleteEnvAction>>();
+  const warningDeployedApps = ref<EnvAppDeployStatusOutput[]>([]);
+  let clusterEditSequence = 0;
 
   // clusterType 不从详情取，完全来自选择器根据集群列表查出
   const selectedClusterType = ref('');
@@ -479,32 +620,45 @@
     return targetApp?.appType || appType;
   });
 
-  // 集群资源编辑
-  function handleClusterResourcesEdit() {
-    if (deployedApps.value.length > 0) {
-      showDeployedAppsWarning();
-      return;
-    }
+  function handleClusterIDChange(clusterID: string) {
+    const cluster = formData.value.cluster!;
+    if (cluster.clusterID === clusterID) return;
+    cluster.clusterID = clusterID;
+    cluster.namespace = '';
+  }
 
-    formData.value.cluster = {
-      projectCode: envData.value.cluster?.projectCode || '',
-      clusterID: envData.value.cluster?.clusterID || '',
-      clusterType: envData.value.cluster?.clusterType || '',
-      namespace: envData.value.cluster?.namespace || '',
-    };
-    selectedClusterType.value = '';
-    clusterResources.value.isEdit = true;
+  // 修改集群前重新检查已部署应用，避免使用页面加载时的旧详情放行。
+  async function handleClusterResourcesEdit() {
+    if (!envId.value) return;
+    const current = ++clusterEditSequence;
+    const requestedEnvId = envId.value;
+    // 环境或空间切换时序号会先递增，卸载时 disposed 为真，迟到响应据此丢弃。
+    const isCurrent = () => !disposed && current === clusterEditSequence;
+    showDeployedWarning.value = false;
+    try {
+      const detail = await EnvService.getEnv({ envID: requestedEnvId });
+      if (!isCurrent()) return;
+      warningDeployedApps.value = detail.appDeployStatuses || [];
+      if (warningDeployedApps.value.length) {
+        showDeployedWarning.value = true;
+        return;
+      }
+
+      formData.value.cluster = {
+        projectCode: detail.cluster?.projectCode || '',
+        clusterID: detail.cluster?.clusterID || '',
+        clusterType: detail.cluster?.clusterType || '',
+        namespace: detail.cluster?.namespace || '',
+      };
+      selectedClusterType.value = '';
+      clusterResources.value.isEdit = true;
+    } catch {
+      if (isCurrent()) Message({ message: t('获取环境详情失败，无法验证部署状态'), theme: 'error' });
+    }
   }
 
   function resetClusterResources() {
     Object.assign(clusterResources.value, { isEdit: false, loading: false });
-  }
-
-  /**
-   * 弹出已部署应用警告 Dialog（环境有已部署应用时阻止修改集群信息）
-   */
-  function showDeployedAppsWarning() {
-    showDeployedWarning.value = true;
   }
 
   const clusterResourcesFormRef = ref<InstanceType<typeof Form>>();
@@ -513,8 +667,8 @@
     try {
       await clusterResourcesFormRef.value?.validate();
       clusterResources.value.loading = true;
-      await handleUpdateEnvCluster();
-      resetClusterResources();
+      if (await handleUpdateEnvCluster()) resetClusterResources();
+      clusterResources.value.loading = false;
     } catch {
       clusterResources.value.loading = false;
     }
@@ -522,61 +676,94 @@
 
   // 获取环境详情
   const isLoading = ref<boolean>(false);
-  const { handleGetEnvDetail } = useEnvManager();
-  async function getEnvDetail(showLoading = true) {
-    if (!props.workspace || !props.env) {
+  let envDetailSequence = 0;
+  async function getEnvDetail() {
+    const sequence = ++envDetailSequence;
+    const requestedWorkspace = workspaceId.value;
+    const requestedEnvId = envId.value;
+    if (!requestedWorkspace || !requestedEnvId) {
+      isLoading.value = false;
       return;
     }
-    if (showLoading) {
-      isLoading.value = true;
+    isLoading.value = true;
+    const newData =
+      envDetailStore.currentEnv?.id === requestedEnvId
+        ? envDetailStore.currentEnv
+        : await envDetailStore.waitForCurrentEnv(requestedEnvId);
+    if (
+      disposed ||
+      sequence !== envDetailSequence ||
+      requestedWorkspace !== workspaceId.value ||
+      requestedEnvId !== envId.value
+    ) {
+      return;
     }
-    const newData = (await handleGetEnvDetail(props.env)) || ({} as EnvDetailOutput);
+    if (!newData) {
+      isLoading.value = false;
+      return;
+    }
     updateViewData(newData);
     isLoading.value = false;
 
-    if (newData.cluster?.clusterID) {
-      initCLusterHealth();
-    }
+    initCLusterHealth();
   }
 
   // 更新环境信息的通用处理函数
-  async function handleUpdate(apiCall: () => Promise<unknown>) {
+  async function handleUpdate(apiCall: () => Promise<unknown>, changes: Partial<EnvDetailOutput>) {
+    const savedEnvId = envId.value;
+    const savedWorkspace = workspaceId.value;
     const result = await apiCall()
       .then(() => true)
       .catch(() => false);
     if (result) {
+      await envDetailStore.syncSavedEnv(savedWorkspace, savedEnvId, changes);
+      if (disposed || savedEnvId !== envId.value || savedWorkspace !== workspaceId.value) return result;
+      const savedEnv = envDetailStore.currentEnv;
+      if (savedEnv?.id === savedEnvId) updateViewData(savedEnv);
       Message({
         message: t('操作成功'),
         theme: 'success',
         delay: 1500,
       });
 
-      await getEnvDetail(false);
       emits('update', envData.value);
+      initCLusterHealth();
     }
     return result;
   }
 
   // 更新环境基础信息
   async function handleUpdateEnvBasicInfo() {
-    return handleUpdate(() =>
-      EnvService.updateEnvBasicInfo({
-        envID: props.env,
-        displayName: formData.value.displayName || '',
-        type: formData.value.type as UpdateEnvBasicInfoInput['type'],
-      }),
+    const changes = {
+      displayName: formData.value.displayName || '',
+      type: formData.value.type as UpdateEnvBasicInfoInput['type'],
+    };
+    return handleUpdate(
+      () => EnvService.updateEnvBasicInfo({ envID: envId.value, ...changes }, { irrevocable: true }),
+      changes,
     );
   }
 
   // 更新环境集群资源
   async function handleUpdateEnvCluster() {
-    return handleUpdate(() =>
-      EnvService.updateEnvCluster({
-        envID: props.env,
-        clusterID: formData.value.cluster?.clusterID || '',
-        clusterType: selectedClusterType.value,
-        namespace: formData.value.cluster?.namespace || '',
-      }),
+    const cluster = {
+      ...formData.value.cluster,
+      clusterID: formData.value.cluster?.clusterID || '',
+      clusterType: selectedClusterType.value,
+      namespace: formData.value.cluster?.namespace || '',
+    };
+    return handleUpdate(
+      () =>
+        EnvService.updateEnvCluster(
+          {
+            envID: envId.value,
+            clusterID: cluster.clusterID,
+            clusterType: cluster.clusterType,
+            namespace: cluster.namespace,
+          },
+          { irrevocable: true },
+        ),
+      { cluster },
     );
   }
 
@@ -586,52 +773,51 @@
     formData.value = cloneDeep(row);
   }
 
+  // 保存期间切走再返回时，接收 Store 的最终结果，同时保留当前尚未提交的编辑内容。
+  watch(
+    () => envDetailStore.currentEnv,
+    data => {
+      if (!disposed && data?.id === envId.value) {
+        envData.value = data;
+        if (!isBasicInfoEditing.value && !clusterResources.value.isEdit) formData.value = cloneDeep(data);
+      }
+    },
+  );
+
   const projectID = ref<string>('');
-  const clusterScoreLoading = ref(false);
-  const clusterScore = ref<null | {
-    RISK?: number;
-    WARN?: number;
-  }>(null);
-  const clusterHealthTipsMap = {
-    notFount: t('集群未正确安装 kubeinsight 组件，无法查看健康诊断结果'),
-    notCluster: t('无集群资源信息'),
-  };
-  const curDisabledClusterTips = computed(() => {
-    if (clusterScore.value === null) {
-      return envData?.value?.cluster?.clusterID ? clusterHealthTipsMap.notFount : clusterHealthTipsMap.notCluster;
-    }
-    return '';
-  });
+  const clusterHealthLoading = ref(false);
+  const clusterHealthCounts = ref<null | { RISK: number; WARN: number }>(null);
+  const hasClusterAlerts = computed(
+    () => !!clusterHealthCounts.value && clusterHealthCounts.value.RISK + clusterHealthCounts.value.WARN > 0,
+  );
+  let clusterHealthSequence = 0;
 
   const { loading, clusterData, getClusterList } = useClusterSelector(projectID.value || '', 'all');
 
   async function initCLusterHealth() {
-    clusterScoreLoading.value = true;
-    try {
-      const response: Response = await BkintegrationsKubeinsightService.getLatestEnvReport(
-        { envID: props.env },
-        { interceptorErr: false, originalResponse: true, needStatus: true },
-      );
-      const res = await response.json();
-      clusterScore.value = countBy(res.data.abnormalItems, 'level');
-    } catch (err: unknown) {
-      const errorInfo = err as { error?: { message?: string }; status: number };
-      const { error, status } = errorInfo;
-      if (status !== 404) {
-        handleError(error ?? {}, 500, {
-          theme: 'error',
-          message: {
-            code: status,
-            overview: error?.message || t('请求异常'),
-            suggestion: '',
-            type: 'json',
-            details: `${JSON.stringify(error || {}, null, 2)}`,
-          },
-        });
-      }
-    } finally {
-      clusterScoreLoading.value = false;
-    }
+    resetClusterHealth();
+    if (!featuresStore.enableKubeInsight || !envId.value || !hasClusterConfig.value) return;
+    const sequence = clusterHealthSequence;
+    const requestedEnvId = envId.value;
+    const requestedWorkspace = workspaceId.value;
+    const requestedClusterId = envData.value.cluster?.clusterID;
+    const isCurrentRequest = () =>
+      !disposed &&
+      sequence === clusterHealthSequence &&
+      requestedEnvId === envId.value &&
+      requestedWorkspace === workspaceId.value &&
+      requestedClusterId === envData.value.cluster?.clusterID &&
+      featuresStore.enableKubeInsight;
+    clusterHealthLoading.value = true;
+    const report = await BkintegrationsKubeinsightService.getLatestEnvReport(
+      { envID: requestedEnvId },
+      { interceptorErr: false },
+    ).catch(() => null);
+    if (!disposed && sequence === clusterHealthSequence) clusterHealthLoading.value = false;
+    if (!isCurrentRequest() || !report) return;
+    const activeItems = (report.abnormalItems || []).filter(item => !item.recovered && item.level !== 'RECOVERED');
+    const counts = countBy(activeItems, 'level');
+    clusterHealthCounts.value = { RISK: counts.RISK || 0, WARN: counts.WARN || 0 };
   }
 
   // 初始化集群列表
@@ -640,13 +826,30 @@
     await getClusterList(projectID.value);
   }
 
+  function resetClusterHealth() {
+    ++clusterHealthSequence;
+    clusterHealthLoading.value = false;
+    clusterHealthCounts.value = null;
+  }
+
   // 初始化
   watch(
-    [() => props.workspace, () => props.env],
+    [workspaceId, envId],
     async () => {
+      resetClusterHealth();
+      ++clusterEditSequence;
+      showDeployedWarning.value = false;
+      resetClusterResources();
+      deleteEnvActionRef.value?.reset();
       await getEnvDetail();
-      await initClusters();
+      if (!disposed) await initClusters();
     },
     { immediate: true },
   );
 </script>
+
+<style lang="postcss" scoped>
+  .info-title :deep(.bkms-content-title) {
+    background-color: var(--bkms-neutral-6);
+  }
+</style>

@@ -37,12 +37,22 @@ type AppHandler interface {
 	DeleteApp(c *gin.Context)
 	// 更新应用显示名称
 	UpdateAppDisplayName(c *gin.Context)
+	// 更新应用可见环境名单
+	UpdateAppVisibleEnvs(c *gin.Context)
 	// 更新应用 Helm Chart 配置
 	UpdateHelmSpec(c *gin.Context)
 	// 更新应用 Trpc 配置
 	UpdateAppTrpcSpec(c *gin.Context)
 	// 更新应用 Taf 配置
 	UpdateAppTafSpec(c *gin.Context)
+	// 创建 bkmsApp 应用
+	CreateBKMSApp(c *gin.Context)
+	// 修改 bkmsApp 应用的启动配置（启动命令、参数、脚本与框架扩展配置）
+	UpdateAppStartupConfig(c *gin.Context)
+	// 查询框架目录与能力矩阵
+	GetAppRuntimeDefinitions(c *gin.Context)
+	// 查询应用的能力集合
+	GetAppRuntimeMods(c *gin.Context)
 
 	// 应用组件实例管理
 	// 添加应用组件
@@ -74,12 +84,22 @@ func Register(rg *gin.RouterGroup, h AppHandler) {
 	rg.DELETE("/apps/:appID", h.DeleteApp)
 	// 更新应用显示名称
 	rg.PUT("/apps/:appID/display-name", h.UpdateAppDisplayName)
+	// 更新应用可见环境名单
+	rg.PUT("/apps/:appID/visible-envs", h.UpdateAppVisibleEnvs)
 	// 更新应用 Helm Chart 配置
 	rg.PUT("/apps/:appID/helm-spec", h.UpdateHelmSpec)
 	// 更新应用 Trpc 配置
 	rg.PUT("/apps/:appID/trpc-spec", h.UpdateAppTrpcSpec)
 	// 更新应用 Taf 配置
 	rg.PUT("/apps/:appID/taf-spec", h.UpdateAppTafSpec)
+	// 创建 bkmsApp 应用
+	rg.POST("/workspaces/:workspaceID/bkmsapps", h.CreateBKMSApp)
+	// 修改 bkmsApp 应用的启动配置（启动命令、参数、脚本与框架扩展配置）
+	rg.PUT("/apps/:appID/startup-config", h.UpdateAppStartupConfig)
+	// 查询框架目录与能力矩阵
+	rg.GET("/app-runtime-definitions", h.GetAppRuntimeDefinitions)
+	// 查询应用的能力集合
+	rg.GET("/apps/:appID/runtime-mods", h.GetAppRuntimeMods)
 
 	// 应用组件实例管理
 	// 添加应用组件

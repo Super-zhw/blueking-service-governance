@@ -23,11 +23,12 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 	"gopkg.in/yaml.v3"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	build "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/image"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/testutil"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/testutil/dbfactory"
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
@@ -38,8 +39,8 @@ import (
 	polarisenvvars "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris/envvars"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/component"
 	depenvvars "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/depservice/envvars"
-	depmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/depservice/model"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/database"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appmodel"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/envvarrefs"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/workload"
@@ -49,56 +50,63 @@ import (
 // TrpcWorkloadBuilder 包含 TRPC 特有的测试用例（如 environment-specific appConfigFile）
 var _ = Describe("TrpcWorkloadBuilder", func() {
 	var ctx context.Context
+	var db *mongo.Database
 	var diApp *fxtest.App
-	var appStore bkmsapp.ApplicationStore
-	var appModelStore appmodel.AppModelStore
+	var appStore *bkmsapp.ApplicationStore
 	var envSvc *env.EnvService
 	var builderSvc *workload.BuilderService
-	var appConfigFileStore appcfg.AppConfigFileStore
-	var appConfigFileDefStore appcfg.AppConfigFileDefStore
-	var appConfigFileVersionStore appcfg.AppConfigFileVersionStore
-	var buildConfigStore build.ConfigStore
-	var componentDefStore component.ComponentDefStore
-	var polarisConfigStore polaris.PolarisConfigStore
+	var appConfigFileDefStore *appcfg.AppConfigFileDefStore
+	var componentDefStore *component.ComponentDefStore
+	var configStore *polaris.ConfigStore
 
 	BeforeEach(func() {
-		ctx = context.Background()
+		ctx = testutil.NewDefaultTenantContext()
+		db = testutil.NewDB(GinkgoT())
+		appStore = testutil.NewStore(GinkgoT(), bkmsapp.AppMeta)
 		diApp = fxtest.New(
 			GinkgoT(),
-			bkmsapp.FxModule,
-			appmodel.FxModule,
 			workload.FxModule,
-			component.FxModule,
 			appcfg.FxModule,
 			env.FxModule,
 			polaris.FxModule,
-			build.FxModule,
 			envvars.FxModule,
-			depmodel.FxModule,
 			depenvvars.FxModule,
 			polarisenvvars.FxModule,
 			fx.Populate(
-				&appStore,
-				&appModelStore,
-				&appConfigFileStore,
-				&appConfigFileDefStore,
-				&appConfigFileVersionStore,
-				&buildConfigStore,
-				&componentDefStore,
 				&envSvc,
 				&builderSvc,
-				&polarisConfigStore,
 			),
 		)
 		diApp.RequireStart()
+		configStore = testutil.NewStore(GinkgoT(), polaris.ConfigMeta)
+		appConfigFileDefStore = testutil.NewStore(GinkgoT(), appcfg.AppConfigFileDefMeta)
+		componentDefStore = testutil.NewStore(GinkgoT(), component.ComponentDefMeta)
 
 		// Load builtin components
 		dbfactory.LoadBuiltinComponents(ctx, database.Client(), "../../../extension/component/assets/comps")
 	})
 
 	AfterEach(func() {
+		cleanupWorkspaces(ctx)
 		diApp.RequireStop()
 	})
+
+	singleConfigMapContent := func(extraObjs []unstructured.Unstructured) string {
+		for _, obj := range extraObjs {
+			if obj.GetKind() != "ConfigMap" {
+				continue
+			}
+			data := obj.Object["data"].(map[string]any)
+			Expect(data).To(HaveLen(1))
+			for _, v := range data {
+				content, ok := v.(string)
+				Expect(ok).To(BeTrue())
+				return content
+			}
+		}
+		Fail("config map not found")
+		return ""
+	}
 
 	// TRPC 特有测试：environment-specific appConfigFile
 	Context("Test Build with environment-specific appConfigFile", func() {
@@ -111,12 +119,7 @@ var _ = Describe("TrpcWorkloadBuilder", func() {
 			// 使用 dbfactory.TrpcApplication 创建应用和模型
 			// TrpcConfig.FileContent 会作为默认配置文件内容
 			app, appModel = dbfactory.TrpcApplication(ctx, &dbfactory.TrpcApplicationStores{
-				AppStore:                  appStore,
-				AppModelStore:             appModelStore,
-				AppConfigFileStore:        appConfigFileStore,
-				AppConfigFileDefStore:     appConfigFileDefStore,
-				AppConfigFileVersionStore: appConfigFileVersionStore,
-				BuildConfigStore:          buildConfigStore,
+				AppStore: appStore,
 			}, &dbfactory.TrpcApplicationOpts{
 				TrpcConfig: &appmodel.TrpcConfig{
 					FileName:    "trpc_go.yaml",
@@ -124,42 +127,54 @@ var _ = Describe("TrpcWorkloadBuilder", func() {
 					Language:    "go",
 					FileContent: "server:\n  address: 0.0.0.0:8080\n  timeout: 3000\n",
 				},
+				WorkspaceID: newWorkspaceID(ctx),
 			})
 
 			// Create two environments
 			prodEnv = dbfactory.Env(ctx, envSvc, app.WorkspaceID)
 			testEnv = dbfactory.Env(ctx, envSvc, app.WorkspaceID)
 
-			// 获取默认配置文件的 ID，用于创建 overlay 配置
-			defaultFiles, err := appConfigFileStore.List(ctx, app.ID, appcfg.AcfFilterEnvName(appcfg.EnvNameDefault))
+			// 切换到独立配置后，为 prod 写入环境完整配置。tRPC 框架文件使用 overwrite。
+			defs, err := appcfg.ListDefsByApp(
+				ctx,
+				appConfigFileDefStore,
+				app.ID,
+				appcfg.DefFilterConfigKind(appcfg.ConfigKindFramework),
+			)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(defaultFiles).NotTo(BeEmpty())
-			defaultFileID := defaultFiles[0].ID
+			Expect(defs).To(HaveLen(1))
 
-			// Create prod environment-specific AppConfigFile (overlay)
-			prodOverlayContent := "server:\n  address: 0.0.0.0:9090"
-			_, err = appcfg.NewAppConfigFileService(appConfigFileStore, appConfigFileDefStore, appConfigFileVersionStore).
-				Create(
-					ctx,
-					appcfg.CreateCfgFileParams{
-						AppID:               app.ID,
-						EnvName:             prodEnv.Name,
-						Name:                "trpc-prod-config",
-						Type:                appcfg.AppConfigFileTypeOverlay,
-						ContentSourceType:   appcfg.ContentSourceTypeLocal,
-						Format:              appcfg.FileFormatYAML,
-						ConfigKind:          appcfg.ConfigKindFramework,
-						BaseAppConfigFileID: &defaultFileID,
-						OverlayContent:      &prodOverlayContent,
-					},
-				)
+			cfgSvc := appcfg.NewAppConfigFileService(
+				testutil.NewDB(GinkgoT()),
+			)
+
+			// 切换为独立配置模式
+			isUnified := false
+			err = cfgSvc.UpdateAppCfgFileDef(ctx, &defs[0], appcfg.FileDefUpdate{
+				IsUnifiedConfig: &isUnified,
+				Operator:        appcfg.CfgSystemUser,
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			// 获取已有框架 def 的默认文件，在其上创建环境完整配置
+			defaultFileWithDef, err := cfgSvc.GetDefaultFileWithDef(ctx, defs[0].ID)
+			Expect(err).NotTo(HaveOccurred())
+
+			prodContent := "server:\n  address: 0.0.0.0:9090\n"
+			_, err = cfgSvc.CreateEnvInstance(ctx, *defaultFileWithDef, appcfg.CreateEnvInstanceParams{
+				EnvName:     prodEnv.Name,
+				Content:     &prodContent,
+				Operator:    appcfg.CfgSystemUser,
+				Description: "prod env content for test",
+			})
 			Expect(err).NotTo(HaveOccurred())
 		})
 
 		AfterEach(func() {
 			// Clean up app config files
 			if app != nil {
-				_, _ = appConfigFileStore.DeleteByApp(ctx, app.ID)
+				_, _ = store.Of(database.DB(), appcfg.AppConfigFileMeta).
+					DeleteMany(ctx, appcfg.FilesByApp(app.ID))
 			}
 		})
 
@@ -177,8 +192,7 @@ var _ = Describe("TrpcWorkloadBuilder", func() {
 			Expect(extraObjs[0].GetKind()).To(Equal("ConfigMap"))
 
 			// Verify ConfigMap contains default content
-			configMapData := extraObjs[0].Object["data"].(map[string]any)
-			configContent := configMapData["trpc_go.yaml"].(string)
+			configContent := singleConfigMapContent(extraObjs)
 			Expect(configContent).To(Equal("server:\n  address: 0.0.0.0:8080\n  timeout: 3000\n"))
 
 			// Verify volume mount exists
@@ -206,10 +220,9 @@ var _ = Describe("TrpcWorkloadBuilder", func() {
 			Expect(extraObjs).To(HaveLen(1))
 			Expect(extraObjs[0].GetKind()).To(Equal("ConfigMap"))
 
-			// Verify ConfigMap contains prod-specific content (not default)
-			configMapData := extraObjs[0].Object["data"].(map[string]any)
-			configContent := configMapData["trpc_go.yaml"].(string)
-			Expect(configContent).To(Equal("server:\n  address: 0.0.0.0:9090\n  timeout: 3000\n"))
+			// 环境内容整体替换默认内容，默认文件中的 timeout 不再保留。
+			configContent := singleConfigMapContent(extraObjs)
+			Expect(configContent).To(Equal("server:\n  address: 0.0.0.0:9090\n"))
 
 			// Verify volume mount exists
 			Expect(gd.Spec.Template.Spec.Containers).To(HaveLen(1))
@@ -226,7 +239,8 @@ var _ = Describe("TrpcWorkloadBuilder", func() {
 
 		AfterEach(func() {
 			if app != nil {
-				_, _ = appConfigFileStore.DeleteByApp(ctx, app.ID)
+				_, _ = store.Of(database.DB(), appcfg.AppConfigFileMeta).
+					DeleteMany(ctx, appcfg.FilesByApp(app.ID))
 			}
 		})
 
@@ -237,12 +251,7 @@ var _ = Describe("TrpcWorkloadBuilder", func() {
 			// - tRPC 运行时格式：${SOME_VAR} 原样保留
 			// - 运行时变量占位符：${{env.BKMS_POD_IP}}, ${{env.BKMS_NODE_IP}}
 			app, appModel = dbfactory.TrpcApplication(ctx, &dbfactory.TrpcApplicationStores{
-				AppStore:                  appStore,
-				AppModelStore:             appModelStore,
-				AppConfigFileStore:        appConfigFileStore,
-				AppConfigFileDefStore:     appConfigFileDefStore,
-				AppConfigFileVersionStore: appConfigFileVersionStore,
-				BuildConfigStore:          buildConfigStore,
+				AppStore: appStore,
 			}, &dbfactory.TrpcApplicationOpts{
 				TrpcConfig: &appmodel.TrpcConfig{
 					FileName:    "trpc_go.yaml",
@@ -253,6 +262,7 @@ var _ = Describe("TrpcWorkloadBuilder", func() {
 				EnvVars: []appmodel.Variable{
 					{Key: "MY_REGION", Value: "ap-guangzhou"},
 				},
+				WorkspaceID: newWorkspaceID(ctx),
 			})
 			appEnv = dbfactory.Env(ctx, envSvc, app.WorkspaceID)
 
@@ -262,8 +272,7 @@ var _ = Describe("TrpcWorkloadBuilder", func() {
 			extraObjs := result.ExtraObjects
 			Expect(extraObjs).To(HaveLen(1))
 
-			configMapData := extraObjs[0].Object["data"].(map[string]any)
-			configContent := configMapData["trpc_go.yaml"].(string)
+			configContent := singleConfigMapContent(extraObjs)
 			expectYAMLValue := func(expected any, path ...any) {
 				actual, err := testutil.YAMLValueAt(configContent, path...)
 				Expect(err).NotTo(HaveOccurred())
@@ -285,31 +294,27 @@ var _ = Describe("TrpcWorkloadBuilder", func() {
 
 		It("should return an error when the tRPC config template is invalid", func() {
 			app, appModel = dbfactory.TrpcApplication(ctx, &dbfactory.TrpcApplicationStores{
-				AppStore:                  appStore,
-				AppModelStore:             appModelStore,
-				AppConfigFileStore:        appConfigFileStore,
-				AppConfigFileDefStore:     appConfigFileDefStore,
-				AppConfigFileVersionStore: appConfigFileVersionStore,
-				BuildConfigStore:          buildConfigStore,
+				AppStore: appStore,
 			}, &dbfactory.TrpcApplicationOpts{
-				TrpcConfig: &appmodel.TrpcConfig{FileContent: "${{ env.BROKEN "},
+				TrpcConfig: &appmodel.TrpcConfig{
+					FileName:    "trpc_go.yaml",
+					FilePath:    "/etc/trpc",
+					Language:    "go",
+					FileContent: "${{ env. }}",
+				},
+				WorkspaceID: newWorkspaceID(ctx),
 			})
 			appEnv = dbfactory.Env(ctx, envSvc, app.WorkspaceID)
 
 			_, err := workload.NewBuilder(builderSvc, app, appModel).Build(ctx, appEnv)
 
-			Expect(err).To(MatchError(ContainSubstring("collecting env vars from tRPC config")))
+			Expect(err).To(MatchError(ContainSubstring("collecting env vars from config")))
 		})
 	})
 
 	It("should collect undefined env vars from every workload render source", func() {
 		app, appModel := dbfactory.TrpcApplication(ctx, &dbfactory.TrpcApplicationStores{
-			AppStore:                  appStore,
-			AppModelStore:             appModelStore,
-			AppConfigFileStore:        appConfigFileStore,
-			AppConfigFileDefStore:     appConfigFileDefStore,
-			AppConfigFileVersionStore: appConfigFileVersionStore,
-			BuildConfigStore:          buildConfigStore,
+			AppStore: appStore,
 		}, &dbfactory.TrpcApplicationOpts{
 			TrpcConfig: &appmodel.TrpcConfig{
 				FileName:    "trpc_go.yaml",
@@ -317,10 +322,12 @@ var _ = Describe("TrpcWorkloadBuilder", func() {
 				Language:    "go",
 				FileContent: "missing: ${{ env.MISSING }}\n",
 			},
+			WorkspaceID: newWorkspaceID(ctx),
 		})
 		DeferCleanup(func() {
-			_, _ = appConfigFileStore.DeleteByApp(ctx, app.ID)
-			_ = polarisConfigStore.DeleteByApp(ctx, app.ID)
+			_, _ = store.Of(database.DB(), appcfg.AppConfigFileMeta).
+				DeleteMany(ctx, appcfg.FilesByApp(app.ID))
+			_, _ = configStore.DeleteMany(ctx, polaris.ByApp(app.ID))
 		})
 
 		compDef := dbfactory.CompDef(ctx, componentDefStore, &dbfactory.ComponentDefOpts{
@@ -338,10 +345,10 @@ var _ = Describe("TrpcWorkloadBuilder", func() {
 				Version: compDef.Version,
 			},
 		}}
-		Expect(appModelStore.UpdateAppModel(ctx, appModel)).To(Succeed())
+		Expect(appmodel.UpdateAppModel(ctx, db, appModel)).To(Succeed())
 
 		appEnv := dbfactory.Env(ctx, envSvc, app.WorkspaceID)
-		Expect(polarisConfigStore.Create(ctx, &polaris.PolarisConfig{
+		Expect(configStore.Create(ctx, &polaris.PolarisConfig{
 			Name:  "polaris-main",
 			AppID: app.ID,
 			Properties: polaris.Properties{
@@ -361,7 +368,7 @@ var _ = Describe("TrpcWorkloadBuilder", func() {
 		Expect(result.UndefinedEnvVars).To(Equal([]envvarrefs.UndefinedEnvVar{{
 			Key: "MISSING",
 			Sources: []envvarrefs.Source{
-				{Type: envvarrefs.SourceAppConfigFile, Name: appcfg.DefaultAppConfigFileName},
+				{Type: envvarrefs.SourceAppConfigFile, Name: "trpc_go.yaml"},
 				{Type: envvarrefs.SourceComponent, Name: "missing-component"},
 				{Type: envvarrefs.SourcePolaris, Name: "polaris-main"},
 			},
@@ -375,12 +382,7 @@ var _ = Describe("TrpcWorkloadBuilder", func() {
 
 		BeforeEach(func() {
 			app, appModel = dbfactory.TrpcApplication(ctx, &dbfactory.TrpcApplicationStores{
-				AppStore:                  appStore,
-				AppModelStore:             appModelStore,
-				AppConfigFileStore:        appConfigFileStore,
-				AppConfigFileDefStore:     appConfigFileDefStore,
-				AppConfigFileVersionStore: appConfigFileVersionStore,
-				BuildConfigStore:          buildConfigStore,
+				AppStore: appStore,
 			}, &dbfactory.TrpcApplicationOpts{
 				TrpcConfig: &appmodel.TrpcConfig{
 					FileName:    "trpc_go.yaml",
@@ -388,6 +390,7 @@ var _ = Describe("TrpcWorkloadBuilder", func() {
 					Language:    "go",
 					FileContent: "server:\n  app: myapp\n  timeout: 3000\n",
 				},
+				WorkspaceID: newWorkspaceID(ctx),
 			})
 
 			testEnv = dbfactory.Env(ctx, envSvc, app.WorkspaceID)
@@ -395,8 +398,9 @@ var _ = Describe("TrpcWorkloadBuilder", func() {
 
 		AfterEach(func() {
 			if app != nil {
-				_, _ = appConfigFileStore.DeleteByApp(ctx, app.ID)
-				_ = polarisConfigStore.DeleteByApp(ctx, app.ID)
+				_, _ = store.Of(database.DB(), appcfg.AppConfigFileMeta).
+					DeleteMany(ctx, appcfg.FilesByApp(app.ID))
+				_, _ = configStore.DeleteMany(ctx, polaris.ByApp(app.ID))
 			}
 		})
 
@@ -413,7 +417,7 @@ var _ = Describe("TrpcWorkloadBuilder", func() {
 				},
 				ScopeEnvNames: []string{testEnv.Name},
 			}
-			err := polarisConfigStore.Create(ctx, pc)
+			err := configStore.Create(ctx, pc)
 			Expect(err).NotTo(HaveOccurred())
 
 			builder := workload.NewBuilder(builderSvc, app, appModel)
@@ -425,15 +429,7 @@ var _ = Describe("TrpcWorkloadBuilder", func() {
 			Expect(len(extraObjs)).To(BeNumerically(">=", 1))
 
 			// 找到 ConfigMap 并验证 tRPC 配置被 patcher 注入了 polaris registry
-			var configContent string
-			for _, obj := range extraObjs {
-				if obj.GetKind() == "ConfigMap" {
-					data := obj.Object["data"].(map[string]any)
-					if v, ok := data["trpc_go.yaml"]; ok {
-						configContent = v.(string)
-					}
-				}
-			}
+			configContent := singleConfigMapContent(extraObjs)
 			Expect(configContent).NotTo(BeEmpty())
 
 			var configMap map[string]any
@@ -469,7 +465,7 @@ var _ = Describe("TrpcWorkloadBuilder", func() {
 				},
 				ScopeEnvNames: []string{testEnv.Name},
 			}
-			err := polarisConfigStore.Create(ctx, pc)
+			err := configStore.Create(ctx, pc)
 			Expect(err).NotTo(HaveOccurred())
 
 			builder := workload.NewBuilder(builderSvc, app, appModel)
@@ -478,15 +474,7 @@ var _ = Describe("TrpcWorkloadBuilder", func() {
 			extraObjs := result.ExtraObjects
 
 			// 找到 ConfigMap 中的 tRPC 配置
-			var configContent string
-			for _, obj := range extraObjs {
-				if obj.GetKind() == "ConfigMap" {
-					data := obj.Object["data"].(map[string]any)
-					if v, ok := data["trpc_go.yaml"]; ok {
-						configContent = v.(string)
-					}
-				}
-			}
+			configContent := singleConfigMapContent(extraObjs)
 			Expect(configContent).NotTo(BeEmpty())
 
 			var configMap map[string]any

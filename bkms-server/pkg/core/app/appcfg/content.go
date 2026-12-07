@@ -20,9 +20,11 @@ package appcfg
 
 import (
 	"context"
+	"path"
 
 	"github.com/pkg/errors"
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 )
 
 // ErrNoConfigFileFound is returned when no config file is found for the given criteria.
@@ -32,12 +34,13 @@ var ErrNoConfigFileFound = errors.New("no config file found")
 type MountableFile struct {
 	// Name 配置文件名，对应 AppConfigFileDef.Name。
 	Name string
-	// MountDir 容器内挂载目录。plain 文件取自 def 上的用户配置；
-	// framework 文件当前为空——其挂载路径仍由 app 级 ConfigFilePath 管理，
-	// 待迁移至 def 后此字段将对所有 kind 统一填充。
+	// MountDir 容器内挂载目录。plain 与 trpc/taf 框架文件都取自 def。
+	// Helm values 没有挂载目录，此字段为空。
 	MountDir string
 	// Content 经 overlay/overwrite 策略编译后的最终文件内容。
 	Content string
+	// EnableEnvVarRender 是否启用环境变量渲染
+	EnableEnvVarRender bool
 }
 
 // MountableFileProvider 提供环境级可挂载配置文件的解析能力，workload 层通过该接口获取最终要挂载到容器的文件信息。
@@ -49,16 +52,20 @@ type MountableFileProvider interface {
 }
 
 // NewMountableFileProvider 构造一个 MountableFileProvider 实例。
-func NewMountableFileProvider(
-	fileStore AppConfigFileStore,
-	defStore AppConfigFileDefStore,
-	versionStore AppConfigFileVersionStore,
-) MountableFileProvider {
-	return NewAppConfigFileService(fileStore, defStore, versionStore)
+func NewMountableFileProvider(db *mongo.Database) MountableFileProvider {
+	return NewAppConfigFileService(db)
+}
+
+// NormalizeMountDir 把挂载目录收成唯一索引可比较的形式。
+// 空字符串保持为空。非空时用 path.Clean，去掉末尾斜杠并解析 . 和 ..。
+func NormalizeMountDir(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	return path.Clean(dir)
 }
 
 // GetFrameworkMountableFile 获取应用在指定环境下生效的框架可挂载文件。
-// TODO: 待挂载路径迁移至 def 后，plugin 应改为使用此处返回的 MountDir。
 func (s *AppCfgFileDefService) GetFrameworkMountableFile(
 	ctx context.Context,
 	appID, envName string,
@@ -98,7 +105,7 @@ func (s *AppCfgFileDefService) listEffectiveContents(
 	}
 
 	// 1. 按 configKind 查 def 列表
-	defs, err := s.DefStore.ListByApp(ctx, appID, DefFilterConfigKind(configKind))
+	defs, err := ListDefsByApp(ctx, s.DefStore, appID, DefFilterConfigKind(configKind))
 	if err != nil {
 		return nil, errors.Wrapf(err, "list %s defs for app %s", configKind, appID)
 	}
@@ -107,15 +114,13 @@ func (s *AppCfgFileDefService) listEffectiveContents(
 	}
 
 	defIDs := make([]bson.ObjectID, 0, len(defs))
-	defByID := make(map[bson.ObjectID]AppConfigFileDef, len(defs))
 	for _, d := range defs {
 		defIDs = append(defIDs, d.ID)
-		defByID[d.ID] = d
 	}
 
 	// 2. 查默认文件 + 目标环境文件
 	envNames := []AcfListOption{AcfFilterDefIDs(defIDs)}
-	configFiles, err := s.FileStore.List(ctx, appID, envNames...)
+	configFiles, err := ListFiles(ctx, s.FileStore, appID, envNames...)
 	if err != nil {
 		return nil, errors.Wrapf(err, "list %s config files for app %s", configKind, appID)
 	}
@@ -174,7 +179,7 @@ func (s *AppCfgFileDefService) buildEffectiveContentItem(
 		targetFile = envFile
 	}
 
-	editor, err := NewAppConfigFileEditor(s.FileStore, s.DefStore, targetFile)
+	editor, err := NewAppConfigFileEditor(s.db, targetFile)
 	if err != nil {
 		return MountableFile{}, errors.Wrapf(err, "creating editor for def %s", def.ID.Hex())
 	}
@@ -184,80 +189,9 @@ func (s *AppCfgFileDefService) buildEffectiveContentItem(
 	}
 
 	return MountableFile{
-		Name:     def.Name,
-		MountDir: def.MountDir,
-		Content:  content,
+		Name:               def.Name,
+		MountDir:           def.MountDir,
+		Content:            content,
+		EnableEnvVarRender: def.EnableEnvVarRender,
 	}, nil
-}
-
-// GetEnvContent retrieves the selected config file and its compiled content with priority:
-// 1. Environment-specific config (envName = current environment name)
-// 2. Application-level default config (envName = "")
-//
-// Deprecated: 兼容 workload 层旧调用方（trpc/taf plugin），后续将由 MountableFileProvider 替代，本次暂时不处理
-// todo 切换
-func GetEnvContent(
-	ctx context.Context,
-	store AppConfigFileStore,
-	defStore AppConfigFileDefStore,
-	appID, envName string,
-) (*AppConfigFile, string, string, error) {
-	// 1. Try environment-specific config
-	acf, content, err := getConfigFileAndCompiledContent(ctx, store, defStore, appID, envName)
-	if err != nil && !errors.Is(err, ErrNoConfigFileFound) {
-		return nil, "", "", errors.Wrapf(err, "getting env-specific config for app %s env %s", appID, envName)
-	}
-
-	// 2. Fall back to app-level default config
-	if errors.Is(err, ErrNoConfigFileFound) {
-		acf, content, err = getConfigFileAndCompiledContent(ctx, store, defStore, appID, EnvNameDefault)
-		if err != nil {
-			return nil, "", "", errors.Wrapf(err, "getting app-level config for app %s", appID)
-		}
-	}
-
-	// 3. Resolve file name from def
-	if acf.DefID == bson.NilObjectID {
-		return nil, "", "", errors.Errorf(
-			"app config file %s (app %s, env %s) has no defID, run migration 000014 to backfill",
-			acf.ID.Hex(), appID, envName,
-		)
-	}
-	def, err := defStore.GetByID(ctx, acf.DefID)
-	if err != nil {
-		return nil, "", "", errors.Wrap(err, "loading def for name resolution")
-	}
-	return acf, def.Name, content, nil
-}
-
-// getConfigFileAndCompiledContent retrieves the config file for an app environment and compiles its content.
-//
-// Deprecated: 兼容 GetEnvContent，后续将由 MountableFileProvider 替代。
-func getConfigFileAndCompiledContent(
-	ctx context.Context,
-	store AppConfigFileStore,
-	defStore AppConfigFileDefStore,
-	appID, envName string,
-) (*AppConfigFile, string, error) {
-	configFiles, err := store.List(ctx, appID, AcfFilterEnvName(envName))
-	if err != nil {
-		return nil, "", errors.Wrapf(err, "list config files for app %s env %s", appID, envName)
-	}
-	if len(configFiles) == 0 {
-		return nil, "", ErrNoConfigFileFound
-	}
-	if len(configFiles) > 1 {
-		return nil, "", errors.Errorf("multiple config files found for app %s env %s", appID, envName)
-	}
-
-	acf := &configFiles[0]
-	editor, err := NewAppConfigFileEditor(store, defStore, acf)
-	if err != nil {
-		return nil, "", errors.Wrap(err, "creating app config file editor")
-	}
-	content, err := editor.GetCompiledContent(ctx)
-	if err != nil {
-		return nil, "", errors.Wrap(err, "compiling app config file content")
-	}
-	return acf, content, nil
 }

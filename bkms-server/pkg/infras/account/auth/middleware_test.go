@@ -30,6 +30,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/stretchr/testify/mock"
 
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/config"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth/backends"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/usertoken"
 )
@@ -53,7 +54,7 @@ var _ = Describe("User authentication middleware", func() {
 				context.Background(),
 				request,
 				authBackend,
-				BackendBkTicket,
+				config.AuthBackendBkTicket,
 				usertoken.NewMockTokenClient(GinkgoT()),
 				false,
 			)
@@ -75,7 +76,7 @@ var _ = Describe("User authentication middleware", func() {
 				context.Background(),
 				request,
 				authBackend,
-				BackendBkTicket,
+				config.AuthBackendBkTicket,
 				usertoken.NewMockTokenClient(GinkgoT()),
 				false,
 			)
@@ -90,13 +91,13 @@ var _ = Describe("User authentication middleware", func() {
 		It("票据有效时写入用户与兼容元数据", func() {
 			authBackend.EXPECT().GetUserCredential(request).Return("valid-ticket")
 			authBackend.EXPECT().GetUserInfo(mock.Anything, "valid-ticket").
-				Return(&backends.UserInfo{ID: "blueking"}, nil)
+				Return(&backends.UserInfo{ID: "blueking", TenantID: "default", TimeZone: "Asia/Tokyo"}, nil)
 
 			result := authenticate(
 				context.Background(),
 				request,
 				authBackend,
-				BackendBkTicket,
+				config.AuthBackendBkTicket,
 				usertoken.NewMockTokenClient(GinkgoT()),
 				false,
 			)
@@ -109,7 +110,16 @@ var _ = Describe("User authentication middleware", func() {
 			Expect(user.Credential().BkTicket).To(Equal("valid-ticket"))
 			user, err := GetUser(ctx)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(user).To(Equal(User{ID: "blueking", Cred: UserCredential{BkTicket: "valid-ticket"}}))
+			Expect(
+				user,
+			).To(Equal(User{
+				ID:       "blueking",
+				TenantID: "default",
+				TimeZone: "Asia/Tokyo",
+				Cred:     UserCredential{BkTicket: "valid-ticket"},
+			}))
+			Expect(result.RequestUser.GetTenantID()).To(Equal("default"))
+			Expect(result.RequestUser.GetTimeZone()).To(Equal("Asia/Tokyo"))
 
 			By("Get result back from the context")
 			stored, ok := GetResult(ctx)
@@ -128,7 +138,9 @@ var _ = Describe("User authentication middleware", func() {
 			Expect(token).To(Equal("access-token"))
 		}).Return("blueking", nil)
 
-		result := authenticate(context.Background(), request, authBackend, BackendBkTicket, tokenClient, false)
+		result := authenticate(
+			context.Background(), request, authBackend, config.AuthBackendBkTicket, tokenClient, false,
+		)
 		user, ok := result.RequestUser.(User)
 		Expect(ok).To(BeTrue())
 
@@ -140,10 +152,10 @@ var _ = Describe("User authentication middleware", func() {
 		authBackend.EXPECT().GetUserCredential(mock.Anything).Return("").Twice()
 
 		optionalRecorder := serveWithMiddleware(
-			middleware(authBackend, BackendBkTicket, usertoken.NewMockTokenClient(GinkgoT()), false, false),
+			middleware(authBackend, config.AuthBackendBkTicket, usertoken.NewMockTokenClient(GinkgoT()), false, false),
 		)
 		requiredRecorder := serveWithMiddleware(
-			middleware(authBackend, BackendBkTicket, usertoken.NewMockTokenClient(GinkgoT()), false, true),
+			middleware(authBackend, config.AuthBackendBkTicket, usertoken.NewMockTokenClient(GinkgoT()), false, true),
 		)
 
 		Expect(optionalRecorder.Code).To(Equal(http.StatusNoContent))
@@ -161,7 +173,7 @@ var _ = Describe("User authentication middleware", func() {
 				context.Background(),
 				request,
 				authBackend,
-				BackendBkTicket,
+				config.AuthBackendBkTicket,
 				usertoken.NewMockTokenClient(GinkgoT()),
 				true,
 			)
@@ -171,6 +183,26 @@ var _ = Describe("User authentication middleware", func() {
 			Expect(user).To(Equal(User{ID: "api-test-user", Cred: UserCredential{BkTicket: "xxx"}}))
 		})
 
+		// 测的是：请求头中的用户可以带上所属租户。API 测试据此以不同租户的用户发起请求，
+		// 多租户模式下 tenant 中间件直接用这个租户校验租户头，测试环境无需 bk-user
+		It("carries the tenant of the user from headers", func() {
+			request.Header.Set(BKAuthKey, `{"userId":"api-test-user","tenantId":"tenant-a"}`)
+			result := authenticate(
+				context.Background(),
+				request,
+				authBackend,
+				config.AuthBackendBkTicket,
+				usertoken.NewMockTokenClient(GinkgoT()),
+				true,
+			)
+
+			user, ok := result.RequestUser.(User)
+			Expect(ok).To(BeTrue())
+			Expect(user).To(Equal(User{
+				ID: "api-test-user", TenantID: "tenant-a", Cred: UserCredential{BkTicket: "xxx"},
+			}))
+		})
+
 		It("ignores the headers when the switch is disabled", func() {
 			authBackend.EXPECT().GetUserCredential(request).Return("")
 
@@ -178,7 +210,7 @@ var _ = Describe("User authentication middleware", func() {
 				context.Background(),
 				request,
 				authBackend,
-				BackendBkTicket,
+				config.AuthBackendBkTicket,
 				usertoken.NewMockTokenClient(GinkgoT()),
 				false,
 			)
@@ -194,7 +226,7 @@ var _ = Describe("User authentication middleware", func() {
 				context.Background(),
 				request,
 				authBackend,
-				BackendBkTicket,
+				config.AuthBackendBkTicket,
 				usertoken.NewMockTokenClient(GinkgoT()),
 				true,
 			)
@@ -212,15 +244,51 @@ var _ = Describe("User authentication middleware", func() {
 		})
 	})
 
-	DescribeTable("选择用户认证后端",
+	DescribeTable(
+		"selects the auth backend",
 		func(cfg Config, expectedType string) {
-			_, backendType := getBackend(cfg)
+			_, backendType, err := getBackend(cfg)
+			Expect(err).NotTo(HaveOccurred())
 			Expect(backendType).To(Equal(expectedType))
 		},
-		Entry("bk_ticket", Config{BackendType: BackendBkTicket}, BackendBkTicket),
-		Entry("bk_token", Config{BackendType: BackendBkToken}, BackendBkToken),
-		Entry("默认使用 bk_token", Config{}, BackendBkToken),
+		Entry("bk_ticket", Config{BackendType: config.AuthBackendBkTicket}, config.AuthBackendBkTicket),
+		Entry("bk_token", Config{BackendType: config.AuthBackendBkToken}, config.AuthBackendBkToken),
+		Entry("defaults to bk_token", Config{}, config.AuthBackendBkToken),
+		Entry(
+			"keeps bk_ticket when bk-login is enabled",
+			Config{
+				BackendType:               config.AuthBackendBkTicket,
+				EnableBkLoginUserinfoAuth: true,
+				BkApiUrlTmpl:              "https://{api_name}.example.com",
+			},
+			config.AuthBackendBkTicket,
+		),
+		Entry(
+			"uses bk-login apigw when backend is bk_token",
+			Config{
+				BackendType:               config.AuthBackendBkToken,
+				EnableBkLoginUserinfoAuth: true,
+				BkApiUrlTmpl:              "https://{api_name}.example.com",
+				BkAppCode:                 "bkms",
+				BkAppSecret:               "secret",
+			},
+			config.AuthBackendBkToken,
+		),
 	)
+
+	It("constructs the bk-login apigw backend when bk-login is enabled", func() {
+		backend, backendType, err := getBackend(Config{
+			BackendType:               config.AuthBackendBkToken,
+			EnableBkLoginUserinfoAuth: true,
+			BkApiUrlTmpl:              "https://{api_name}.example.com",
+			BkAppCode:                 "bkms",
+			BkAppSecret:               "secret",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(backendType).To(Equal(config.AuthBackendBkToken))
+		_, ok := backend.(*backends.BkTokenApigwAuthBackend)
+		Expect(ok).To(BeTrue())
+	})
 })
 
 func serveWithMiddleware(middlewares ...gin.HandlerFunc) *httptest.ResponseRecorder {

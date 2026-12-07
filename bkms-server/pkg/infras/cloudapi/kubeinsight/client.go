@@ -31,6 +31,7 @@ import (
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/config"
 	log "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/logging"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/tenant"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/observability/apm"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/observability/metrics"
 )
@@ -47,6 +48,11 @@ type Client interface {
 // ApiClient api client
 type ApiClient struct {
 	define.BkApiClient
+}
+
+// IsDisabled 返回当前环境是否关闭了 KubeInsight（集群诊断）对接
+func IsDisabled() bool {
+	return config.G != nil && config.G.FeatureIntegrations.DisableKubeInsight
 }
 
 // New 创建 KubeInsight API 客户端实例
@@ -67,6 +73,7 @@ func New() (Client, error) {
 		Stage:        config.G.BkApiStages.KubeInsight,
 		ClientOptions: []define.BkApiClientOption{
 			bkapi.OptSetRequestHeader("x-bkapi-authorization", string(authorization)),
+			tenant.OptBkApiTenantHeader(),
 			bkapi.OptJsonResultProvider(),
 			bkapi.OptJsonBodyProvider(),
 			bkapi.OptTimeout(60 * time.Second),

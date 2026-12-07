@@ -17,12 +17,16 @@
 -->
 
 <template>
-  <Skeleton :loading="isLoading">
+  <Skeleton
+    :full-height="false"
+    :loading="isLoading"
+    theme="gray"
+  >
     <template #loading>
       <Layout.table />
       <Layout.shape class="mt-[16px]" />
     </template>
-    <div class="bg-[#fff]">
+    <div class="min-w-0">
       <Alert
         class="mb-[16px]"
         theme="info"
@@ -41,57 +45,81 @@
         </Button>
       </Alert>
 
-      <div class="mb-[16px] flex justify-between">
-        <div class="flex gap-[8px]">
-          <Button
-            theme="primary"
-            @click="handleAddVariable"
+      <div class="rounded-bkms-card bkms-bg-card p-[16px] shadow-[0_2px_4px_0_var(--bkms-shadow-card)]">
+        <div class="mb-[16px] flex flex-wrap gap-[12px] justify-between">
+          <div class="flex gap-[8px]">
+            <Button
+              theme="primary"
+              @click="handleAddVariable"
+            >
+              <Plus
+                :height="24"
+                :width="24"
+              />
+              {{ $t('自定义变量') }}
+            </Button>
+            <Button
+              class="bkms-bg-card"
+              @click="showImportSlider = true"
+            >
+              <i class="bkms-icon bkms-icon-daoru mr-[6px] bkms-text-secondary"></i>
+              {{ $t('导入') }}
+            </Button>
+            <Button
+              class="bkms-bg-card"
+              :loading="isExporting"
+              @click="handleExport"
+            >
+              <i class="bkms-icon bkms-icon-daochu mr-[6px] bkms-text-secondary"></i>
+              {{ $t('导出') }}
+            </Button>
+            <Button
+              v-if="!hidePublicEnvVars"
+              outline
+              theme="primary"
+              @click="showPublicEnvVarsSlider = true"
+            >
+              <i class="bkms-icon bkms-icon-variable mr-[6px] text-[14px]"></i>
+              {{ $t('公共环境变量') }}
+            </Button>
+          </div>
+          <Input
+            v-model.trim="searchKeyword"
+            class="w-[430px] max-w-full bkms-bg-card"
+            clearable
+            :placeholder="$t('搜索变量名、变量值、描述')"
           >
-            <Plus
-              :height="24"
-              :width="24"
-            />
-            {{ $t('新增自定义变量') }}
-          </Button>
-          <Button @click="showImportSlider = true">
-            <i class="bkms-icon bkms-icon-daoru mr-[6px] text-[#979BA5]"></i>
-            {{ $t('导入') }}
-          </Button>
-          <Button
-            :loading="isExporting"
-            @click="handleExport"
-          >
-            <i class="bkms-icon bkms-icon-daochu mr-[6px] text-[#979BA5]"></i>
-            {{ $t('导出') }}
-          </Button>
+            <template #suffix>
+              <Search
+                class="text-[16px] bkms-text-secondary mr-[6px] mt-[2px] hover:bkms-text-brand"
+              />
+            </template>
+          </Input>
         </div>
-        <Input
-          v-model.trim="searchKeyword"
-          class="w-[430px]"
-          clearable
-          :placeholder="$t('搜索变量名、变量值、描述')"
-        >
-          <template #suffix>
-            <Search class="text-[16px] text-[#979BA5] mr-[6px] mt-[2px] hover:text-[#3A84FF]" />
-          </template>
-        </Input>
-      </div>
 
-      <!-- 变量管理-可编辑 -->
-      <EditableVariableTable
-        ref="editableTableRef"
-        :disable-key-edit="true"
-        :list="filteredList"
-        @add="handleAddItem"
-        @delete="handleDeleteItem"
-        @edit="handleEditItem"
-      />
+        <!-- 变量管理-可编辑 -->
+        <EditableVariableTable
+          ref="editableTableRef"
+          :disable-key-edit="true"
+          :list="filteredList"
+          :search-keyword="searchKeyword"
+          @add="handleAddItem"
+          @clear="searchKeyword = ''"
+          @delete="handleDeleteItem"
+          @edit="handleEditItem"
+        />
+      </div>
 
       <!-- 环境变量侧栏 -->
       <EnvBgVarsSideslider
         v-model:visible="showEnvBgVarsSlider"
         :env-id="env"
         :title="$t('内置与公共环境变量')"
+      />
+      <PublicEnvVarsSideslider
+        v-if="!hidePublicEnvVars"
+        v-model:visible="showPublicEnvVarsSlider"
+        :space="workspace"
       />
       <!-- 环境变量导入侧栏 -->
       <EnvVarsImportSideslider
@@ -114,6 +142,7 @@
   import { Plus, Search } from 'bkui-vue/lib/icon';
   import { cloneDeep } from 'lodash-es';
   import { useI18n } from 'vue-i18n';
+  import { useRoute } from 'vue-router';
   import { EnvvarsService } from '~/api/modules/v1';
   import { sortByDate } from '~/common/util';
   import EditableVariableTable, { type EnvVariableConfig } from '~/components/editable-variable-table/index.vue';
@@ -122,30 +151,60 @@
   import { envTypeMap } from '~/composables/use-env-manager';
   import { useFileExport } from '~/composables/use-file-export';
   import { type IInputKey, useTableSearchInput } from '~/composables/use-search';
-  import { useSpaceStore } from '~/stores/space';
+  import { useEnvDetailStore } from '~/stores/env-detail';
 
   import EnvBgVarsSideslider from '../application/detail/base-info/trpc/env-bg-vars-sideslider.vue';
+  import PublicEnvVarsSideslider from './public-env-vars/public-env-vars-sideslider.vue';
 
   import type { DownloadSingleEnvVarTemplateRequest, ExportEnvScopedEnvVarsRequest } from '~/@types/v1/envvars';
 
-  const props = defineProps<{
-    env: string;
-    envDisplayName?: string;
-    envName: string;
-    envType?: string;
-    workspace: string;
-  }>();
+  interface EnvVarTarget {
+    displayName: string;
+    id: string;
+    name: string;
+    type: string;
+    workspaceId: string;
+  }
+
+  const props = withDefaults(
+    defineProps<{
+      // 是否隐藏公共环境变量
+      hidePublicEnvVars?: boolean;
+      // 内嵌使用时传入完整目标环境，避免环境信息来自多个不一致的 props。
+      target?: EnvVarTarget;
+    }>(),
+    { hidePublicEnvVars: false },
+  );
 
   const { t } = useI18n();
-  const spaceStore = useSpaceStore();
+  const route = useRoute();
+  const envDetailStore = useEnvDetailStore();
+  // 内嵌在特性环境页时环境信息由 target 提供，独立环境页则回落到路由与 store。
+  const currentTarget = computed<EnvVarTarget>(() => {
+    if (props.target) return props.target;
+
+    const name = envDetailStore.currentEnv?.name || '';
+    return {
+      id: String(route.params.envId || ''),
+      workspaceId: String(route.params.space || ''),
+      name,
+      displayName: envDetailStore.currentEnv?.displayName || name,
+      type: envDetailStore.currentEnv?.type || '',
+    };
+  });
+  const env = computed(() => currentTarget.value.id);
+  const workspace = computed(() => currentTarget.value.workspaceId);
+  const envName = computed(() => currentTarget.value.name);
+  const envDisplayName = computed(() => currentTarget.value.displayName || envName.value);
 
   // 环境变量列表
   const variableList = ref<EnvVariableConfig[]>([]);
   const isLoading = ref(false);
   const showEnvBgVarsSlider = ref(false);
+  const showPublicEnvVarsSlider = ref(false);
   const showImportSlider = ref(false);
   const { exportFile, isExporting } = useFileExport();
-  const envTypeConfig = computed(() => (props.envType ? envTypeMap[props.envType] : undefined));
+  const envTypeConfig = computed(() => envTypeMap[currentTarget.value.type]);
 
   /** 搜索配置 */
   const searchKeys = ref<IInputKey[]>([
@@ -162,11 +221,13 @@
 
   // 获取环境变量列表
   async function getEnvConfigList() {
-    if (!props.env) return;
+    const requestedEnvId = env.value;
+    if (!requestedEnvId) return;
     isLoading.value = true;
     const list = await EnvvarsService.listDetailedEnvScopedEnvVars({
-      envID: props.env,
+      envID: requestedEnvId,
     }).catch(() => []);
+    if (requestedEnvId !== env.value) return;
     sortByDate(list, item => item.scopedEnvVar?.createdAt);
     // 维护 key → scopedEnvVarID 映射
     const idMap = new Map<string, string>();
@@ -195,9 +256,9 @@
     handleEnvVarOperation(
       () =>
         EnvvarsService.createScopedEnvVar({
-          workspaceID: props.workspace,
+          workspaceID: workspace.value,
           scopeType: 'env',
-          scopeValue: props.envName,
+          scopeValue: envName.value,
           key: item.key,
           value: item.value,
           description: item.description,
@@ -215,11 +276,11 @@
   // 删除
   function handleDeleteItem(item: EnvVariableConfig) {
     const scopedEnvVarID = scopedEnvVarIdMap.value.get(item.key);
-    if (!scopedEnvVarID) return;
+    if (!scopedEnvVarID || !workspace.value) return;
     handleEnvVarOperation(
       () =>
         EnvvarsService.deleteScopedEnvVar({
-          workspaceID: props.workspace,
+          workspaceID: workspace.value,
           scopedEnvVarID,
         }),
       t('删除成功'),
@@ -235,15 +296,15 @@
   // 编辑 - 当前版本 key 不可修改
   function handleEditItem(newItem: EnvVariableConfig, originalItem: EnvVariableConfig) {
     const scopedEnvVarID = scopedEnvVarIdMap.value.get(originalItem.key);
-    if (!scopedEnvVarID) return;
+    if (!scopedEnvVarID || !workspace.value) return;
 
     handleEnvVarOperation(
       () =>
         EnvvarsService.updateScopedEnvVar({
-          workspaceID: props.workspace,
+          workspaceID: workspace.value,
           scopedEnvVarID,
           key: newItem.key,
-          value: newItem.value,
+          ...(newItem.value !== undefined ? { value: newItem.value } : {}),
           description: newItem.description,
           isSensitive: newItem.isSensitive,
         }),
@@ -273,31 +334,31 @@
 
   // 环境变量导出
   function handleExport() {
-    if (!props.env) return;
+    if (!env.value) return;
     return exportFile({
       request: () =>
         EnvvarsService.exportEnvScopedEnvVars<ExportEnvScopedEnvVarsRequest, Response>(
-          { envID: props.env },
+          { envID: env.value },
           { originalResponse: true },
         ),
-      fallbackFilename: `env-${props.envName}-scoped-env-vars.env`,
+      fallbackFilename: `env-${envName.value}-scoped-env-vars.env`,
     });
   }
 
   function handleImportRequest(file: File) {
-    return EnvvarsService.importEnvScopedEnvVar({ envID: props.env, file }, { interceptorErr: false, multipart: true });
+    return EnvvarsService.importEnvScopedEnvVar({ envID: env.value, file }, { interceptorErr: false, multipart: true });
   }
 
   function handlePreviewRequest(file: File) {
     return EnvvarsService.previewEnvScopedEnvVar(
-      { envID: props.env, file },
+      { envID: env.value, file },
       { interceptorErr: false, multipart: true },
     );
   }
 
   // 初始化
   watch(
-    [() => spaceStore.currentSpace, () => props.env],
+    env,
     async () => {
       await getEnvConfigList();
     },

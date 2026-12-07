@@ -20,17 +20,24 @@
 package handler
 
 import (
-	"errors"
+	"context"
+	"slices"
 
 	"github.com/gin-gonic/gin"
+	"github.com/pkg/errors"
+	"github.com/samber/lo"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/component"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/component/serializer"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/perm"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/audit"
+	platmgtadmin "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/platmgt/admin"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
 	storereg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 )
 
 // Handler handles Gin component definition API requests.
@@ -41,6 +48,48 @@ type Handler struct {
 // New creates a Handler.
 func New(registry *storereg.Registry) *Handler {
 	return &Handler{registry: registry}
+}
+
+func (h *Handler) componentDefs() *component.ComponentDefStore {
+	return store.Of(h.registry.DB, component.ComponentDefMeta)
+}
+
+func (h *Handler) instanceCounts() *component.InstanceCountStore {
+	return store.Of(h.registry.DB, component.InstanceCountMeta)
+}
+
+// validateCompDefWritable 校验当前用户能否写入组件定义（修改时同时传入修改前、后两份）：
+// 平台管理员不受限；其他用户只能写 workspace 生效范围且指定了管理空间的定义，
+// 并且需要对其中每个可用空间与管理空间都有编辑权限。
+func (h *Handler) validateCompDefWritable(ctx context.Context, defs ...*component.ComponentDef) error {
+	isPlatAdmin, err := platmgtadmin.NewService(h.registry.DB).IsAdmin(ctx, auth.MustGetUser(ctx).ID)
+	if err != nil {
+		return errors.Wrap(err, "check platform administrator permission")
+	}
+	if isPlatAdmin {
+		return nil
+	}
+
+	permMgr := perm.NewManager()
+	for _, def := range defs {
+		if def.ScopeType != component.ScopeTypeWorkspace {
+			return bkerrs.New(
+				bkerrs.ErrCodeNoPermission,
+				i18n.Msg("only platform administrators can create or modify global component definitions"),
+			)
+		}
+		if len(def.ManagedByWorkspaceIDs) == 0 {
+			return bkerrs.New(
+				bkerrs.ErrCodeInvalidRequest, i18n.Msg("workspaces managing the component definition are required"),
+			)
+		}
+		for _, wsID := range lo.Uniq(append(slices.Clone(def.ScopeWorkspaceIDs), def.ManagedByWorkspaceIDs...)) {
+			if err = permMgr.HasEditWorkspacePerm(ctx, wsID); err != nil {
+				return bkerrs.WrapIAMNoPermission(err, wsID, "check workspace perm")
+			}
+		}
+	}
+	return nil
 }
 
 // ListComponentDefs 获取组件定义列表。
@@ -65,15 +114,24 @@ func (h *Handler) ListComponentDefs(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	compDefs, err := h.registry.ComponentDefStore.List(ctx, queryInput.ToModel())
+	compDefs, err := h.componentDefs().List(
+		ctx, queryInput.ToListOpt(), store.TenantWithPlatform(component.BuiltinShared()),
+	)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "list component defs"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "list component defs"))
+		return
+	}
+	counts, err := component.ListInstanceCounts(ctx, h.instanceCounts(), compDefs)
+	if err != nil {
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "list component defs"))
 		return
 	}
 
 	output := make([]*serializer.ComponentDefOutputObj, 0, len(compDefs))
-	for _, compDef := range compDefs {
-		output = append(output, new(serializer.ComponentDefOutputObj).FromModel(compDef))
+	for i := range compDefs {
+		output = append(output, new(serializer.ComponentDefOutputObj).FromModel(
+			&compDefs[i], counts[compDefs[i].Key()],
+		))
 	}
 	ginutils.OK(c, serializer.ListComponentDefsOutput{Data: output})
 }
@@ -102,18 +160,32 @@ func (h *Handler) CreateComponentDef(c *gin.Context) {
 	compDef := input.ToModel(auth.MustGetUser(c.Request.Context()).ID)
 
 	ctx := c.Request.Context()
-	// name + version 全局唯一，由 store.Create 的唯一索引保证，避免并发下先查后写被覆盖。
-	if err := h.registry.ComponentDefStore.Create(ctx, compDef); err != nil {
+	if err := h.validateCompDefWritable(ctx, compDef); err != nil {
+		bkerrs.AbortWithErr(c, err)
+		return
+	}
+
+	defs := h.componentDefs()
+	alreadyExists := bkerrs.Errorf(
+		bkerrs.ErrCodeAlreadyExists, i18n.Msg("component definition %s:%s already exists"),
+		compDef.Name, compDef.Version,
+	)
+	builtinExists, err := component.BuiltinDefExists(ctx, defs, compDef.Name, compDef.Version)
+	if err != nil {
+		bkerrs.AbortInternal(c, errors.Wrap(err, "check builtin component definition"))
+		return
+	}
+	if builtinExists {
+		bkerrs.AbortWithErr(c, alreadyExists)
+		return
+	}
+	// 租户内 name + version 唯一，由 store.Create 的唯一索引保证，避免并发下先查后写被覆盖。
+	if err = defs.Create(ctx, compDef); err != nil {
 		if errors.Is(err, component.ErrComponentDefAlreadyExists) {
-			bkerrs.AbortWithErr(c, bkerrs.Errorf(
-				bkerrs.ErrCodeAlreadyExists,
-				"component def(%s:%s) already exists",
-				compDef.Name,
-				compDef.Version,
-			))
+			bkerrs.AbortWithErr(c, alreadyExists)
 			return
 		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "create component def"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "create component definition"))
 		return
 	}
 
@@ -151,26 +223,31 @@ func (h *Handler) PatchComponentDef(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	existingCompDef, err := h.registry.ComponentDefStore.Get(
-		ctx,
-		uriInput.CompDefName,
-		component.DefaultComponentDefVersion,
+	defs := h.componentDefs()
+	// 带上内置定义，同名的内置定义要明确拒绝，而不是当作不存在
+	existingCompDef, err := defs.Get(
+		ctx, component.ByNameVersion(uriInput.CompDefName, component.DefaultComponentDefVersion),
+		store.TenantWithPlatform(component.BuiltinShared()),
 	)
 	if err != nil {
 		if errors.Is(err, component.ErrComponentDefNotFound) {
 			bkerrs.AbortWithErr(
 				c,
-				bkerrs.Errorf(bkerrs.ErrCodeNotFound, "component def(%s) not found", uriInput.CompDefName),
+				bkerrs.Errorf(
+					bkerrs.ErrCodeNotFound,
+					i18n.Msg("component definition %s not found"),
+					uriInput.CompDefName,
+				),
 			)
 			return
 		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get component def"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "get component definition"))
 		return
 	}
 	if existingCompDef.IsBuiltin {
 		bkerrs.AbortWithErr(c, bkerrs.Errorf(
 			bkerrs.ErrCodeInvalidRequest,
-			"builtin component def(%s) cannot be updated",
+			i18n.Msg("builtin component definition %s cannot be updated"),
 			uriInput.CompDefName,
 		))
 		return
@@ -178,15 +255,20 @@ func (h *Handler) PatchComponentDef(c *gin.Context) {
 
 	oldCompDef := *existingCompDef
 	nextCompDef := input.ToModel(existingCompDef, auth.MustGetUser(ctx).ID)
+	// 修改前后都要有权限，避免改动全局定义，或把定义扩到全局、无权限的空间
+	if err = h.validateCompDefWritable(ctx, &oldCompDef, nextCompDef); err != nil {
+		bkerrs.AbortWithErr(c, err)
+		return
+	}
 	// Patch binding 只能校验本次传入的增量字段，无法校验与存量数据合并后的跨字段约束。
 	// 因此需要在 ToModel 合并后校验完整模型，例如 patchers 和 specs 不能同时为空。
 	if err = component.ValidateComponentDef(nextCompDef); err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidRequest, "validate component def"))
+		bkerrs.AbortInvalidRequest(c, err, i18n.Msg("component definition is invalid"))
 		return
 	}
 
-	if err = h.registry.ComponentDefStore.Upsert(ctx, nextCompDef); err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "update component def"))
+	if err = component.UpsertDef(ctx, defs, nextCompDef); err != nil {
+		bkerrs.AbortInternal(c, errors.Wrap(err, "update component definition"))
 		return
 	}
 
@@ -222,42 +304,56 @@ func (h *Handler) DeleteComponentDef(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	existingCompDef, err := h.registry.ComponentDefStore.Get(
-		ctx,
-		uriInput.CompDefName,
-		component.DefaultComponentDefVersion,
-	)
+	defs := h.componentDefs()
+	name, version := uriInput.CompDefName, component.DefaultComponentDefVersion
+	existingCompDef, err := defs.Get(ctx, component.ByNameVersion(name, version),
+		store.TenantWithPlatform(component.BuiltinShared()))
 	if err != nil {
 		if errors.Is(err, component.ErrComponentDefNotFound) {
 			ginutils.OK(c, serializer.EmptyOutput{})
 			return
 		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get component def"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "get component definition for deletion"))
 		return
 	}
 	if existingCompDef.IsBuiltin {
 		bkerrs.AbortWithErr(c, bkerrs.Errorf(
 			bkerrs.ErrCodeInvalidRequest,
-			"builtin component def(%s) cannot be deleted",
+			i18n.Msg("builtin component definition %s cannot be deleted"),
 			uriInput.CompDefName,
 		))
 		return
 	}
-	if existingCompDef.AppCompInstanceCount > 0 || existingCompDef.WorkspaceCompInstanceCount > 0 {
+	if err = h.validateCompDefWritable(ctx, existingCompDef); err != nil {
+		bkerrs.AbortWithErr(c, err)
+		return
+	}
+	counts := h.instanceCounts()
+	countsByKey, err := component.ListInstanceCounts(ctx, counts, []component.ComponentDef{*existingCompDef})
+	if err != nil {
+		bkerrs.AbortInternal(c, errors.Wrap(err, "get component instance count"))
+		return
+	}
+	count := countsByKey[existingCompDef.Key()]
+	if count.AppCompInstanceCount > 0 || count.WorkspaceCompInstanceCount > 0 {
 		bkerrs.AbortWithErr(c, bkerrs.Errorf(
 			bkerrs.ErrCodeInvalidRequest,
-			"component def(%s) is still referenced by %d app component(s) and %d workspace component(s), cannot be deleted",
+			i18n.Msg(
+				"component definition %s is still referenced by %d app components and %d workspace components, cannot be deleted",
+			),
 			uriInput.CompDefName,
-			existingCompDef.AppCompInstanceCount,
-			existingCompDef.WorkspaceCompInstanceCount,
+			count.AppCompInstanceCount,
+			count.WorkspaceCompInstanceCount,
 		))
 		return
 	}
 
-	if _, err = h.registry.ComponentDefStore.Delete(
-		ctx, uriInput.CompDefName, component.DefaultComponentDefVersion,
-	); err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "delete component def"))
+	if err = defs.DeleteIfExists(ctx, component.ByNameVersion(name, version)); err != nil {
+		bkerrs.AbortInternal(c, errors.Wrap(err, "delete component definition"))
+		return
+	}
+	if err = counts.DeleteIfExists(ctx, component.ByDef(name, version)); err != nil {
+		bkerrs.AbortInternal(c, errors.Wrap(err, "delete component instance count"))
 		return
 	}
 

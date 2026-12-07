@@ -18,13 +18,17 @@
 
 package buildpoll
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // AutoDeployArgs 构建成功后自动部署参数
 type AutoDeployArgs struct {
 	EnvName         string `json:"envName"`
 	TrafficLaneName string `json:"trafficLaneName"`
-	Replicas        int32  `json:"replicas"`
+	// Replicas 为 nil 时保持当前副本数
+	Replicas *int32 `json:"replicas,omitempty"`
 }
 
 // Args 镜像构建状态轮询的业务参数，不含用户身份
@@ -35,6 +39,21 @@ type Args struct {
 	BuildID            string          `json:"buildID"`
 	AutoDeploy         *AutoDeployArgs `json:"autoDeploy,omitempty"`
 	FailureRetryRemain int             `json:"failureRetryRemain,omitempty"`
+}
+
+// ImageDigestArgs 记录构建产物镜像 digest 的任务参数
+type ImageDigestArgs struct {
+	AppID   string `json:"appID"`
+	BuildID string `json:"buildID"`
+	// EnqueuedAt 发现构建成功并投递任务的时间，imageDigestRecordWindow 从此起算
+	EnqueuedAt time.Time `json:"enqueuedAt"`
+}
+
+// String 输出构建身份与投递时间，便于日志对齐同一构建
+func (args ImageDigestArgs) String() string {
+	return fmt.Sprintf(
+		"<appID: %s, buildID: %s, enqueuedAt: %s>", args.AppID, args.BuildID, args.EnqueuedAt.Format(time.RFC3339),
+	)
 }
 
 // String 输出轮询身份、自动部署目标与剩余失败次数，便于日志对齐同一构建的连续 tick

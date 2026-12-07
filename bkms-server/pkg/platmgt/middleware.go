@@ -22,33 +22,36 @@ import (
 	"slices"
 
 	"github.com/gin-gonic/gin"
+	"github.com/pkg/errors"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
 	platmgtadmin "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/platmgt/admin"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 )
 
 // RequirePlatformRole returns a middleware that ensures current user has one of the allowed platform roles.
-func RequirePlatformRole(store platmgtadmin.Store, allowedRoles ...platmgtadmin.RoleCode) gin.HandlerFunc {
-	platAdminService := platmgtadmin.NewService(store)
+func RequirePlatformRole(db *mongo.Database, allowedRoles ...platmgtadmin.RoleCode) gin.HandlerFunc {
+	platAdminService := platmgtadmin.NewService(db)
 
 	return func(c *gin.Context) {
 		username := auth.MustGetUser(c.Request.Context()).ID
 		roleCode, ok, err := platAdminService.GetRole(c.Request.Context(), username)
 		if err != nil {
-			bkerrs.AbortWithErr(
-				c,
-				bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "check platform administrator permission"),
-			)
+			bkerrs.AbortInternal(c, errors.Wrap(err, "check platform administrator permission"))
 			return
 		}
 		if !ok || !slices.Contains(allowedRoles, roleCode) {
 			bkerrs.AbortWithErr(
 				c,
-				bkerrs.New(bkerrs.ErrCodeNoPermission, "platform administrator permission required"),
+				bkerrs.New(bkerrs.ErrCodeNoPermission, i18n.Msg("platform administrator permission required")),
 			)
 			return
 		}
+		// 平台管理需要跨租户，但 ctx 里是操作者的租户
+		c.Request = c.Request.WithContext(store.RequireExplicitTenantScope(c.Request.Context()))
 		c.Next()
 	}
 }

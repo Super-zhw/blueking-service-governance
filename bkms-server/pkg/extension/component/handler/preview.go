@@ -19,14 +19,15 @@
 package handler
 
 import (
-	"errors"
-
 	"github.com/gin-gonic/gin"
+	"github.com/pkg/errors"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/component"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/component/serializer"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 )
 
 // PreviewComponentDef 试运行预览组件定义：
@@ -58,7 +59,7 @@ func (h *Handler) PreviewComponentDef(c *gin.Context) {
 	)
 	result, err := builder.Build()
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidRequest, "preview component def"))
+		bkerrs.AbortInvalidRequest(c, err, i18n.Msg("component definition preview is invalid"))
 		return
 	}
 
@@ -87,18 +88,20 @@ func (h *Handler) PreviewComponentInst(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	compDef, err := h.registry.ComponentDefStore.Get(ctx, input.Type, component.DefaultComponentDefVersion)
+	compDef, err := h.componentDefs().
+		Get(ctx, component.ByNameVersion(input.Type, component.DefaultComponentDefVersion),
+			store.TenantWithPlatform(component.BuiltinShared()))
 	if err != nil {
 		if errors.Is(err, component.ErrComponentDefNotFound) {
 			bkerrs.AbortWithErr(c, bkerrs.Errorf(
 				bkerrs.ErrCodeNotFound,
-				"component def(%s:%s) not found",
+				i18n.Msg("component definition %s:%s not found"),
 				input.Type,
 				component.DefaultComponentDefVersion,
 			))
 			return
 		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get component def"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "get component definition"))
 		return
 	}
 
@@ -107,7 +110,7 @@ func (h *Handler) PreviewComponentInst(c *gin.Context) {
 		WithPropertyValues(input.Properties)
 	result, err := builder.Build()
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidRequest, "preview component inst"))
+		bkerrs.AbortInvalidRequest(c, err, i18n.Msg("component instance preview is invalid"))
 		return
 	}
 

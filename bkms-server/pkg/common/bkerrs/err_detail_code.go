@@ -35,14 +35,26 @@ const (
 	// ErrDetailCodeAppConfigFileVersionConflict 应用配置文件版本冲突
 	ErrDetailCodeAppConfigFileVersionConflict ErrDetailCode = "APP_CONFIG_FILE_VERSION_CONFLICT"
 
+	// ErrDetailCodeAppConfigFileMountIdentityConflict 同应用下已存在相同文件名和挂载目录的配置文件
+	ErrDetailCodeAppConfigFileMountIdentityConflict ErrDetailCode = "APP_CONFIG_FILE_MOUNT_IDENTITY_CONFLICT"
+
 	// ErrDetailCodeNotFullyReleased BSCP 服务未全量发布
 	ErrDetailCodeNotFullyReleased ErrDetailCode = "BSCP_NOT_FULLY_RELEASED"
 
 	// ErrDetailCodeImageRepositoryAuthRequired 删除镜像时镜像仓库鉴权缺失或失败
 	ErrDetailCodeImageRepositoryAuthRequired ErrDetailCode = "IMAGE_REPOSITORY_AUTH_REQUIRED"
 
+	// ErrDetailCodeImageRepositoryNotFound 刷新镜像时镜像仓库为空或不存在
+	ErrDetailCodeImageRepositoryNotFound ErrDetailCode = "IMAGE_REPOSITORY_NOT_FOUND"
+
 	// ErrDetailCodeBSCPNoPermission BSCP 服务无权限
 	ErrDetailCodeBSCPNoPermission ErrDetailCode = "BSCP_NO_PERMISSION"
+
+	// ErrDetailCodeBSCPDisabled 当前环境关闭了 BSCP 对接
+	ErrDetailCodeBSCPDisabled ErrDetailCode = "BSCP_DISABLED"
+
+	// ErrDetailCodeKubeInsightDisabled 当前环境关闭了 KubeInsight（集群诊断）对接
+	ErrDetailCodeKubeInsightDisabled ErrDetailCode = "KUBE_INSIGHT_DISABLED"
 
 	// ErrDetailCodeComponentNotInstalled 环境所在集群未安装所需的组件（通过 module 区分具体组件）
 	ErrDetailCodeComponentNotInstalled ErrDetailCode = "COMPONENT_NOT_INSTALLED"
@@ -52,4 +64,26 @@ const (
 
 	// ErrDetailCodeEnvClusterNamespaceOccupied 环境绑定的集群+命名空间已被其他环境占用
 	ErrDetailCodeEnvClusterNamespaceOccupied ErrDetailCode = "ENV_CLUSTER_NAMESPACE_OCCUPIED"
+
+	// ErrDetailCodeSharedNamespaceUnsupported 与其他环境共用命名空间的环境不支持该部署（如 Helm 应用、使用组件）
+	ErrDetailCodeSharedNamespaceUnsupported ErrDetailCode = "SHARED_NAMESPACE_UNSUPPORTED"
+
+	// ErrDetailCodeScopedEnvVarKeyConflict 同一作用域内环境变量 Key 已存在
+	ErrDetailCodeScopedEnvVarKeyConflict ErrDetailCode = "SCOPED_ENV_VAR_KEY_CONFLICT"
+
+	// ErrDetailCodePolarisAccessPointInUse 北极星接入点仍绑定着集群，或仍有北极星配置固定使用它
+	ErrDetailCodePolarisAccessPointInUse ErrDetailCode = "POLARIS_ACCESS_POINT_IN_USE"
+	// ErrDetailCodePolarisClusterInUse 集群上有环境被北极星配置使用，不能解绑或换绑
+	ErrDetailCodePolarisClusterInUse ErrDetailCode = "POLARIS_CLUSTER_IN_USE"
+	// ErrDetailCodeClusterTokenInUse 集群 Token 仍被集群使用，不能删除
+	ErrDetailCodeClusterTokenInUse ErrDetailCode = "CLUSTER_TOKEN_IN_USE"
+	// ErrDetailCodeWorkspaceClusterInUse 集群仍被环境或北极星集群绑定使用，不能移除
+	ErrDetailCodeWorkspaceClusterInUse ErrDetailCode = "WORKSPACE_CLUSTER_IN_USE"
+	// ErrDetailCodeClusterNotRegistered 集群未接入空间，需要先在集群管理中接入
+	ErrDetailCodeClusterNotRegistered ErrDetailCode = "CLUSTER_NOT_REGISTERED"
+	// ErrDetailCodeClusterTokenUnauthorized BCS 网关拒绝了空间的集群 Token：Token 无效，或所属用户没有权限
+	ErrDetailCodeClusterTokenUnauthorized ErrDetailCode = "CLUSTER_TOKEN_UNAUTHORIZED" // #nosec G101 -- 错误详情码，不是凭证
+
+	// ErrDetailCodeInvalidField 请求参数中的字段不合法，message 形如 "<字段>: <校验规则>"
+	ErrDetailCodeInvalidField ErrDetailCode = "INVALID_FIELD"
 )

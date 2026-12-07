@@ -35,9 +35,9 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/testutil"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/testutil/kubetest"
 	clusteraddon "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/clusteraddon"
 	helmdeploy "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/helm"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/database"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/helm"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/kubernetes/cluster"
 )
@@ -50,7 +50,7 @@ var _ = Describe("InstallOrUpgradeClusterAddon", func() {
 			defer pullMock.UnPatch()
 			def := &clusteraddon.ClusterAddonDef{Name: "test-addon", UnsupportedOnFederation: unsupported}
 			err := clusteraddon.InstallOrUpgradeClusterAddon(
-				context.Background(), def, addonEnvironment("cluster", isFederation), "namespace", "1.0.0", nil,
+				context.Background(), def, addonTarget("cluster", isFederation), "namespace", "1.0.0", nil,
 			)
 			if rejected {
 				Expect(errors.Is(err, clusteraddon.ErrAddonNotApplicable)).To(BeTrue())
@@ -83,7 +83,7 @@ var _ = Describe("InstallOrUpgradeClusterAddon", func() {
 					}).
 					Build()
 				Expect(clusteraddon.InstallOrUpgradeClusterAddon(context.Background(), def,
-					addonEnvironment("cluster", false), "bcs-system", "1.0.0", nil)).To(Succeed())
+					addonTarget("cluster", false), "bcs-system", "1.0.0", nil)).To(Succeed())
 			})
 		},
 		Entry("upgrade the discovered release", &helm.Release{Name: "hook-operator"}, nil, "hook-operator"),
@@ -102,7 +102,7 @@ var _ = Describe("InstallOrUpgradeClusterAddon", func() {
 			}).Build()
 			deploy := mockey.Mock(helmdeploy.RunHelmRelease).Return(&helmrelease.Release{}, nil).Build()
 			err := clusteraddon.InstallOrUpgradeClusterAddon(context.Background(), def,
-				addonEnvironment("cluster", false), "bcs-system", "1.0.0", nil)
+				addonTarget("cluster", false), "bcs-system", "1.0.0", nil)
 			Expect(err).To(MatchError(ContainSubstring("is already used by chart another-chart")))
 			Expect(deploy.Times()).To(BeZero())
 		})
@@ -124,7 +124,7 @@ var _ = Describe("UninstallClusterAddon", func() {
 				}).
 				Build()
 			Expect(
-				clusteraddon.UninstallClusterAddon(context.Background(), def, "cluster", "bcs-system"),
+				clusteraddon.UninstallClusterAddon(context.Background(), def, "ws", "cluster", "bcs-system"),
 			).To(Succeed())
 		})
 	})
@@ -139,36 +139,35 @@ var _ = Describe("Deploy", func() {
 		addonDef     *clusteraddon.ClusterAddonDef
 		repoIndex    *clusteraddon.RepoIndex
 		chartVersion string
-		store        clusteraddon.ClusterAddonDefStore
+		store        *clusteraddon.ClusterAddonDefStore
 		mocker       *mockey.Mocker
 		clusterCfg   *cluster.Config
 	)
 
 	BeforeEach(func() {
-		ctx = context.Background()
+		ctx = testutil.NewDefaultTenantContext()
 
 		// 获取测试集群配置，mock cluster.NewConfig 使所有 k8s/helm 操作走测试集群
 		var err error
-		clusterCfg, err = testutil.TestClusterConfig("")
-		if errors.Is(err, testutil.ErrKubeConfigNotFound) {
+		clusterCfg, err = kubetest.TestClusterConfig("")
+		if errors.Is(err, kubetest.ErrKubeConfigNotFound) {
 			Skip(err.Error())
 		}
 		Expect(err).NotTo(HaveOccurred())
 		mocker = mockey.Mock(cluster.NewConfig).Return(clusterCfg).Build()
 
 		// 初始化 store 并通过 LoadBuiltinFromFolder 加载测试 addon 定义
-		store, err = clusteraddon.NewClusterAddonDefStoreMongo(database.Client(), database.Name())
-		Expect(err).NotTo(HaveOccurred())
+		store = testutil.NewStore(GinkgoT(), clusteraddon.ClusterAddonDefMeta)
 
 		err = clusteraddon.LoadBuiltinFromFolder(ctx, store, "assets/testaddons/valid")
 		Expect(err).NotTo(HaveOccurred())
 
 		// 从 DB 中获取测试 addon 定义
-		addonDef, err = store.Get(ctx, "bkms-test-chart")
+		addonDef, err = store.Get(ctx, clusteraddon.ByName("bkms-test-chart"))
 		Expect(err).NotTo(HaveOccurred())
 
 		// 检查 Helm 仓库是否可达并获取可用 chart 版本
-		repoIndex, err = clusteraddon.FetchRepoIndex()
+		repoIndex, err = clusteraddon.FetchRepoIndex(ctx)
 		if err != nil {
 			Skip("Helm repo not reachable: " + err.Error())
 		}
@@ -191,7 +190,7 @@ var _ = Describe("Deploy", func() {
 
 		if namespace != "" {
 			// 先尝试卸载 release（忽略错误，可能测试中已卸载）
-			_ = clusteraddon.UninstallClusterAddon(ctx, addonDef, clusterID, namespace)
+			_ = clusteraddon.UninstallClusterAddon(ctx, addonDef, "", clusterID, namespace)
 			// 回收命名空间
 			clientSet, err := kubernetes.NewForConfig(clusterCfg.Rest)
 			if err == nil {
@@ -200,7 +199,7 @@ var _ = Describe("Deploy", func() {
 		}
 
 		// 清理测试 addon 定义
-		_, _ = store.Delete(ctx, addonDef.Name)
+		_ = store.DeleteIfExists(ctx, clusteraddon.ByName(addonDef.Name))
 	})
 
 	Describe("Full addon lifecycle: list → install → upgrade → uninstall", func() {
@@ -209,7 +208,7 @@ var _ = Describe("Deploy", func() {
 			addons := clusteraddon.BuildAddonInfoList(
 				ctx,
 				[]*clusteraddon.ClusterAddonDef{addonDef},
-				addonEnvironment(clusterID, false),
+				addonTarget(clusterID, false),
 				namespace,
 				repoIndex,
 			)
@@ -229,7 +228,7 @@ var _ = Describe("Deploy", func() {
 
 			By("2. 安装 addon")
 			err := clusteraddon.InstallOrUpgradeClusterAddon(
-				ctx, addonDef, addonEnvironment(clusterID, false), namespace, chartVersion,
+				ctx, addonDef, addonTarget(clusterID, false), namespace, chartVersion,
 				map[string]any{"initialKey": "initialValue"},
 			)
 			Expect(err).NotTo(HaveOccurred())
@@ -244,7 +243,7 @@ var _ = Describe("Deploy", func() {
 
 			By("4. 更新 addon（变更 values）")
 			err = clusteraddon.InstallOrUpgradeClusterAddon(
-				ctx, addonDef, addonEnvironment(clusterID, false), namespace, chartVersion,
+				ctx, addonDef, addonTarget(clusterID, false), namespace, chartVersion,
 				map[string]any{"updatedKey": "updatedValue"},
 			)
 			Expect(err).NotTo(HaveOccurred())
@@ -257,7 +256,7 @@ var _ = Describe("Deploy", func() {
 			Expect(addon.InstallInfo.CurrentValues).To(ContainSubstring("updatedValue"))
 
 			By("6. 卸载 addon")
-			err = clusteraddon.UninstallClusterAddon(ctx, addonDef, clusterID, namespace)
+			err = clusteraddon.UninstallClusterAddon(ctx, addonDef, "", clusterID, namespace)
 			Expect(err).NotTo(HaveOccurred())
 
 			By("7. 查询卸载后状态，验证回到未安装")

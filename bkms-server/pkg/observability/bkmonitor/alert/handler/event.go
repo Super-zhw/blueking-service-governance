@@ -22,11 +22,14 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/pkg/errors"
 	"github.com/samber/lo"
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
 	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
 	bkmapi "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/cloudapi/bkmonitor"
 	alertevent "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/observability/bkmonitor/alert/event"
@@ -78,9 +81,9 @@ func (h *Handler) ListAlertEvents(c *gin.Context) {
 		bkerrs.AbortWithErr(c, err)
 		return
 	}
-	ws, err := h.registry.WorkspaceStore.Get(ctx, app.WorkspaceID)
+	ws, err := h.workspaces().Get(ctx, workspace.ByWorkspaceID(app.WorkspaceID))
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get workspace"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "get workspace"))
 		return
 	}
 
@@ -96,7 +99,7 @@ func (h *Handler) ListAlertEvents(c *gin.Context) {
 
 	rules, err := h.alertStrategyService().ListByApp(ctx, app.WorkspaceID, app.ID)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "list alert strategies by app"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "list alert strategies by app"))
 		return
 	}
 	strategyIDs, remoteToBKMS := collectRemoteStrategyIDsForAppAlerts(rules, queryInput.AlertDisplayName)
@@ -115,7 +118,7 @@ func (h *Handler) ListAlertEvents(c *gin.Context) {
 	}
 	resp, err := alertevent.NewService().SearchByStrategyIDs(ctx, ws, operator, strategyIDs, searchInput)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "search alerts by app"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "search alerts by app"))
 		return
 	}
 
@@ -171,15 +174,17 @@ func (h *Handler) ListAlertEventsByStrategy(c *gin.Context) {
 		bkerrs.AbortWithErr(c, err)
 		return
 	}
-	ws, err := h.registry.WorkspaceStore.Get(ctx, app.WorkspaceID)
+	ws, err := h.workspaces().Get(ctx, workspace.ByWorkspaceID(app.WorkspaceID))
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get workspace"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "get workspace"))
 		return
 	}
 
 	strategyObjID, err := bson.ObjectIDFromHex(uriInput.StrategyID)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Errorf(bkerrs.ErrCodeInvalidRequest, "invalid strategy ID"))
+		bkerrs.AbortWithErr(c, bkerrs.Errorf(
+			bkerrs.ErrCodeInvalidRequest, i18n.Msg("invalid alert strategy ID"),
+		))
 		return
 	}
 
@@ -213,7 +218,7 @@ func (h *Handler) ListAlertEventsByStrategy(c *gin.Context) {
 		ctx, ws, operator, strategyIDs, queryInput.ToSearchInput(),
 	)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "search alerts by strategy"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "search alerts by strategy"))
 		return
 	}
 
@@ -255,7 +260,7 @@ func (h *Handler) GetAlertDetail(c *gin.Context) {
 
 	detail, err := alertevent.NewService().GetDetail(ctx, ws, auth.MustGetUser(ctx).ID, uriInput.AlertID)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get alert detail"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "get alert detail"))
 		return
 	}
 

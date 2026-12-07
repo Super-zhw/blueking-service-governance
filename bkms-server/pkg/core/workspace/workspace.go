@@ -45,6 +45,8 @@ type Workspace struct {
 	// ID 工作空间唯一标识
 	// 1-27 字符的空间 ID，由小写字母、数字、中划线组成，以小写字母开头
 	ID string `bson:"id"`
+	// TenantID 所属租户，由 store 层自动写入
+	TenantID string `json:"-" bson:"tenantID"`
 	// DisplayName 展示用名称，一般为中文名（1-64 字符）
 	DisplayName string `bson:"displayName"`
 	// Description 描述信息（0-512 字符）
@@ -85,6 +87,15 @@ type BkSystems struct {
 	BkLogProjectID string `bson:"bkLogProjectID"`
 	// BkMonitorProjectID 蓝鲸监控平台项目 ID
 	BkMonitorProjectID string `bson:"bkMonitorProjectID"`
+
+	// BkBSCPProjectID BSCP 项目 ID
+	BkBSCPProjectID string `bson:"bkBSCPProjectID"`
+	// BkBSCPProjectKey BSCP 项目 Key（如 BK-BSCP-12345）
+	BkBSCPProjectKey string `bson:"bkBSCPProjectKey"`
+	// BscpToken BSCP Credential token
+	BscpToken string `bson:"bscpToken" audit:"mask"`
+	// BscpCredentialID BSCP Credential ID
+	BscpCredentialID string `bson:"bscpCredentialID"`
 
 	// BkCCBizID bkcc 业务 ID
 	BkCCBizID string `bson:"bkCCBizID"`

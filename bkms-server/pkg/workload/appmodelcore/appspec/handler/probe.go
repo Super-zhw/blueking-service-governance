@@ -19,11 +19,11 @@
 package handler
 
 import (
-	"errors"
-
 	"github.com/gin-gonic/gin"
+	"github.com/pkg/errors"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/audit"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
@@ -172,13 +172,13 @@ func (h *Handler) DeleteEnvAppSpecProbeByType(c *gin.Context) {
 		return
 	}
 
-	probes, err := appspec.GetEnvSection(ctx, h.registry.AppSpecStore, app.ID, env.Name, appspec.ProbeSection)
+	probes, err := appspec.GetEnvSection(ctx, h.registry.DB, app.ID, env.Name, appspec.ProbeSection)
 	if err != nil {
 		if errors.Is(err, appspec.ErrAppSpecNotFound) {
 			ginutils.OK(c, serializer.EmptyOutput{})
 			return
 		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "getting env probe for deletion"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "get environment probe for deletion"))
 		return
 	}
 	if probes == nil {
@@ -215,7 +215,7 @@ func (h *Handler) DeleteEnvAppSpecProbeByType(c *gin.Context) {
 
 	if err = appspec.SetEnvSection(
 		ctx,
-		h.registry.AppSpecStore,
+		h.registry.DB,
 		app.ID,
 		env.Name,
 		appspec.ProbeSection,
@@ -223,10 +223,12 @@ func (h *Handler) DeleteEnvAppSpecProbeByType(c *gin.Context) {
 		appspec.SectionWriteModeReplace,
 	); err != nil {
 		if errors.Is(err, appspec.ErrAppSpecValidation) {
-			bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidRequest, "validate env probe"))
+			bkerrs.AbortWithErr(c, bkerrs.Wrap(
+				err, bkerrs.ErrCodeInvalidRequest, i18n.Msg("invalid environment probe configuration"),
+			))
 			return
 		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "deleting env probe by type"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "delete environment probe by type"))
 		return
 	}
 	addAppSpecAudit(ctx, app, env.Name, audit.OperationTypeUpdate, oldProbes, updated)

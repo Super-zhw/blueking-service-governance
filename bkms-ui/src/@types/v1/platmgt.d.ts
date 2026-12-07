@@ -32,6 +32,10 @@ export interface ListPlatWorkspacesRequest {
    */
   state?: string;
   /**
+   * 租户 ID 过滤，为空时返回全部租户的工作空间
+   */
+  tenantID?: string;
+  /**
    * 排序字段：id / displayName / updatedAt
    */
   sortBy?: string;
@@ -88,6 +92,38 @@ export interface RevokeWorkspaceAdminRequest {
   workspaceID: string;
 }
 
+export interface ListPlatCfgSwitchesRequest {
+  /**
+   * 工作空间 ID
+   */
+  workspaceID: string;
+}
+
+export type UpdatePlatCfgSwitchRequest = UpdatePlatCfgSwitchInput & {
+  /**
+   * 工作空间 ID
+   */
+  workspaceID: string;
+  /**
+   * 开关标识：bscp / rainbowTConf
+   */
+  key: string;
+};
+
+export interface GetPlatWorkspaceImageRegistryRequest {
+  /**
+   * 工作空间 ID
+   */
+  workspaceID: string;
+}
+
+export type UpdatePlatWorkspaceImageRegistryRequest = UpdateImageRegistryInput & {
+  /**
+   * 工作空间 ID
+   */
+  workspaceID: string;
+};
+
 export interface ListRoleBindingsResponse {
   data?: RoleBindingOutput[];
 }
@@ -132,6 +168,86 @@ export interface GrantAdminInput {
   isTemporary: boolean;
 }
 
+export interface PlatCfgSwitchListResponse {
+  data?: PlatCfgSwitchOutput[];
+}
+
+export interface UpdatePlatCfgSwitchInput {
+  /**
+   * 是否开启；使用指针以区分字段缺失与显式传 false
+   */
+  enabled: boolean;
+}
+
+export interface PlatCfgSwitchResponse {
+  data?: PlatCfgSwitchOutput;
+}
+
+export interface ImageRegistryResponse {
+  data?: ImageRegistryOutput;
+}
+
+export interface UpdateImageRegistryInput {
+  /**
+   * 外部镜像仓库密码；留空表示沿用该空间已有外部仓库的密码
+   */
+  password?: string;
+  /**
+   * 外部镜像仓库地址，形如 mirrors.tencent.com/my-namespace，不带协议前缀
+   */
+  registry?: string;
+  /**
+   * 目标镜像仓库类型：builtin（切回平台镜像仓库，其余字段不生效）/ external（外部镜像仓库）
+   */
+  type: "builtin" | "external";
+  /**
+   * 外部镜像仓库账号
+   */
+  username?: string;
+}
+
+export interface ImageRegistryOutput {
+  /**
+   * 镜像密码，配置缺失时为空
+   */
+  password?: string;
+  /**
+   * 镜像仓库地址（含命名空间），配置缺失时为空
+   */
+  registry?: string;
+  /**
+   * 镜像仓库类型：builtin（平台镜像仓库）/ external（外部镜像仓库）
+   */
+  type?: string;
+  /**
+   * 镜像账号，配置缺失时为空
+   */
+  username?: string;
+}
+
+export interface PlatCfgSwitchOutput {
+  /**
+   * 是否开启
+   */
+  enabled?: boolean;
+  /**
+   * 开关标识：bscp / rainbowTConf
+   */
+  key?: string;
+  /**
+   * 展示名称
+   */
+  name?: string;
+  /**
+   * 最近修改时间，从未设置过时为 null
+   */
+  updatedAt?: string;
+  /**
+   * 最近修改人，从未设置过时为空
+   */
+  updater?: string;
+}
+
 export interface RoleStatusOutput {
   /**
    * 当前目标用户是否拥有指定工作空间角色
@@ -164,6 +280,10 @@ export interface WorkspaceInfoOutput {
    * 工作空间状态
    */
   state?: string;
+  /**
+   * 所属租户 ID
+   */
+  tenantID?: string;
   /**
    * 更新时间
    */
@@ -245,6 +365,10 @@ export interface WorkspaceWithStatsOutput {
    * 工作空间状态
    */
   state?: string;
+  /**
+   * 所属租户 ID
+   */
+  tenantID?: string;
   /**
    * 更新时间
    */

@@ -31,14 +31,18 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app/appcfg"
+	appcfgapierrs "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app/appcfg/apierrs"
 	slz "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app/appcfg/serializer"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime/runtimemod/mods"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/audit"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/perm"
 	storereg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/helmcore/arrangement"
 )
 
@@ -52,6 +56,14 @@ type Handler struct {
 // New creates a Handler.
 func New(registry *storereg.Registry) *Handler {
 	return &Handler{registry: registry}
+}
+
+func (h *Handler) configFiles() *appcfg.AppConfigFileStore {
+	return store.Of(h.registry.DB, appcfg.AppConfigFileMeta)
+}
+
+func (h *Handler) configFileDefs() *appcfg.AppConfigFileDefStore {
+	return store.Of(h.registry.DB, appcfg.AppConfigFileDefMeta)
 }
 
 // CreateAppConfigFile 创建一个应用配置文件。
@@ -77,68 +89,77 @@ func (h *Handler) CreateAppConfigFile(c *gin.Context) {
 		bkerrs.AbortWithErr(c, err)
 		return
 	}
-
 	ctx := c.Request.Context()
 	app, err := perm.ValidateAppByID(ctx, h.registry, uriInput.AppID, perm.TypeView)
 	if err != nil {
 		bkerrs.AbortWithErr(c, err)
 		return
 	}
-
 	baseID, err := h.validateBaseAppConfigFileID(ctx, app.ID, input.Type, input.BaseAppConfigFileID)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidArgument, "validate baseAppConfigFileID"))
+		bkerrs.AbortInvalidArg(
+			c,
+			err,
+			i18n.Msg("the base file must be an existing normal config file of the current app"),
+		)
 		return
 	}
-
 	fileFormat := appcfg.FileFormat(input.FileFormat)
 	sourceType := appcfg.ContentSourceType(input.ContentSourceType)
 	bscpCfg, err := h.validateBSCPConfig(ctx, sourceType, input.BscpConfig, fileFormat)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidArgument, "validate BSCP config"))
+		bkerrs.AbortWithErr(c, pkgerrors.Wrap(err, "validate BSCP config"), appcfgapierrs.BSCPConfigRules)
 		return
 	}
-
 	envName := appcfg.EnvNameDefault
 	if input.EnvName != nil {
 		envName = *input.EnvName
 	}
-
 	creator := auth.MustGetUser(ctx).ID
 	acfService := appcfg.NewAppConfigFileService(
-		h.registry.AppConfigFileStore,
-		h.registry.AppConfigFileDefStore,
-		h.registry.AppConfigFileVersionStore,
+		h.registry.DB,
 	)
-	obj, err := acfService.Create(
-		ctx,
-		appcfg.CreateCfgFileParams{
-			AppID:               app.ID,
-			EnvName:             envName,
-			Name:                input.Name,
-			Type:                appcfg.AppConfigFileType(input.Type),
-			ContentSourceType:   sourceType,
-			Format:              fileFormat,
-			BaseAppConfigFileID: baseID,
-			BSCPConfig:          bscpCfg,
-			Creator:             creator,
-			Description:         input.Description,
-			ConfigKind:          appcfg.ConfigKindFramework,
-		},
-	)
-	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "creating app config file"))
-		return
+	params := appcfg.CreateCfgFileParams{
+		AppID:               app.ID,
+		EnvName:             envName,
+		Name:                input.Name,
+		Type:                appcfg.AppConfigFileType(input.Type),
+		ContentSourceType:   sourceType,
+		Format:              fileFormat,
+		BaseAppConfigFileID: baseID,
+		BSCPConfig:          bscpCfg,
+		Creator:             creator,
+		Description:         input.Description,
+		ConfigKind:          appcfg.ConfigKindFramework,
+		AppType:             app.Type,
+		Framework:           mods.Of(app).Stack.Framework,
 	}
-
-	h.addAppConfigFileAudit(
-		ctx,
-		app,
-		obj.EnvName,
-		audit.OperationTypeCreate,
-		nil,
-		buildAppConfigFileAuditData(obj, input.Name),
-	)
+	// 框架页按环境保存会带 overlay + envName。这里改挂到已有 def，避免 Create 再建一条孤儿 framework def。
+	var obj *appcfg.AppConfigFile
+	if appcfg.IsFrameworkEnvOverlayCreate(params) {
+		attached, attachErr := acfService.AttachFrameworkEnvOverlay(ctx, params)
+		if attachErr != nil {
+			bkerrs.AbortWithErr(
+				c,
+				pkgerrors.Wrap(attachErr, "attaching framework env overlay"),
+				appcfgapierrs.InvalidConfigSpec,
+			)
+			return
+		}
+		obj = &attached.AppConfigFile
+	} else {
+		obj, err = acfService.Create(ctx, params)
+		if err != nil {
+			bkerrs.AbortWithErr(
+				c,
+				pkgerrors.Wrap(err, "creating app config file"),
+				appcfgapierrs.InvalidConfigSpec,
+			)
+			return
+		}
+	}
+	h.addAppConfigFileAudit(ctx, app, obj.EnvName, audit.OperationTypeCreate, nil,
+		buildAppConfigFileAuditData(obj, input.Name))
 	ginutils.OK(c, slz.CreateAppConfigFileOutput{
 		Item: new(slz.AppConfigFileOutputObj).FromModel(*obj, input.Name),
 	})
@@ -146,8 +167,8 @@ func (h *Handler) CreateAppConfigFile(c *gin.Context) {
 
 // UpdateAppConfigFile 更新应用配置文件的 BSCP 绑定关系和 overlay base 引用。
 //
-// 职责说明：本接口负责 file 级字段的更新（baseAppConfigFileID、bscpConfig），
-// 与新接口各司其职：
+// 职责说明：本接口只更新 file 级字段（baseAppConfigFileID、bscpConfig），不修改文件名。
+// Helm 编辑表单改名称、基础 values 和 BSCP 时走 PUT /app-config-file-defs/:id/helm-file。
 //
 //   - def 级字段（名称 / mountDir / 环境策略等） → PUT /app-config-file-defs/:id
 //
@@ -187,7 +208,11 @@ func (h *Handler) UpdateAppConfigFile(c *gin.Context) {
 	if input.BaseAppConfigFileID != "" {
 		baseID, vErr := h.validateBaseAppConfigFileID(ctx, app.ID, string(acf.Type), input.BaseAppConfigFileID)
 		if vErr != nil {
-			bkerrs.AbortWithErr(c, bkerrs.Wrap(vErr, bkerrs.ErrCodeInvalidArgument, "validate baseAppConfigFileID"))
+			bkerrs.AbortInvalidArg(
+				c,
+				vErr,
+				i18n.Msg("the base file must be an existing normal config file of the current app"),
+			)
 			return
 		}
 		acf.BaseAppConfigFileID = baseID
@@ -196,22 +221,24 @@ func (h *Handler) UpdateAppConfigFile(c *gin.Context) {
 	if input.BscpConfig != nil {
 		bscpCfg, vErr := h.validateBSCPConfig(ctx, acf.ContentSourceType, input.BscpConfig, acf.GetConfigFormat())
 		if vErr != nil {
-			bkerrs.AbortWithErr(c, bkerrs.Wrap(vErr, bkerrs.ErrCodeInvalidArgument, "validate BSCP config"))
+			bkerrs.AbortWithErr(c, pkgerrors.Wrap(vErr, "validate BSCP config"), appcfgapierrs.BSCPConfigRules)
 			return
 		}
 		acf.BSCPConfig = bscpCfg
 	}
 
-	oldName := h.resolveDefName(ctx, acf.DefID)
+	def, err := h.configFileDefs().GetByID(ctx, acf.DefID)
+	if err != nil {
+		bkerrs.AbortInternal(c, pkgerrors.Wrap(err, "get config file def"))
+		return
+	}
 
 	operator := auth.MustGetUser(ctx).ID
 	acfService := appcfg.NewAppConfigFileService(
-		h.registry.AppConfigFileStore,
-		h.registry.AppConfigFileDefStore,
-		h.registry.AppConfigFileVersionStore,
+		h.registry.DB,
 	)
 	if err = acfService.UpdateFile(
-		ctx, acf, input.Name, operator,
+		ctx, acf, def.Name, operator,
 		appcfg.UpdateCfgFileOptions{
 			OperationType:          appcfg.AppConfigFileVersionOperationTypeUpdate,
 			Description:            input.Description,
@@ -222,19 +249,16 @@ func (h *Handler) UpdateAppConfigFile(c *gin.Context) {
 			bkerrs.AbortWithErr(c, bkerrs.WrapAppConfigFileVersionConflict(err, app.ID, acf.ID.Hex()))
 			return
 		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "create app config file version"))
+		bkerrs.AbortInternal(c, pkgerrors.Wrap(err, "create app config file version"))
 		return
 	}
 
-	// TODO: 老接口兼容——同步更新 def name，迁移新接口后可删除
-	h.syncDefName(ctx, acf.DefID, input.Name, oldName)
-
 	h.addAppConfigFileAudit(ctx, app, acf.EnvName, audit.OperationTypeUpdate,
-		buildAppConfigFileAuditData(&oldAcf, oldName),
-		buildAppConfigFileAuditData(acf, input.Name),
+		buildAppConfigFileAuditData(&oldAcf, def.Name),
+		buildAppConfigFileAuditData(acf, def.Name),
 	)
 	ginutils.OK(c, slz.UpdateAppConfigFileOutput{
-		Item: new(slz.AppConfigFileOutputObj).FromModel(*acf, input.Name),
+		Item: new(slz.AppConfigFileOutputObj).FromModel(*acf, def.Name),
 	})
 }
 
@@ -278,11 +302,14 @@ func (h *Handler) ListAppConfigFiles(c *gin.Context) {
 	}
 
 	// 存量接口只返回 framework 类型，过滤掉 plain 文件。
-	frameworkDefs, err := h.registry.AppConfigFileDefStore.ListByApp(
-		ctx, app.ID, appcfg.DefFilterConfigKind(appcfg.ConfigKindFramework),
+	frameworkDefs, err := appcfg.ListDefsByApp(
+		ctx,
+		h.configFileDefs(),
+		app.ID,
+		appcfg.DefFilterConfigKind(appcfg.ConfigKindFramework),
 	)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "listing framework defs"))
+		bkerrs.AbortInternal(c, pkgerrors.Wrap(err, "listing framework defs"))
 		return
 	}
 	frameworkDefIDs := make([]bson.ObjectID, 0, len(frameworkDefs))
@@ -297,9 +324,9 @@ func (h *Handler) ListAppConfigFiles(c *gin.Context) {
 		return
 	}
 
-	appConfigFiles, err := h.registry.AppConfigFileStore.List(ctx, app.ID, opts...)
+	appConfigFiles, err := appcfg.ListFiles(ctx, h.configFiles(), app.ID, opts...)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "listing app config files"))
+		bkerrs.AbortInternal(c, pkgerrors.Wrap(err, "listing app config files"))
 		return
 	}
 
@@ -307,7 +334,7 @@ func (h *Handler) ListAppConfigFiles(c *gin.Context) {
 	defNameMap := make(map[bson.ObjectID]string)
 	for _, acf := range appConfigFiles {
 		if _, ok := defNameMap[acf.DefID]; !ok {
-			if def, dErr := h.registry.AppConfigFileDefStore.GetByID(ctx, acf.DefID); dErr == nil {
+			if def, dErr := h.configFileDefs().GetByID(ctx, acf.DefID); dErr == nil {
 				defNameMap[acf.DefID] = def.Name
 			}
 		}
@@ -361,21 +388,21 @@ func (h *Handler) DeleteAppConfigFile(c *gin.Context) {
 
 	id, err := uriInput.AppConfigFileObjectID()
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidArgument, "parse app config file ID"))
+		bkerrs.AbortInvalidArg(c, err, i18n.Msg("invalid config file ID"))
 		return
 	}
 
 	// 先查 def 获取 name
 	defName := ""
-	if acf, gErr := h.registry.AppConfigFileStore.GetByID(ctx, id); gErr == nil {
-		if def, dErr := h.registry.AppConfigFileDefStore.GetByID(ctx, acf.DefID); dErr == nil {
+	if acf, gErr := h.configFiles().GetByID(ctx, id); gErr == nil {
+		if def, dErr := h.configFileDefs().GetByID(ctx, acf.DefID); dErr == nil {
 			defName = def.Name
 			// 禁止通过旧接口删除 plain 环境实例
 			if def.ConfigKind == appcfg.ConfigKindPlain && acf.EnvName != appcfg.EnvNameDefault {
 				bkerrs.AbortWithErr(c, bkerrs.Wrap(
 					appcfg.ErrPlainEnvInstanceDeleteNotAllowed,
 					bkerrs.ErrCodeInvalidArgument,
-					"plain env instance cannot be deleted via legacy API",
+					i18n.Msg("plain environment instances cannot be deleted through this API"),
 				))
 				return
 			}
@@ -383,13 +410,11 @@ func (h *Handler) DeleteAppConfigFile(c *gin.Context) {
 	}
 
 	acfService := appcfg.NewAppConfigFileService(
-		h.registry.AppConfigFileStore,
-		h.registry.AppConfigFileDefStore,
-		h.registry.AppConfigFileVersionStore,
+		h.registry.DB,
 	)
 	oldAcf, err := acfService.DeleteFile(ctx, app.ID, id)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "deleting app config file"))
+		bkerrs.AbortWithErr(c, pkgerrors.Wrapf(err, "deleting app config file %s", id.Hex()))
 		return
 	}
 
@@ -434,17 +459,16 @@ func (h *Handler) GetAppConfigFileDetails(c *gin.Context) {
 	}
 
 	provider, err := appcfg.NewBaseContentProvider(
-		h.registry.AppConfigFileStore,
-		h.registry.AppConfigFileDefStore,
+		h.registry.DB,
 		acf,
 	)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "creating values file editor"))
+		bkerrs.AbortInternal(c, pkgerrors.Wrap(err, "creating values file editor"))
 		return
 	}
 	info, err := provider.GetInfo(ctx)
 	if err != nil && !pkgerrors.Is(err, appcfg.ErrBaseContentEmpty) {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "getting base content info"))
+		bkerrs.AbortInternal(c, pkgerrors.Wrap(err, "getting base content info"))
 		return
 	}
 
@@ -459,9 +483,9 @@ func (h *Handler) GetAppConfigFileDetails(c *gin.Context) {
 		}
 	}
 
-	editor, err := appcfg.NewAppConfigFileEditor(h.registry.AppConfigFileStore, h.registry.AppConfigFileDefStore, acf)
+	editor, err := appcfg.NewAppConfigFileEditor(h.registry.DB, acf)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "creating values file editor"))
+		bkerrs.AbortInternal(c, pkgerrors.Wrap(err, "creating values file editor"))
 		return
 	}
 
@@ -591,17 +615,18 @@ func (h *Handler) PreviewOverlayMerge(c *gin.Context) {
 
 	baseID, err := uriInput.AppConfigFileObjectID()
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidArgument, "parse app config file ID"))
+		bkerrs.AbortInvalidArg(c, err, i18n.Msg("invalid config file ID"))
 		return
 	}
-	baseFile, err := h.registry.AppConfigFileStore.GetByID(ctx, baseID)
+	baseFile, err := h.configFiles().GetByID(ctx, baseID)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get base app config file"))
+		bkerrs.AbortWithErr(c, pkgerrors.Wrapf(err, "get base app config file %s", baseID.Hex()))
 		return
 	}
 
 	virtualConfig := &appcfg.AppConfigFile{
-		Type: appcfg.AppConfigFileTypeOverlay,
+		AppID: baseFile.AppID,
+		Type:  appcfg.AppConfigFileTypeOverlay,
 		VersionedContent: appcfg.VersionedContent{
 			ContentSourceType:   appcfg.ContentSourceTypeLocal,
 			BaseAppConfigFileID: &baseID,
@@ -610,22 +635,21 @@ func (h *Handler) PreviewOverlayMerge(c *gin.Context) {
 		},
 	}
 	if validateErr := validateFileContent(input.OverlayContent, baseFile.GetConfigFormat()); validateErr != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(validateErr, bkerrs.ErrCodeInvalidArgument, "validate overlayContent"))
+		bkerrs.AbortInvalidArg(c, validateErr, i18n.Msg("overlay content is not valid YAML"))
 		return
 	}
 
 	editor, err := appcfg.NewAppConfigFileEditor(
-		h.registry.AppConfigFileStore,
-		h.registry.AppConfigFileDefStore,
+		h.registry.DB,
 		virtualConfig,
 	)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "create editor"))
+		bkerrs.AbortInternal(c, pkgerrors.Wrap(err, "create editor"))
 		return
 	}
 	compiledContent, err := editor.GetCompiledContent(ctx)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "compile content"))
+		bkerrs.AbortInternal(c, pkgerrors.Wrap(err, "compile content"))
 		return
 	}
 
@@ -647,7 +671,7 @@ func (h *Handler) updateContentOrOverlay(
 	expectedCurrentVersion *int64,
 ) (*slz.UpdateAppConfigFileContentOutput, error) {
 	if fileType != appcfg.AppConfigFileTypeNormal && fileType != appcfg.AppConfigFileTypeOverlay {
-		return nil, bkerrs.Errorf(bkerrs.ErrCodeInvalidArgument, "invalid values file type: %s", fileType)
+		return nil, bkerrs.Errorf(bkerrs.ErrCodeInternalServerError, "invalid values file type: %s", fileType)
 	}
 	app, acf, err := h.validateAndGetAppConfigFile(ctx, appID, id, perm.TypeEdit)
 	if err != nil {
@@ -656,12 +680,16 @@ func (h *Handler) updateContentOrOverlay(
 	oldAcf := *acf
 
 	if validateErr := validateFileContent(content, acf.GetConfigFormat()); validateErr != nil {
-		return nil, bkerrs.Wrap(validateErr, bkerrs.ErrCodeInvalidArgument, "validate file content")
+		return nil, bkerrs.Wrap(
+			validateErr,
+			bkerrs.ErrCodeInvalidArgument,
+			i18n.Msg("config file content is not valid YAML"),
+		)
 	}
 
-	editor, err := appcfg.NewAppConfigFileEditor(h.registry.AppConfigFileStore, h.registry.AppConfigFileDefStore, acf)
+	editor, err := appcfg.NewAppConfigFileEditor(h.registry.DB, acf)
 	if err != nil {
-		return nil, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidArgument, "creating values file editor")
+		return nil, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "creating values file editor")
 	}
 
 	if fileType == appcfg.AppConfigFileTypeNormal {
@@ -670,7 +698,11 @@ func (h *Handler) updateContentOrOverlay(
 		err = editor.SetOverlayContent(content)
 	}
 	if err != nil {
-		return nil, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidArgument, "setting content")
+		return nil, bkerrs.Wrap(
+			err,
+			bkerrs.ErrCodeInvalidArgument,
+			i18n.Msg("this API cannot update the selected config file"),
+		)
 	}
 
 	compiledContent, err := editor.GetCompiledContent(ctx)
@@ -678,14 +710,26 @@ func (h *Handler) updateContentOrOverlay(
 		return nil, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "compiling new content")
 	}
 
-	arranger := arrangement.NewAppArranger(h.registry.AppStore)
+	arranger := arrangement.NewAppArranger()
 	validatedRet, err := arranger.ValidateFileContent(ctx, app, []byte(compiledContent), acf.GetConfigFormat())
 	if err != nil {
-		return nil, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidArgument, "validating file content")
+		return nil, bkerrs.Wrap(
+			err,
+			bkerrs.ErrCodeInvalidArgument,
+			i18n.Msg("config file content is invalid"),
+		)
 	}
 
 	operator := auth.MustGetUser(ctx).ID
-	if err = h.persistContentUpdate(ctx, app, &oldAcf, acf, operator, description, expectedCurrentVersion); err != nil {
+	if err = h.persistContentUpdate(
+		ctx,
+		app,
+		&oldAcf,
+		acf,
+		operator,
+		description,
+		expectedCurrentVersion,
+	); err != nil {
 		return nil, err
 	}
 
@@ -715,13 +759,11 @@ func (h *Handler) persistContentUpdate(
 ) error {
 	// TODO: 老接口 Name 从 def 获取，迁移后可简化
 	defName := ""
-	if def, dErr := h.registry.AppConfigFileDefStore.GetByID(ctx, acf.DefID); dErr == nil {
+	if def, dErr := h.configFileDefs().GetByID(ctx, acf.DefID); dErr == nil {
 		defName = def.Name
 	}
 	acfService := appcfg.NewAppConfigFileService(
-		h.registry.AppConfigFileStore,
-		h.registry.AppConfigFileDefStore,
-		h.registry.AppConfigFileVersionStore,
+		h.registry.DB,
 	)
 	if err := acfService.UpdateFile(
 		ctx, acf, defName, operator,
@@ -742,28 +784,4 @@ func (h *Handler) persistContentUpdate(
 		buildAppConfigFileAuditData(acf, defName),
 	)
 	return nil
-}
-
-// resolveDefName 从 def 获取文件名称，def 不存在时返回空字符串。
-// TODO: 老接口兼容辅助，迁移新接口后可删除。
-func (h *Handler) resolveDefName(ctx context.Context, defID bson.ObjectID) string {
-	def, err := h.registry.AppConfigFileDefStore.GetByID(ctx, defID)
-	if err != nil {
-		return ""
-	}
-	return def.Name
-}
-
-// syncDefName 老接口兼容：同步更新 def name。
-// TODO: 迁移新接口后可删除。
-func (h *Handler) syncDefName(ctx context.Context, defID bson.ObjectID, newName, oldName string) {
-	if newName == oldName {
-		return
-	}
-	def, err := h.registry.AppConfigFileDefStore.GetByID(ctx, defID)
-	if err != nil {
-		return
-	}
-	def.Name = newName
-	_, _ = h.registry.AppConfigFileDefStore.Update(ctx, *def)
 }

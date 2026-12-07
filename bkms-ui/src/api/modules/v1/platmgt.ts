@@ -6,7 +6,7 @@
 import type { Config } from '~/api/interceptors';
 import type { NoInfer } from '~/api/ts-helpers';
 import { v1Fetch } from '~/api/clients';
-import type { ListRoleBindingsRequest, RoleBindingOutput, AssignRolesRequest, ListRolesRequest, RoleOutput, RevokeRoleRequest, ListPlatWorkspacesRequest, PaginatedWorkspaceOutput, GetPlatWorkspaceStatsRequest, WorkspaceStatsOutput, GetPlatWorkspaceRequest, WorkspaceInfoOutput, GetWorkspaceRoleStatusRequest, RoleStatusOutput, GrantWorkspaceAdminRequest, RevokeWorkspaceAdminRequest } from '~/@types/v1/platmgt';
+import type { ListRoleBindingsRequest, RoleBindingOutput, AssignRolesRequest, ListRolesRequest, RoleOutput, RevokeRoleRequest, ListPlatWorkspacesRequest, PaginatedWorkspaceOutput, GetPlatWorkspaceStatsRequest, WorkspaceStatsOutput, GetPlatWorkspaceRequest, WorkspaceInfoOutput, GetWorkspaceRoleStatusRequest, RoleStatusOutput, GrantWorkspaceAdminRequest, RevokeWorkspaceAdminRequest, ListPlatCfgSwitchesRequest, PlatCfgSwitchOutput, UpdatePlatCfgSwitchRequest, GetPlatWorkspaceImageRegistryRequest, ImageRegistryOutput, UpdatePlatWorkspaceImageRegistryRequest } from '~/@types/v1/platmgt';
 
 export const PlatmgtService = {
   /**
@@ -79,6 +79,7 @@ export const PlatmgtService = {
    * @tag platmgt
    * @param keyword query string 搜索关键词，匹配空间 ID / 空间名称
    * @param state query string 空间状态过滤：Ready / Processing / Disabled
+   * @param tenantID query string 租户 ID 过滤，为空时返回全部租户的工作空间
    * @param sortBy query string 排序字段：id / displayName / updatedAt
    * @param sortOrder query string 排序方向：asc / desc
    * @param page query number required 页码，从 1 开始
@@ -165,4 +166,65 @@ export const PlatmgtService = {
     params?: NoInfer<Request>,
     config?: Config,
   ) => await v1Fetch.delete<Request, ResponseData>('/plat-mgt/workspaces/{workspaceID}/admins')(params, config),
+  /**
+   * 查询空间的配置开关列表（配置管理 BSCP、七彩石），从未设置过的开关为关闭状态
+   *
+   * @method GET
+   * @path /plat-mgt/workspaces/{workspaceID}/cfg-switches
+   * @tag platmgt
+   * @param workspaceID path string required 工作空间 ID
+   * @response 200 PlatCfgSwitchListResponse OK
+   * @response 400 GinErrorOutput Bad Request
+   */
+  listPlatCfgSwitches: async <Request extends ListPlatCfgSwitchesRequest = ListPlatCfgSwitchesRequest, ResponseData = PlatCfgSwitchOutput[]>(
+    params?: NoInfer<Request>,
+    config?: Config,
+  ) => await v1Fetch.get<Request, ResponseData>('/plat-mgt/workspaces/{workspaceID}/cfg-switches')(params, config),
+  /**
+   * 设置空间的一项配置开关
+   *
+   * 关闭配置管理（BSCP）后，该空间下应用的配置管理接口全部不可用，且之后的部署不再注入 BSCP 容器
+   *
+   * @method PUT
+   * @path /plat-mgt/workspaces/{workspaceID}/cfg-switches/{key}
+   * @tag platmgt
+   * @param workspaceID path string required 工作空间 ID
+   * @param key path string required 开关标识：bscp / rainbowTConf
+   * @param body body UpdatePlatCfgSwitchInput required 开关取值
+   * @response 200 PlatCfgSwitchResponse OK
+   * @response 400 GinErrorOutput Bad Request
+   */
+  updatePlatCfgSwitch: async <Request extends UpdatePlatCfgSwitchRequest = UpdatePlatCfgSwitchRequest, ResponseData = PlatCfgSwitchOutput>(
+    params?: NoInfer<Request>,
+    config?: Config,
+  ) => await v1Fetch.put<Request, ResponseData>('/plat-mgt/workspaces/{workspaceID}/cfg-switches/{key}')(params, config),
+  /**
+   * 查询空间当前生效的镜像仓库
+   *
+   * @method GET
+   * @path /plat-mgt/workspaces/{workspaceID}/image-registry
+   * @tag platmgt
+   * @param workspaceID path string required 工作空间 ID
+   * @response 200 ImageRegistryResponse OK
+   * @response 404 GinErrorOutput Not Found
+   */
+  getPlatWorkspaceImageRegistry: async <Request extends GetPlatWorkspaceImageRegistryRequest = GetPlatWorkspaceImageRegistryRequest, ResponseData = ImageRegistryOutput>(
+    params?: NoInfer<Request>,
+    config?: Config,
+  ) => await v1Fetch.get<Request, ResponseData>('/plat-mgt/workspaces/{workspaceID}/image-registry')(params, config),
+  /**
+   * 切换空间的镜像仓库，或修改外部镜像仓库
+   *
+   * @method PUT
+   * @path /plat-mgt/workspaces/{workspaceID}/image-registry
+   * @tag platmgt
+   * @param workspaceID path string required 工作空间 ID
+   * @param body body UpdateImageRegistryInput required 镜像仓库信息
+   * @response 200 ImageRegistryResponse OK
+   * @response 400 GinErrorOutput Bad Request
+   */
+  updatePlatWorkspaceImageRegistry: async <Request extends UpdatePlatWorkspaceImageRegistryRequest = UpdatePlatWorkspaceImageRegistryRequest, ResponseData = ImageRegistryOutput>(
+    params?: NoInfer<Request>,
+    config?: Config,
+  ) => await v1Fetch.put<Request, ResponseData>('/plat-mgt/workspaces/{workspaceID}/image-registry')(params, config),
 };

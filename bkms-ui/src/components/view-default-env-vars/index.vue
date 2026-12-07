@@ -17,10 +17,10 @@
 -->
 
 <template>
-  <div :class="['flex flex-col h-full min-w-0 w-full rounded-[2px]', border ? 'border-[1px] border-[#DCDEE5]' : '']">
+  <div :class="['flex flex-col h-full min-w-0 w-full rounded-bkms-base', border ? 'border-[1px] bkms-line-default' : '']">
     <div
       v-if="showHeader"
-      class="flex-shrink-0 h-[40px] pl-[16px] rounded-t-sm border-b-[1px] text-[14px] font-bold border-[#DCDEE5] bg-[#F5F7FA] flex items-center"
+      class="flex-shrink-0 h-[40px] pl-[16px] rounded-t-bkms-card border-b-[1px] text-[14px] font-bold border-b-bkms-neutral-5 bkms-bg-page flex items-center"
     >
       {{ $t('环境变量') }}
     </div>
@@ -39,7 +39,7 @@
         @change="handleChange"
       >
         <Radio.Button
-          v-for="item in envList"
+          v-for="item in sortedEnvList"
           :key="item.id"
           :label="item.name"
         >
@@ -53,7 +53,7 @@
         :placeholder="$t('搜索变量名、变量值、描述')"
       >
         <template #suffix>
-          <Search class="text-[16px] text-[#979BA5] mr-[6px] mt-[2px] hover:text-[#3A84FF]" />
+          <Search class="text-[16px] bkms-text-secondary mr-[6px] mt-[2px] hover:bkms-text-brand" />
         </template>
       </Input>
       <div
@@ -63,7 +63,7 @@
       >
         <Table
           ref="tableRef"
-          :auto-resize="false"
+          auto-resize
           :data="tableDataMatchSearch"
           :height="tableHeight"
           row-class-name="group"
@@ -83,7 +83,7 @@
           <TableColumn
             field="name"
             label="Key"
-            min-width="80"
+            min-width="140"
           >
             <template #default="{ row }">
               <div class="text-[12px] flex items-center gap-[5px]">
@@ -94,7 +94,7 @@
                   }"
                   :class="[
                     'whitespace-nowrap overflow-hidden text-ellipsis',
-                    row?.description ? 'border-b-1 border-b-dashed border-b-[#313238]' : '',
+                    row?.description ? 'border-b-1 border-b-dashed border-b-bkms-neutral-1' : '',
                   ]"
                 >
                   {{ row?.key || '--' }}
@@ -128,7 +128,7 @@
                   @click="copyText(defaultCopyFormat(row.key))"
                 >
                   <Copy
-                    class="group-hover:opacity-100 opacity-0 transition text-[#3A84FF]"
+                    class="group-hover:opacity-100 opacity-0 transition bkms-text-brand"
                     :title="$t('复制')"
                   />
                 </Button>
@@ -161,6 +161,7 @@
   import { AppEnvVarOutputObj } from '~/@types/app';
   import { useCopy } from '~/composables/use-copy';
   import { useElementHeight } from '~/composables/use-element-height';
+  import { sortEnvsByType } from '~/composables/use-env-manager';
   import { type IInputKey, useTableSearchInput } from '~/composables/use-search';
   import useTableEmpty from '~/composables/use-table-empty';
 
@@ -237,6 +238,7 @@
 
   // 当前环境
   const curEnv = ref<string>('');
+  const sortedEnvList = computed(() => sortEnvsByType(props.envList));
   const tableRef = ref();
   const loading = ref(false);
 
@@ -295,7 +297,7 @@
     () => props.envList,
     val => {
       if (val.length > 0) {
-        curEnv.value = val[0]!.name ?? '';
+        curEnv.value = sortedEnvList.value[0]?.name ?? '';
         fetchWorkspaceEnvVarList();
       }
     },

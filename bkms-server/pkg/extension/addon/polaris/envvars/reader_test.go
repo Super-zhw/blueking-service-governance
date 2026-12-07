@@ -27,6 +27,7 @@ import (
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
 
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/testutil"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/testutil/dbfactory"
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env"
@@ -40,25 +41,26 @@ var _ = Describe("Reader", func() {
 	var (
 		ctx         context.Context
 		diApp       *fxtest.App
-		appStore    bkmsapp.ApplicationStore
+		appStore    *bkmsapp.ApplicationStore
 		envService  *env.EnvService
-		store       polaris.PolarisConfigStore
+		configStore *polaris.ConfigStore
 		reader      *polarisenvvars.Reader
 		app         *bkmsapp.Application
 		environment *envmodel.Environment
 	)
 
 	BeforeEach(func() {
-		ctx = context.Background()
+		ctx = testutil.NewDefaultTenantContext()
+		appStore = testutil.NewStore(GinkgoT(), bkmsapp.AppMeta)
 		diApp = fxtest.New(
 			GinkgoT(),
-			bkmsapp.FxModule,
 			env.FxModule,
 			polaris.FxModule,
 			polarisenvvars.FxModule,
-			fx.Populate(&appStore, &envService, &store, &reader),
+			fx.Populate(&envService, &reader),
 		)
 		diApp.RequireStart()
+		configStore = testutil.NewStore(GinkgoT(), polaris.ConfigMeta)
 
 		app = dbfactory.Application(ctx, appStore)
 		environment = dbfactory.Env(ctx, envService, app.WorkspaceID)
@@ -73,11 +75,11 @@ var _ = Describe("Reader", func() {
 			},
 			ScopeEnvNames: []string{environment.Name},
 		}
-		Expect(store.Create(ctx, config)).To(Succeed())
+		Expect(configStore.Create(ctx, config)).To(Succeed())
 	})
 
 	AfterEach(func() {
-		Expect(store.DeleteByApp(ctx, app.ID)).To(Succeed())
+		Expect(configStore.DeleteMany(ctx, polaris.ByApp(app.ID))).Error().NotTo(HaveOccurred())
 		diApp.RequireStop()
 	})
 
@@ -125,6 +127,31 @@ var _ = Describe("Reader", func() {
 		Expect(list.Vars).To(BeEmpty())
 	})
 
+	It("omits the token variable of a config on a workspace access point", func() {
+		Expect(configStore.Create(ctx, &polaris.PolarisConfig{
+			AppID:         app.ID,
+			Name:          "cfg-workspace",
+			AccessPointID: "workspace-ap",
+			Properties: polaris.Properties{
+				InstanceKey:      "workspacepolaris",
+				PolarisName:      "workspace-service",
+				PolarisNamespace: "custom-ns",
+				PolarisToken:     "workspace-token",
+				ServicePort:      9090,
+			},
+			ScopeEnvNames: []string{environment.Name},
+		})).To(Succeed())
+
+		list, err := reader.ListEnvVarsForApp(ctx, *environment, app)
+		Expect(err).NotTo(HaveOccurred())
+
+		keys := make([]string, 0, len(list.Vars))
+		for _, item := range list.Vars {
+			keys = append(keys, item.Obj.Key)
+		}
+		Expect(keys).To(ConsistOf("mypolaris_polarisToken", "mypolaris_serviceport", "workspacepolaris_serviceport"))
+	})
+
 	Context("with an immediate-register config in the same environment", func() {
 		BeforeEach(func() {
 			immediate := &polaris.PolarisConfig{
@@ -140,7 +167,7 @@ var _ = Describe("Reader", func() {
 				},
 				ScopeEnvNames: []string{environment.Name},
 			}
-			Expect(store.Create(ctx, immediate)).To(Succeed())
+			Expect(configStore.Create(ctx, immediate)).To(Succeed())
 		})
 
 		It("produces no environment variables of its own", func() {

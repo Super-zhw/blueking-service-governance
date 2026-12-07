@@ -20,6 +20,8 @@ package bkintegrations
 
 import (
 	"github.com/gin-gonic/gin"
+
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
 )
 
 // Handler contains views required by external platform integration Gin routes.
@@ -56,6 +58,14 @@ type Handler interface {
 	ListBkCIRepositoryBranches(c *gin.Context)
 	// ListBkCIRepositoryTags 获取代码仓库标签列表
 	ListBkCIRepositoryTags(c *gin.Context)
+	// ListBkCIBuildNodes 获取工作空间蓝盾项目下可关联的第三方构建机
+	ListBkCIBuildNodes(c *gin.Context)
+	// GetBuildNodeBinding 查询工作空间关联的构建机
+	GetBuildNodeBinding(c *gin.Context)
+	// BindBuildNode 关联或更换工作空间的构建机
+	BindBuildNode(c *gin.Context)
+	// UnbindBuildNode 解除工作空间的构建机关联
+	UnbindBuildNode(c *gin.Context)
 
 	// --- BCS（蓝鲸容器服务）相关 API ---
 
@@ -89,6 +99,8 @@ type Handler interface {
 	GetEnvApm(c *gin.Context)
 	// GetInstanceTimeSeries 查询实例监控指标时序数据
 	GetInstanceTimeSeries(c *gin.Context)
+	// RankInstances 按指定指标的平均值查询环境实例的 Top / Bottom N
+	RankInstances(c *gin.Context)
 	// ListDashboardDirectoryTree 获取蓝鲸监控仪表盘数据
 	ListDashboardDirectoryTree(c *gin.Context)
 
@@ -109,10 +121,11 @@ type Handler interface {
 // Register registers Gin external platform integration routes.
 func Register(rg *gin.RouterGroup, h Handler) {
 	// --- BSCP 相关路由 ---
-	rg.GET("/bscp/bizs", h.ListBSCPBizs)
-	rg.GET("/bscp/bizs/:bizID/services", h.ListBSCPServices)
-	rg.GET("/bscp/bizs/:bizID/services/:serviceID/configs", h.ListBSCPConfigs)
-	rg.GET("/bscp/bizs/:bizID/services/:serviceID/configs/:configID", h.GetBSCPConfig)
+	bscpGroup := rg.Group("/bscp", ginutils.RequireBSCP())
+	bscpGroup.GET("/bizs", h.ListBSCPBizs)
+	bscpGroup.GET("/bizs/:bizID/services", h.ListBSCPServices)
+	bscpGroup.GET("/bizs/:bizID/services/:serviceID/configs", h.ListBSCPConfigs)
+	bscpGroup.GET("/bizs/:bizID/services/:serviceID/configs/:configID", h.GetBSCPConfig)
 
 	// --- BKCC 相关路由 ---
 	rg.GET("/bkcc/businesses/authorized", h.ListBKCCAuthorizedBusinesses)
@@ -125,6 +138,10 @@ func Register(rg *gin.RouterGroup, h Handler) {
 	rg.GET("/workspaces/:workspaceID/bkci-pipelines/:pipelineID", h.GetBkCIPipeline)
 	rg.GET("/workspaces/:workspaceID/bkci-repositories/branches", h.ListBkCIRepositoryBranches)
 	rg.GET("/workspaces/:workspaceID/bkci-repositories/tags", h.ListBkCIRepositoryTags)
+	rg.GET("/workspaces/:workspaceID/bkci-build-nodes", h.ListBkCIBuildNodes)
+	rg.GET("/workspaces/:workspaceID/build-node-binding", h.GetBuildNodeBinding)
+	rg.PUT("/workspaces/:workspaceID/build-node-binding", h.BindBuildNode)
+	rg.DELETE("/workspaces/:workspaceID/build-node-binding", h.UnbindBuildNode)
 
 	// --- BCS 相关路由 ---
 	rg.GET("/bcs/projects/authorized", h.ListBCSAuthorizedProjects)
@@ -134,7 +151,7 @@ func Register(rg *gin.RouterGroup, h Handler) {
 	rg.GET("/bcs/token", h.GetBCSUserToken)
 
 	// --- KubeInsight 相关路由 ---
-	rg.GET("/kube-insight/reports", h.GetLatestEnvReport)
+	rg.GET("/kube-insight/reports", ginutils.RequireKubeInsight(), h.GetLatestEnvReport)
 
 	// --- BkMonitor 相关路由 ---
 	rg.GET("/apps/:appID/envs/:envName/bkmonitor/apm-service-name", h.GetApmServiceName)
@@ -142,7 +159,8 @@ func Register(rg *gin.RouterGroup, h Handler) {
 	rg.POST("/envs/:envID/bkmonitor/apms", h.CreateEnvApm)
 	rg.PUT("/envs/:envID/bkmonitor/apms/:apmID", h.BindApmToEnv)
 	rg.GET("/envs/:envID/bkmonitor/apms", h.GetEnvApm)
-	rg.GET("/apps/:appID/envs/:envName/bkmonitor/instance-time-series", h.GetInstanceTimeSeries)
+	rg.POST("/apps/:appID/envs/:envName/bkmonitor/instance-time-series", h.GetInstanceTimeSeries)
+	rg.POST("/apps/:appID/envs/:envName/bkmonitor/instance-ranks", h.RankInstances)
 	rg.GET("/workspaces/:workspaceID/bkmonitor/dashboards", h.ListDashboardDirectoryTree)
 
 	// --- BkHCM 相关路由 ---

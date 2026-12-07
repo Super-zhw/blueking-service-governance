@@ -23,18 +23,22 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/config"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/utils/credentials"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime"
 )
 
 const (
 	// AppTypeHelm helm 应用：https://helm.sh/
-	AppTypeHelm = "helm"
+	AppTypeHelm = appruntime.AppTypeHelm
 	// AppTypeAgones agones 应用：https://agones.dev
-	AppTypeAgones = "agones"
-	// AppTypeTRPC trpc 应用
-	AppTypeTRPC = "trpc"
-	// AppTypeTAF taf 应用
-	AppTypeTAF = "taf"
+	AppTypeAgones = appruntime.AppTypeAgones
+	// AppTypeBKMSApp 使用 AppModel 管理的默认应用类型，底层使用 AppModel 应用模型。
+	AppTypeBKMSApp = appruntime.AppTypeBKMSApp
+	// AppTypeTRPC trpc 应用（桥接期旧持久化值）
+	AppTypeTRPC = appruntime.AppTypeTRPC
+	// AppTypeTAF taf 应用（桥接期旧持久化值）
+	AppTypeTAF = appruntime.AppTypeTAF
 )
 
 // Application is the main type for the project. An application is a deployable unit which can be defined in various
@@ -42,6 +46,8 @@ const (
 type Application struct {
 	// ID is the unique identifier of the application
 	ID string `json:"id" bson:"id,omitempty" validate:"required"`
+	// TenantID 所属租户，由 store 层自动写入
+	TenantID string `json:"-" bson:"tenantID"`
 
 	// WorkspaceID is the workspace of the application
 	WorkspaceID string `json:"workspaceID" bson:"workspaceID"`
@@ -52,12 +58,19 @@ type Application struct {
 	DisplayName string `json:"displayName" bson:"displayName"`
 	// Type is the type of the application
 	Type string `json:"type" bson:"type"`
+	// Language is the programming language of a BKMSApp. Helm/Agones leave this empty.
+	Language string `json:"language" bson:"language,omitempty"`
+	// Framework is the application framework of a BKMSApp: trpc, taf or blank.
+	Framework string `json:"framework" bson:"framework,omitempty"`
+	// VisibleEnvNames is the list of standard environment names this app may deploy to.
+	// Missing or empty means unrestricted.
+	VisibleEnvNames []string `json:"visibleEnvNames,omitempty" bson:"visibleEnvNames,omitempty"`
 
 	Creator   string    `json:"creator" bson:"creator"`
 	CreatedAt time.Time `json:"createdAt" bson:"createdAt"`
 
-	// **This field is only present for trpc applications.**
-	// TrpcSpec is the spec of the trpc application
+	// **This field is only present for legacy trpc applications.**
+	// TrpcSpec is the compatibility DTO of the old trpc application spec.
 	TrpcSpec *TrpcSpec `json:"trpcSpec" bson:"trpcSpec,omitempty"`
 
 	// **This field is only present for helm applications.**
@@ -110,26 +123,26 @@ type HelmSource struct {
 	ValueFiles []string `json:"valueFiles" bson:"valueFiles"`
 }
 
-// GitRepoType is the type of the Git repository
+// GitRepoType 代码源名称
 type GitRepoType string
 
-const (
-	// GitRepoTypeTGit TGit（工蜂）仓库
-	GitRepoTypeTGit GitRepoType = "TGit"
-	// GitRepoTypeGitHub GitHub 仓库
-	GitRepoTypeGitHub GitRepoType = "GitHub"
-)
+// GitRepoTypeTGit 历史取值，即 bkci_git 代码源 TGit
+const GitRepoTypeTGit GitRepoType = config.LegacySourceProviderName
 
 // GitRepoConfig is the config for using a Git repository as the helm chart source.
-// It supports both public repositories and private repositories authenticated via OAuth token.
+// 代码库与凭证由 coderepo 保存，构建前同步到蓝盾。
 type GitRepoConfig struct {
-	// Type is the type of the Git repository, e.g. "TGit", "GitHub"
+	// Type 代码源名称，即配置 sourceProviders 中的 name
 	Type GitRepoType `json:"type" bson:"type"`
 	// RepoAlias is the alias of the repository, used for display purposes
 	// Optional
 	RepoAlias string `json:"repoAlias" bson:"repoAlias"`
 	// RepoURL is the URL to the repository
 	RepoURL string `json:"repoURL" bson:"repoURL"`
+	// Username 仓库账号，只随请求传递，不落库
+	Username string `json:"-" bson:"-"`
+	// Password 仓库密码，只随请求传递，不落库
+	Password string `json:"-" bson:"-"`
 	// Revision is the branch or tag name to use when generating chart
 	Revision string `json:"revision" bson:"revision"`
 	// SourceDir is the directory in the repository to use as the helm chart source
@@ -148,7 +161,7 @@ type HelmRepoConfig struct {
 	// Username is the username to use when authenticating to the repository
 	Username string `json:"username" bson:"username,omitempty"`
 	// Password is the password to use when authenticating to the repository
-	Password string `json:"password" bson:"password,omitempty"`
+	Password string `json:"password" bson:"password,omitempty" audit:"mask"`
 }
 
 // BCSRepoConfig is config for using bcs-repo as helm repo
@@ -158,16 +171,45 @@ type BCSRepoConfig struct {
 	ChartName   string `json:"chartName" bson:"chartName"`
 }
 
-// IsAppModelType checks if the given app type is an appmodel type
-// Appmodel type use appmodel to manage and render the application
-func IsAppModelType(appType string) bool {
-	return appType == AppTypeTRPC || appType == AppTypeTAF
+// DisplayLanguage returns the list-safe language without reading AppModel.
+func (a *Application) DisplayLanguage() string {
+	language, _ := a.displayStack()
+	return language
 }
 
-// IsHelmBasedType checks if the given app type is a helm-based type
-// Helm-based types include Helm and Agones, which are both based on Helm charts
-func IsHelmBasedType(appType string) bool {
-	return appType == AppTypeHelm || appType == AppTypeAgones
+// DisplayFramework returns the list-safe framework without reading AppModel.
+func (a *Application) DisplayFramework() string {
+	_, framework := a.displayStack()
+	return framework
+}
+
+// RuntimeSnapshot copies Application-level tech-stack fields into a compatibility DTO.
+func (a *Application) RuntimeSnapshot() appruntime.Snapshot {
+	if a == nil {
+		return appruntime.Snapshot{}
+	}
+	trpcSpecLanguage := ""
+	if a.TrpcSpec != nil {
+		trpcSpecLanguage = a.TrpcSpec.Language
+	}
+	return appruntime.Snapshot{
+		AppID:            a.ID,
+		AppType:          a.Type,
+		Language:         a.Language,
+		Framework:        a.Framework,
+		TrpcSpecLanguage: trpcSpecLanguage,
+	}
+}
+
+func (a *Application) displayStack() (language, framework string) {
+	if a == nil {
+		return "", ""
+	}
+	trpcSpecLanguage := ""
+	if a.TrpcSpec != nil {
+		trpcSpecLanguage = a.TrpcSpec.Language
+	}
+	return appruntime.ProjectDisplay(a.Type, a.Language, a.Framework, trpcSpecLanguage)
 }
 
 // SetUserPass 设置 HelmRepoConfig 的 username 和 password，值为空时用 existingConfig 的值

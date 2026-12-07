@@ -196,12 +196,18 @@ svcConf:
   account:
     # AuthBaseURL 是 auth 服务的基础 URL，通常由蓝鲸网关服务提供，usertoken 令牌相关功能使用
     authBaseURL: http://apigw.example.com
-    # LoginURL 是蓝鲸登录服务的基础 URL，auth 令牌认证、usertoken 拼接登录地址时会用到
-    loginURL: http://login.example.com
+    # LoginURL 是登录页根地址（可带路径，协议按配置使用），用于拼接 /plain/
+    loginURL: https://paas.example.com/login
+    # BkUserURL 是用户管理（bk-user）页面根地址（不含路径），用于拼接个人中心地址，不配置则不提供个人中心入口
+    # bkUserURL: https://bkuser.example.com
     # AuthEnvName 是用户 token 使用的环境，不同环境的 token 互相隔离，默认值为 "prod"
     # authEnvName: prod
     # BackendType 是用户认证使用的后端类型，比如 bk_ticket 或 bk_token，默认值为 "bk_token"
     # backendType: bk_token
+    # SSMBaseURL 是蓝鲸 SSM 服务地址（只能直连，不能走网关）。backendType 为 bk_token 时，
+    # 配置后 usertoken 令牌相关功能改用 SSM，适用于多租户版和社区版；未配置时仍使用 authBaseURL。
+    # 注意：切换后之前签发的 access token / refresh token 全部失效，CLI 等调用方需重新获取
+    # ssmBaseURL: http://bkssm.example.com
   # 蓝鲸平台地址配置
   bkPlatUrls:
     # 蓝鲸网关 API 地址模板
@@ -224,6 +230,12 @@ svcConf:
     bkhcm: prod
     # IAM 蓝鲸权限中心
     bkiam: prod
+    # DBM 数据库管理平台
+    bkdbm: prod
+    # bk-login 蓝鲸登陆
+    bkLogin: prod
+    # bk-user 用户管理
+    bkUser: prod
   # IAM 中业务系统 ID 配置
   bkIAMSystemIDs:
     bkms: bkms
@@ -241,19 +253,26 @@ svcConf:
     token: masked
     # 联邦 Host 集群 ID 列表。创建/更新环境时 clusterID 命中则视为联邦集群，部署使用原生 Deployment
     federationClusterIDs: []
+    # 集群 API 使用的 Token 来源，二选一：
+    # platform：所有集群使用上面的平台 token
+    # workspace：使用空间登记的集群 Token，未接入空间的集群不可用，不使用平台 token
+    clusterTokenSource: platform
+    # BCS 侧分配的 WeTerm 环境 ID（bkBcsEnvID），用于生成 WeTerm 登录容器链接；为空表示不启用 WeTerm
+    weTermEnvID: ""
   # 蓝盾配置，用于项目初始化 & 流水线模板加载
   bkci:
     # 流水线模板存放目录
     pipelineTmpl:
       baseDir: /app/assets/pipeline_templates
       # 流水线模板使用的构建机镜像标识，为空时由 bkci 模板加载逻辑决定默认值
-      builderImageCode: "tlinux3_ci"
+      builderImageCode: "bkci"
       # 流水线模板使用的构建机镜像版本，为空时由 bkci 模板加载逻辑决定默认值
-      builderImageVersion: "2.*"
+      builderImageVersion: "1.*"
   # 蓝盾制品库配置，用于项目 & 仓库初始化
   bkrepo:
     baseUrl: https://bkrepo.example.com
-    # 管理账号配置，需由制品库管理员提供
+    # 管理账号配置，需由制品库管理员提供：默认为平台账号（AccessKey / SecretKey），
+    # 开启 featureIntegrations.enableIndependentBkRepo 时为制品库管理员的用户名 / 密码
     username: bkms
     password: <masked>
     # 仓库初始化配置
@@ -285,6 +304,26 @@ svcConf:
   bscp:
     # BSCP Feed Server 地址
     feedAddr: bscp-feed.example.com:9510
+    # bscp-init 镜像
+    initImage: mirrors.example.com/bscp/bscp-init:latest
+    # bscp-sidecar 镜像
+    sidecarImage: mirrors.example.com/bscp/bscp-sidecar:latest
+  # 代码源：接入的代码托管服务，至少启用一个
+  # name：唯一，即应用代码库配置的 type
+  # spec：托管平台类型，决定协议（git/svn）与认证方式
+  #   bare_git：任意 Git 仓库，账号密码可选（公开仓库无需填写）
+  #   bkci_git：通过蓝盾 OAuth 授权访问 Git 仓库，凭证由蓝盾持有
+  #   以后支持的 bare_svn、github、gitlab 等，平台地址与 OAuth 应用在各自的子项中配置
+  sourceProviders:
+    - name: Git
+      spec: bare_git
+      label: Git
+      enabled: true
+    # 名称 TGit 是代码库配置 type 的历史取值，用于兼容旧客户端，请勿修改
+    - name: TGit
+      spec: bkci_git
+      label: 工蜂
+      enabled: false
   # ------------------------------ 服务运行时 ------------------------------
   # 业务 HTTP Server 配置
   httpServer:
@@ -292,9 +331,12 @@ svcConf:
     address: 0.0.0.0
     # HTTP Server 监听端口，默认值与历史 HTTP 监听端口保持一致
     port: 8080
-    # 服务对外可访问的 HTTP 基址（不含路径），用于拼装蓝盾触发回调等外部可达 URL
-    # 例如 https://bkms.example.com；未配置时不影响手动构建，但无法下发触发专用流水线
+    # 服务对外可访问的 HTTP 基址（不含路径），用于拼装蓝盾触发回调、未登录获取 token 时的登录回跳等外部可达 URL
+    # 例如 https://bkms.example.com；未配置时不影响手动构建，但无法下发触发专用流水线，未登录获取 token 也无法跳转登录
     publicBaseURL: ""
+    # 对外访问的路径前缀（如 /api），目前仅用于拼接登录回跳地址：网关剥离了前缀时由后端补上，未剥离时不会重复拼接；
+    # 启用 ingress.sharedHost 时需与 ingress.sharedHost.path 的前缀一致，对外地址没有前缀时留空
+    publicPathPrefix: ""
     # Gin 运行模式，支持 release / debug / test，默认为 release
     mode: release
     # 读取请求头超时时间，单位：秒
@@ -356,6 +398,15 @@ svcConf:
     toolchainBaseURL: ""
     # 内置蓝盾制品库 Helm 仓库地址模板，用于生成 HelmRepo 供 Helm SDK 下载 Chart（需拼接具体项目 ID）
     builtinRepoURLTmpl: ""
+    # Helm 仓库拉取安全策略
+    repoFetch:
+      # 允许访问内网/私网地址的仓库主机名或 IP（精确匹配），优先于 deniedCIDRs；
+      # 链路本地（如云元数据地址）、组播等地址即使在白名单中也会拒绝
+      allowedInternalHosts: []
+      # 额外视为内网、默认拒绝的网段，用于环回与私网以外的内部网段（如 CGNAT 或集群网段）
+      deniedCIDRs: []
+      # 跳过 TLS 证书校验的仓库主机名或 IP（精确匹配）
+      insecureSkipTLSVerifyHosts: []
   # 镜像构建相关配置
   imageBuild:
     # 镜像构建工具链下载基础 URL（流水线中使用，需拼接具体工具名称）
@@ -368,3 +419,25 @@ svcConf:
       timeout: 1200
       # 轮询间隔（单位：秒）
       interval: 15
+  # 可选平台集成与功能特性开关
+  featureIntegrations:
+    # bk_token 走 bk-login 网关 userinfo
+    enableBkLoginUserinfoAuth: false
+    # 用 bk-user 校验用户所属租户/状态
+    enableBkUserTenantVerify: false
+    # 制品库为独立部署：不接入权限中心，接口使用制品库账号 Basic 认证，制品库成员需在制品库侧自行管理
+    enableIndependentBkRepo: false
+    # 是否让 BCS 项目与蓝盾项目解耦。
+    # true：蓝盾始终新建；新建容器则创建 BCS 项目，绑定已有容器则绑定已有 BCS 项目
+    #     （绑定已有项目时只会拉取 BCS 授权的项目）。
+    # false：新建/绑定都按蓝盾项目处理，BCS ID/Code 复用蓝盾项目
+    #     （绑定已有项目时拉取 BCS 和蓝盾授权项目的交集）。
+    enableIndependentBCSProject: false
+    # 启用 Go 模块代理（GOPROXY）构建参数提示，默认为 false（不展示）；
+    # 显式设为 true 后前端展示参数占位提示，若前端同时配置 BK_GOLANG_PROXY_URL 则展示代理指引卡片
+    enableGoProxyBuildArgsTips: false
+    # 关闭 BSCP 对接，未部署 BSCP 的环境设为 true
+    # 关闭期间创建的工作空间没有 BSCP 绑定，重新启用后需逐个执行 bind-bscp-project 命令补绑
+    disableBSCP: false
+    # 关闭 KubeInsight（集群诊断）对接，不支持集群诊断的环境设为 true
+    disableKubeInsight: false

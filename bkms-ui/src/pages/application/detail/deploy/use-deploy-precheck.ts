@@ -18,6 +18,7 @@
 
 import { onScopeDispose, ref, watch } from 'vue';
 
+import { useAppVisibleEnvs } from '~/composables/use-app-visible-envs';
 import { useAppDetail } from '~/stores/app-detail';
 
 import { useEnvVarPrecheck } from './use-env-var-precheck';
@@ -30,13 +31,17 @@ import type { EnvOutput } from '~/@types/v1/env';
 /** 将联邦资源硬阻断与环境变量警告汇总到同一次部署预检。 */
 export function useDeployPrecheck() {
   const appDetailStore = useAppDetail();
+  const { checkDeployEnv } = useAppVisibleEnvs();
   const envVarPrecheck = useEnvVarPrecheck();
   const federationPrecheck = useFederationResourcePrecheck();
   const isShowPrecheckDialog = ref(false);
   const precheckEnvName = ref('');
+  const precheckEnvId = ref('');
   const federationMismatches = ref<FederationResourceMismatch[]>([]);
   // 缺失的必选集群组件，属于硬阻断问题
   const missingRequiredClusterAddons = ref<ClusterAddonReferenceOutput[]>([]);
+  // 沿用来源环境不支持的组件，属于硬阻断问题
+  const unsupportedComponents = ref<string[]>([]);
   const undefinedVars = ref<UndefinedEnvVarOutput[]>([]);
   let precheckRunID = 0;
   let resolvePrecheck: ((passed: boolean) => void) | undefined;
@@ -55,11 +60,19 @@ export function useDeployPrecheck() {
 
   function continueDeploy() {
     // 硬阻断问题不能通过事件绕过弹窗按钮状态继续部署。
-    if (federationMismatches.value.length > 0 || missingRequiredClusterAddons.value.length > 0) return;
+    if (
+      federationMismatches.value.length > 0 ||
+      missingRequiredClusterAddons.value.length > 0 ||
+      unsupportedComponents.value.length > 0
+    ) {
+      return;
+    }
     completePrecheck(true);
   }
 
-  async function precheck(envName: string, targetEnv?: EnvOutput): Promise<boolean> {
+  async function precheck(targetEnv: EnvOutput): Promise<boolean> {
+    if (!targetEnv.name || !checkDeployEnv(targetEnv)) return false;
+    const envName = targetEnv.name;
     // 新一轮检查开始时结束旧弹窗流程，并让尚未完成的旧请求结果失效。
     if (resolvePrecheck) {
       completePrecheck(false);
@@ -67,8 +80,10 @@ export function useDeployPrecheck() {
     const runID = ++precheckRunID;
     const appID = appDetailStore.appID;
     precheckEnvName.value = envName;
+    precheckEnvId.value = targetEnv?.id || '';
     federationMismatches.value = [];
     missingRequiredClusterAddons.value = [];
+    unsupportedComponents.value = [];
     undefinedVars.value = [];
     isShowPrecheckDialog.value = false;
 
@@ -81,8 +96,10 @@ export function useDeployPrecheck() {
     if (runID !== precheckRunID || appID !== appDetailStore.appID) return false;
     undefinedVars.value = result.undefinedVars ?? [];
     missingRequiredClusterAddons.value = result.missingRequiredClusterAddons ?? [];
-    // 集群组件缺失与资源规格不一致同为硬阻断，存在任一阻断或未定义变量时弹出确认弹窗
-    const hasBlockingIssue = mismatches.length > 0 || missingRequiredClusterAddons.value.length > 0;
+    unsupportedComponents.value = result.unsupportedComponents ?? [];
+    // 集群组件缺失、沿用来源环境不支持组件与资源规格不一致同为硬阻断，存在任一阻断或未定义变量时弹出确认弹窗
+    const hasBlockingIssue =
+      mismatches.length > 0 || missingRequiredClusterAddons.value.length > 0 || unsupportedComponents.value.length > 0;
     if (!hasBlockingIssue && undefinedVars.value.length === 0) return true;
 
     isShowPrecheckDialog.value = true;
@@ -107,8 +124,10 @@ export function useDeployPrecheck() {
     federationMismatches,
     isShowPrecheckDialog,
     missingRequiredClusterAddons,
+    unsupportedComponents,
     precheck,
     precheckEnvName,
+    precheckEnvId,
     undefinedVars,
   };
 }

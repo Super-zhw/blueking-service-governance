@@ -27,6 +27,8 @@ import (
 	"github.com/samber/lo"
 
 	imagebuild "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/image"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/coderepo"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/sourcectl"
 	_ "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/validators" // register global validators
 )
 
@@ -34,8 +36,11 @@ const (
 	platformBuildConfigField       = "buildConfig.repoBuildConfig.platformBuildConfig"
 	platformBuildCommandsField     = platformBuildConfigField + ".commands"
 	platformBuildExtraFilesField   = platformBuildConfigField + ".extraFiles"
+	platformBuildArtifactDirField  = platformBuildConfigField + ".artifactDir"
 	repoBuildConfigDockerfileField = "buildConfig.repoBuildConfig.dockerfile"
 	repoBuildConfigSourceDirField  = "buildConfig.repoBuildConfig.sourceDir"
+	// 前端字段名仍是 dockerBuildArgs
+	repoBuildConfigBuildArgsField = "buildConfig.repoBuildConfig.dockerBuildArgs"
 )
 
 // AppURIInput is the path input for APIs scoped by application.
@@ -64,14 +69,18 @@ type TagConfigInput struct {
 
 // RepositoryBuildConfigInput is the JSON representation of source repo build config.
 type RepositoryBuildConfigInput struct {
-	// 代码仓库类型：TGit 或 GitHub
-	Type string `json:"type" binding:"required,oneof=TGit GitHub"`
+	// 代码源名称，取值见前端开关 sourceProviders
+	Type string `json:"type" binding:"required,max=32"`
 	// 默认构建分支
 	DefaultBranch string `json:"defaultBranch" binding:"required,min=1,max=255"`
-	// 蓝盾侧仓库别名
-	RepoAlias string `json:"repoAlias" binding:"required,min=1,max=256"`
+	// 代码库别名，仅 bkci_git 代码源使用
+	RepoAlias string `json:"repoAlias" binding:"omitempty,max=256"`
 	// 代码仓库地址
 	RepoURL string `json:"repoURL" binding:"required,min=1,max=512,url"`
+	// 仓库账号，仅 bare_git 代码源使用，公开仓库不填
+	Username string `json:"username" binding:"omitempty,max=128"`
+	// 仓库密码，仅 bare_git 代码源使用，账号不变时不传则沿用已保存的
+	Password string `json:"password" binding:"omitempty,max=256"`
 	// 构建目录，空表示仓库根目录；非空时必须是仓库内相对路径，不能以 / 开头，也不能包含 .. 路径段
 	SourceDir string `json:"sourceDir" binding:"omitempty,max=64"`
 	// Dockerfile 路径，空表示默认路径。仅 imageBuildMode=repositoryDockerfile 时有效
@@ -139,22 +148,36 @@ func (r *RepositoryBuildConfigInput) ToModel() (*imagebuild.RepositoryConfig, er
 	if err := r.ValidatePlatformBuildConfig(); err != nil {
 		return nil, err
 	}
+	provider, err := sourcectl.Resolve(r.Type)
+	if err != nil {
+		return nil, errors.Wrapf(err, "resolve source provider of code repository %s", r.RepoURL)
+	}
+	repoAlias, err := coderepo.ResolveAlias(provider, r.RepoURL, r.RepoAlias)
+	if err != nil {
+		return nil, errors.Wrapf(err, "resolve alias of code repository %s", r.RepoURL)
+	}
 	imageBuildMode := r.EffectiveImageBuildMode()
 	var platformBuildConfig *imagebuild.PlatformBuildConfig
 	if r.PlatformBuildConfig != nil {
 		platformBuildConfig = r.PlatformBuildConfig.ToModel()
 	}
-	return &imagebuild.RepositoryConfig{
-		Type:                imagebuild.RepositoryType(r.Type),
-		RepoAlias:           r.RepoAlias,
+	cfg := &imagebuild.RepositoryConfig{
+		Type:                imagebuild.RepositoryType(provider.Name),
+		RepoAlias:           repoAlias,
 		RepoURL:             r.RepoURL,
+		Username:            r.Username,
+		Password:            r.Password,
 		SourceDir:           r.SourceDir,
 		Dockerfile:          r.Dockerfile,
 		DockerBuildArgs:     r.DockerBuildArgs,
 		DefaultBranch:       r.DefaultBranch,
 		ImageBuildMode:      imageBuildMode,
 		PlatformBuildConfig: platformBuildConfig,
-	}, nil
+	}
+	if err := cfg.ValidateDockerBuildArgs(); err != nil {
+		return nil, errors.Wrap(err, repoBuildConfigBuildArgsField)
+	}
+	return cfg, nil
 }
 
 // ValidateRepositorySourceDir 校验代码仓库构建目录必须位于仓库内部
@@ -175,13 +198,20 @@ func ValidateRepositorySourceDir(field, sourceDir string) error {
 
 // PlatformBuildConfigInput is the JSON representation of platform build config.
 type PlatformBuildConfigInput struct {
-	// 构建阶段基础镜像
+	// 构建阶段基础镜像；python 只有运行阶段，可留空
 	BuilderImage string `json:"builderImage"`
 	// 运行阶段基础镜像
 	RunnerImage string `json:"runnerImage"`
+	// 构建产物目录，可选，构建命令可通过 ${BKMS_ARTIFACT_DIR} 引用。
+	// go / cpp：为空时默认 /out，目录内全部内容会拷贝到运行镜像的 /app。
+	// python：为空时默认 /app，源码整体拷入该目录并以它作为工作目录。
+	// 必须是绝对路径、不能是根目录、不能包含 .. 路径段，
+	// 只允许字母、数字和 . _ - /，最长 128；保存时会去掉末尾 / 等冗余写法
+	ArtifactDir string `json:"artifactDir"`
 	// 命令配置
 	Commands *BuildCommandsInput `json:"commands"`
-	// 打包额外文件路径，相对构建目录；空列表表示不额外拷贝
+	// 打包额外文件路径，相对构建目录；空列表表示不额外拷贝。
+	// python 会把源码整体拷入产物目录，额外文件随源码落在产物目录下，不再单独拷贝
 	ExtraFiles []string `json:"extraFiles"`
 }
 
@@ -190,9 +220,16 @@ func (c *PlatformBuildConfigInput) Validate() error {
 	if c == nil {
 		return errors.New(platformBuildConfigField + " is required")
 	}
+
 	if err := ValidatePlatformBuildExtraFiles(platformBuildExtraFilesField, c.ExtraFiles); err != nil {
 		return errors.Wrap(err, "validate platform build extra files")
 	}
+
+	// 产物目录会拼进生成的 Dockerfile，保存前必须挡住非法值，不落库
+	if _, err := imagebuild.NormalizePlatformBuildArtifactDir(c.ArtifactDir); err != nil {
+		return errors.Wrapf(err, "%s %q", platformBuildArtifactDirField, c.ArtifactDir)
+	}
+
 	return c.Commands.Validate()
 }
 
@@ -205,9 +242,15 @@ func (c *PlatformBuildConfigInput) ToModel() *imagebuild.PlatformBuildConfig {
 	if c.Commands != nil {
 		commands = c.Commands.ToModel()
 	}
+
+	// 调用方已经通过 Validate 校验过，这里只取规范化结果；万一未校验就转换，
+	// 非法值会被丢弃为空串（按默认值生效），不会把非法路径写入模型
+	artifactDir, _ := imagebuild.NormalizePlatformBuildArtifactDir(c.ArtifactDir)
+
 	return &imagebuild.PlatformBuildConfig{
 		BuilderImage: c.BuilderImage,
 		RunnerImage:  c.RunnerImage,
+		ArtifactDir:  artifactDir,
 		Commands:     commands,
 		ExtraFiles:   normalizePlatformBuildExtraFiles(c.ExtraFiles),
 	}
@@ -221,7 +264,7 @@ type BuildCommandsInput struct {
 	Build []string `json:"build"`
 	// 运行环境命令列表
 	RuntimeEnv []string `json:"runtimeEnv"`
-	// 启动命令
+	// 启动命令。留空时镜像入口为 /app/<镜像名>；填写后入口为 shell 形式
 	Start string `json:"start"`
 }
 
@@ -230,16 +273,24 @@ func (c *BuildCommandsInput) Validate() error {
 	if c == nil {
 		return nil
 	}
+
 	if err := ValidatePlatformBuildCommands(platformBuildCommandsField, "preBuild", c.PreBuild); err != nil {
 		return err
 	}
+
 	if err := ValidatePlatformBuildCommands(platformBuildCommandsField, "build", c.Build); err != nil {
 		return err
 	}
+
 	if err := ValidatePlatformBuildCommands(platformBuildCommandsField, "runtimeEnv", c.RuntimeEnv); err != nil {
 		return err
 	}
-	return ValidatePlatformBuildStart(platformBuildCommandsField+".start", c.Start)
+
+	if err := ValidatePlatformBuildStart(platformBuildCommandsField+".start", c.Start); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 // ToModel converts BuildCommandsInput to imagebuild.BuildCommands.
@@ -433,6 +484,8 @@ type PlatformBuildConfigOutputObj struct {
 	BuilderImage string `json:"builderImage"`
 	// 运行阶段基础镜像
 	RunnerImage string `json:"runnerImage"`
+	// 构建产物目录，原样返回存储值；未配置时为空串，生效值为语言默认值
+	ArtifactDir string `json:"artifactDir"`
 	// 命令配置
 	Commands *BuildCommandsOutputObj `json:"commands,omitempty"`
 	// 打包额外文件路径，相对构建目录
@@ -510,6 +563,7 @@ func (o *BuildConfigOutputObj) FromModel(cfg *imagebuild.Config) *BuildConfigOut
 				BuilderImage: platformCfg.BuilderImage,
 				RunnerImage:  platformCfg.RunnerImage,
 				ExtraFiles:   platformCfg.ExtraFiles,
+				ArtifactDir:  platformCfg.ArtifactDir,
 			}
 			if commands := platformCfg.Commands; commands != nil {
 				o.CodeRepo.PlatformBuildConfig.Commands = &BuildCommandsOutputObj{

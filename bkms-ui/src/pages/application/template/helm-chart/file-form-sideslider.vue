@@ -41,23 +41,24 @@
         >
           <Input
             v-model.trim="formData.name"
-            :placeholder="$t('包含字母、数字、下划线(_)和连字符(-)，长度 1-20 之间')"
+            :maxlength="64"
+            :placeholder="$t('文件名仅支持数字、字母、下划线(_)、中划线(-)、点(.)，长度 1-64 之间')"
           />
         </Form.FormItem>
         <Form.FormItem
-          :class="formData.type === 'overlay' ? 'mb-0' : ''"
+          :class="formData.fileType === 'overlay' ? 'mb-0' : ''"
           :label="$t('类型')"
-          property="type"
+          property="fileType"
           required
         >
           <Radio.Group
-            v-model="formData.type"
+            v-model="formData.fileType"
             class="flex flex-col"
             :disabled="isEdit"
           >
             <Radio label="normal">
               {{ $t('普通') }}
-              <span class="ml-[12px] text-[12px] text-[#979BA5]">
+              <span class="ml-[12px] text-[12px] bkms-text-secondary">
                 <InfoLine class="mr-[4px] text-[14px] transform translate-y-[2px]" />
                 {{ $t('标准的 Helm Chart values YAML 配置文件') }}
               </span>
@@ -67,7 +68,7 @@
               style="margin-left: 0"
             >
               {{ $t('覆盖层') }}
-              <span class="ml-[12px] text-[12px] text-[#979BA5]">
+              <span class="ml-[12px] text-[12px] bkms-text-secondary">
                 <InfoLine class="mr-[4px] text-[14px] transform translate-y-[2px]" />
                 {{ $t('覆盖配置片段，与普通 values 文件基于 Patch 算法合并生成完整配置') }}
               </span>
@@ -76,15 +77,15 @@
         </Form.FormItem>
         <!-- 覆盖层 - 基础 values -->
         <Form.FormItem
-          v-if="formData.type === 'overlay'"
-          class="bg-[#F5F7FA] px-[24px] py-[16px]"
+          v-if="formData.fileType === 'overlay'"
+          class="bkms-bg-page rounded-bkms-card px-[24px] py-[16px]"
           :label="$t('基础 values')"
-          property="baseAppConfigFileID"
+          property="baseAppConfigFileId"
           required
         >
           <Select
             filterable
-            :model-value="formData.baseAppConfigFileID"
+            :model-value="formData.baseAppConfigFileId"
             @change="handleBaseFileChange"
           >
             <Select.Option
@@ -108,7 +109,7 @@
           >
             <Radio label="local">
               {{ $t('本地编辑') }}
-              <span class="ml-[12px] text-[12px] text-[#979BA5]">
+              <span class="ml-[12px] text-[12px] bkms-text-secondary">
                 <InfoLine class="mr-[4px] text-[14px] transform translate-y-[2px]" />
                 {{ $t('文件保存后，请在页面编辑器中填写内容') }}
               </span>
@@ -164,15 +165,12 @@
   import { InfoLine } from 'bkui-vue/lib/icon';
   import { cloneDeep } from 'lodash-es';
   import { useI18n } from 'vue-i18n';
-  import {
-    AppConfigFileOutputObj,
-    BSCPAppConfigFileConfig,
-    CreateAppConfigFileRequest,
-  } from '~/@types/v1/app-config-files';
   import { BKMS_REGEX } from '~/common/const';
   import useLeaveConfirm from '~/composables/use-leave-confirm';
 
   import BcspConfigSelector from './bcsp-config-selector.vue';
+
+  import type { BSCPConfigInput, CreateDefInput, DefDetailObj } from '~/@types/v1/app-config-file-defs';
 
   interface Emits {
     (e: 'update:visible', value: boolean): void;
@@ -180,12 +178,11 @@
     (e: 'cancel'): void;
   }
 
-  // 使用 CreateAppConfigFileRequest 类型，排除 envName 字段，并让部分字段可选
-  type FileFormData = Omit<CreateAppConfigFileRequest, 'appID' | 'envName'> & { bscpConfig: BSCPAppConfigFileConfig };
+  type FileFormData = Omit<CreateDefInput, 'configKind'> & { bscpConfig: BSCPConfigInput };
 
   interface Props {
     baseFileOptions: Array<{ id: string; name: string }>;
-    currentFile?: AppConfigFileOutputObj | null;
+    currentFile?: DefDetailObj | null;
     isEdit: boolean;
     loading?: boolean;
     visible: boolean;
@@ -207,9 +204,9 @@
   // 表单数据
   const defaultFormData: FileFormData = {
     name: '',
-    type: 'normal',
+    fileType: 'normal',
     contentSourceType: 'local',
-    baseAppConfigFileID: '',
+    baseAppConfigFileId: '',
     fileFormat: 'yaml',
     description: '',
     bscpConfig: {
@@ -232,12 +229,12 @@
         trigger: 'blur',
       },
       {
-        validator: () => BKMS_REGEX.fileNameRegex.test(formData.name || ''),
-        message: t('包含字母、数字、下划线(_)和连字符(-)，长度 1-20 之间'),
+        validator: () => BKMS_REGEX.appConfigFileNameRegex.test(formData.name || ''),
+        message: t('文件名仅支持数字、字母、下划线(_)、中划线(-)、点(.)，长度 1-64 之间'),
         trigger: 'blur',
       },
     ],
-    type: [
+    fileType: [
       {
         required: true,
         message: t('请选择文件类型'),
@@ -306,11 +303,11 @@
       changes.push(`${t('修改名称')} (${props.currentFile.name} -> ${formData.name})`);
     }
 
-    if (formData.type === 'overlay' && props.currentFile.baseAppConfigFileID !== formData.baseAppConfigFileID) {
-      const oldBase = props.baseFileOptions.find(item => item.id === props.currentFile!.baseAppConfigFileID);
-      const newBase = props.baseFileOptions.find(item => item.id === formData.baseAppConfigFileID);
-      const oldName = oldBase?.name || props.currentFile.baseAppConfigFileID;
-      const newName = newBase?.name || formData.baseAppConfigFileID;
+    if (formData.fileType === 'overlay' && props.currentFile.baseAppConfigFileId !== formData.baseAppConfigFileId) {
+      const oldBase = props.baseFileOptions.find(item => item.id === props.currentFile!.baseAppConfigFileId);
+      const newBase = props.baseFileOptions.find(item => item.id === formData.baseAppConfigFileId);
+      const oldName = oldBase?.name || props.currentFile.baseAppConfigFileId;
+      const newName = newBase?.name || formData.baseAppConfigFileId;
       changes.push(`${t('覆盖层')} (${oldName} -> ${newName})`);
     }
 
@@ -319,7 +316,7 @@
 
   // 基础 values 选择变化
   function handleBaseFileChange(val: string) {
-    formData.baseAppConfigFileID = val;
+    formData.baseAppConfigFileId = val;
   }
 
   // 侧边栏关闭前确认
@@ -364,23 +361,23 @@
     if (props.currentFile && props.isEdit) {
       const {
         name = '',
-        type = 'normal' as const,
+        fileType = 'normal' as const,
         contentSourceType = 'local' as const,
-        baseAppConfigFileID = '',
+        baseAppConfigFileId = '',
         fileFormat = 'yaml' as const,
         bscpConfig,
       } = props.currentFile;
       const fileData: FileFormData = {
         name,
-        type: type as FileFormData['type'],
+        fileType: fileType as FileFormData['fileType'],
         contentSourceType: contentSourceType as FileFormData['contentSourceType'],
-        baseAppConfigFileID,
+        baseAppConfigFileId,
         fileFormat: fileFormat as FileFormData['fileFormat'],
         description: '',
-        bscpConfig: bscpConfig || {
-          bizID: '',
-          id: '',
-          serviceID: '',
+        bscpConfig: {
+          bizID: bscpConfig?.bizID || '',
+          id: bscpConfig?.id || '',
+          serviceID: bscpConfig?.serviceID || '',
         },
       };
       withPausedWatch(() => {
@@ -409,14 +406,14 @@
     if (formData.contentSourceType === 'local') {
       delete (submitData as Partial<FileFormData>).bscpConfig;
     }
-    forceCleanDirtyTag(() => {
-      emit('submit', submitData as FileFormData);
-    });
+    // 保存失败时保留未保存标记，避免关闭侧栏时直接丢弃输入。
+    emit('submit', submitData as FileFormData);
   }
 
   // 重置表单数据和验证状态
   function resetForm() {
     Object.assign(formData, { ...defaultFormData });
+    forceCleanDirtyTag();
     formRef.value?.clearValidate();
     bcspSelectorRef.value?.clearValidate();
     isBscpYamlValid.value = true;

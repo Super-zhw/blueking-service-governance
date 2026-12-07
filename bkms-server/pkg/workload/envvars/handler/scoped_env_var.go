@@ -21,20 +21,24 @@ package handler
 
 import (
 	"context"
-	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/pkg/errors"
 	"github.com/samber/lo"
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
+	log "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/logging"
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime"
 	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/audit"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/perm"
 	storereg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appmodel"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/envvars"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/envvars/serializer"
@@ -64,6 +68,7 @@ func New(registry *storereg.Registry) *Handler {
 //	@Param			body		body		serializer.CreateScopedEnvVarInput	true	"创建作用域级别环境变量请求"
 //	@Success		200			{object}	serializer.CreateScopedEnvVarOutput
 //	@Failure		400			{object}	bkerrs.GinErrorOutput
+//	@Failure		409			{object}	bkerrs.GinErrorOutput
 //	@Router			/workspaces/{workspaceID}/scoped-env-vars [post]
 func (h *Handler) CreateScopedEnvVar(c *gin.Context) {
 	var uriInput serializer.WorkspaceURIInput
@@ -82,15 +87,16 @@ func (h *Handler) CreateScopedEnvVar(c *gin.Context) {
 
 	scope, err := envvartypes.ParseScopedEnvVarScope(input.ScopeType, input.ScopeValue)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidRequest, "validate scoped env var scope"))
+		bkerrs.AbortInvalidRequest(c, err, i18n.Msg("invalid scoped env var scope"))
 		return
 	}
-	if err = h.validateScopedEnvVarScopeValue(ctx, ws.ID, scope); err != nil {
+	environment, err := h.validateScopedEnvVarScopeValue(ctx, ws.ID, scope)
+	if err != nil {
 		bkerrs.AbortWithErr(c, err)
 		return
 	}
 
-	id, err := h.registry.ScopedEnvVarStore.Create(ctx, envvars.ScopedEnvVar{
+	envVar := &envvars.ScopedEnvVar{
 		WorkspaceID: ws.ID,
 		ScopeType:   scope.ScopeType,
 		ScopeValue:  scope.ScopeValue,
@@ -98,22 +104,29 @@ func (h *Handler) CreateScopedEnvVar(c *gin.Context) {
 		Value:       input.Value,
 		Description: input.Description,
 		IsSensitive: input.IsSensitive,
-	})
-	if err != nil {
+	}
+	if err = h.scopedEnvVars().Create(ctx, envVar); err != nil {
 		if errors.Is(err, envvars.ErrScopedEnvVarKeyConflict) {
-			bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidRequest, "create scoped env var"))
+			bkerrs.AbortWithErr(c, bkerrs.WrapScopedEnvVarKeyConflict(
+				err, ws.ID, string(envVar.ScopeType), envVar.ScopeValue, envVar.Key,
+			))
 			return
 		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "create scoped env var"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "create scoped env var"))
 		return
 	}
 
-	obj, err := h.registry.ScopedEnvVarStore.GetByID(ctx, ws.ID, id)
+	obj, err := h.scopedEnvVars().Get(ctx, envvars.ByID(ws.ID, envVar.ID))
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get created scoped env var"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "get created scoped env var"))
 		return
 	}
 
+	group := audit.OperationGroup{WorkspaceID: ws.ID}
+	if environment != nil {
+		group.EnvName = environment.Name
+		group.AppID = environment.OwnerAppID
+	}
 	go audit.AddOperationRecordAsync(
 		ctx,
 		audit.OperationTypeCreate,
@@ -121,7 +134,7 @@ func (h *Handler) CreateScopedEnvVar(c *gin.Context) {
 		ws.ID,
 		audit.WithAttribute(audit.AttributeScopedEnvVars),
 		audit.WithDataAfter(obj),
-		audit.WithWorkspaceID(ws.ID),
+		audit.WithGroup(group),
 	)
 
 	ginutils.JSON(c, http.StatusOK, serializer.CreateScopedEnvVarOutput{
@@ -143,6 +156,7 @@ func (h *Handler) CreateScopedEnvVar(c *gin.Context) {
 //	@Param			body			body		serializer.UpdateScopedEnvVarInput	true	"更新作用域级别环境变量请求"
 //	@Success		200				{object}	serializer.UpdateScopedEnvVarOutput
 //	@Failure		400				{object}	bkerrs.GinErrorOutput
+//	@Failure		409				{object}	bkerrs.GinErrorOutput
 //	@Router			/workspaces/{workspaceID}/scoped-env-vars/{scopedEnvVarID} [put]
 func (h *Handler) UpdateScopedEnvVar(c *gin.Context) {
 	var uriInput serializer.ScopedEnvVarURIInput
@@ -161,20 +175,13 @@ func (h *Handler) UpdateScopedEnvVar(c *gin.Context) {
 
 	id, err := bson.ObjectIDFromHex(uriInput.ScopedEnvVarID)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidArgument, "invalid scoped env var id"))
+		bkerrs.AbortInvalidArg(c, err, i18n.Msg("invalid scoped env var ID"))
 		return
 	}
 
-	oldObj, err := h.registry.ScopedEnvVarStore.GetByID(ctx, ws.ID, id)
+	oldObj, err := h.scopedEnvVars().Get(ctx, envvars.ByID(ws.ID, id))
 	if err != nil {
-		if errors.Is(err, envvars.ErrScopedEnvVarNotFound) {
-			bkerrs.AbortWithErr(
-				c,
-				bkerrs.Errorf(bkerrs.ErrCodeNotFound, "scoped env var %s not found", uriInput.ScopedEnvVarID),
-			)
-			return
-		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get scoped env var"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "get scoped env var"), scopedEnvVarNotFound(uriInput.ScopedEnvVarID))
 		return
 	}
 
@@ -183,7 +190,10 @@ func (h *Handler) UpdateScopedEnvVar(c *gin.Context) {
 	if oldObj.IsSensitive && (input.IsSensitive != nil && !*input.IsSensitive) {
 		bkerrs.AbortWithErr(
 			c,
-			bkerrs.New(bkerrs.ErrCodeInvalidRequest, "sensitive env var cannot be changed to non-sensitive"),
+			bkerrs.New(
+				bkerrs.ErrCodeInvalidRequest,
+				i18n.Msg("sensitive env var cannot be changed to non-sensitive"),
+			),
 		)
 		return
 	}
@@ -194,35 +204,32 @@ func (h *Handler) UpdateScopedEnvVar(c *gin.Context) {
 		Description: input.Description,
 		IsSensitive: input.IsSensitive,
 	}
-	if err = h.registry.ScopedEnvVarStore.UpdateByID(ctx, ws.ID, id, updateData); err != nil {
+	if err = envvars.UpdateByID(ctx, h.registry.DB, ws.ID, id, updateData); err != nil {
 		if errors.Is(err, envvars.ErrScopedEnvVarKeyConflict) {
-			bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidRequest, "update scoped env var"))
+			bkerrs.AbortWithErr(c, bkerrs.WrapScopedEnvVarKeyConflict(
+				err, ws.ID, string(oldObj.ScopeType), oldObj.ScopeValue, input.Key,
+			))
 			return
 		}
-		if errors.Is(err, envvars.ErrScopedEnvVarNotFound) {
-			bkerrs.AbortWithErr(
-				c,
-				bkerrs.Errorf(bkerrs.ErrCodeNotFound, "scoped env var %s not found", uriInput.ScopedEnvVarID),
-			)
-			return
-		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "update scoped env var"))
+		bkerrs.AbortWithErr(
+			c,
+			errors.Wrap(err, "update scoped env var"),
+			scopedEnvVarNotFound(uriInput.ScopedEnvVarID),
+		)
 		return
 	}
 
-	updatedObj, err := h.registry.ScopedEnvVarStore.GetByID(ctx, ws.ID, id)
+	updatedObj, err := h.scopedEnvVars().Get(ctx, envvars.ByID(ws.ID, id))
 	if err != nil {
-		if errors.Is(err, envvars.ErrScopedEnvVarNotFound) {
-			bkerrs.AbortWithErr(
-				c,
-				bkerrs.Errorf(bkerrs.ErrCodeNotFound, "scoped env var %s not found", uriInput.ScopedEnvVarID),
-			)
-			return
-		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get scoped env var"))
+		bkerrs.AbortWithErr(c,
+			bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get updated scoped env var"),
+			scopedEnvVarNotFound(uriInput.ScopedEnvVarID),
+		)
 		return
 	}
 
+	group := audit.OperationGroup{WorkspaceID: ws.ID}
+	h.setGroupEnvAndApp(ctx, &group, updatedObj)
 	go audit.AddOperationRecordAsync(
 		ctx,
 		audit.OperationTypeUpdate,
@@ -231,7 +238,7 @@ func (h *Handler) UpdateScopedEnvVar(c *gin.Context) {
 		audit.WithAttribute(audit.AttributeScopedEnvVars),
 		audit.WithDataBefore(oldObj),
 		audit.WithDataAfter(updatedObj),
-		audit.WithWorkspaceID(ws.ID),
+		audit.WithGroup(group),
 	)
 
 	ginutils.OK(c, serializer.UpdateScopedEnvVarOutput{
@@ -268,35 +275,27 @@ func (h *Handler) DeleteScopedEnvVar(c *gin.Context) {
 
 	id, err := bson.ObjectIDFromHex(uriInput.ScopedEnvVarID)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidArgument, "invalid scoped env var id"))
+		bkerrs.AbortInvalidArg(c, err, i18n.Msg("invalid scoped env var ID"))
 		return
 	}
 
-	obj, err := h.registry.ScopedEnvVarStore.GetByID(ctx, ws.ID, id)
+	obj, err := h.scopedEnvVars().Get(ctx, envvars.ByID(ws.ID, id))
 	if err != nil {
-		if errors.Is(err, envvars.ErrScopedEnvVarNotFound) {
-			bkerrs.AbortWithErr(
-				c,
-				bkerrs.Errorf(bkerrs.ErrCodeNotFound, "scoped env var %s not found", uriInput.ScopedEnvVarID),
-			)
-			return
-		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get scoped env var"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "get scoped env var"), scopedEnvVarNotFound(uriInput.ScopedEnvVarID))
 		return
 	}
 
-	if err = h.registry.ScopedEnvVarStore.DeleteByID(ctx, ws.ID, id); err != nil {
-		if errors.Is(err, envvars.ErrScopedEnvVarNotFound) {
-			bkerrs.AbortWithErr(
-				c,
-				bkerrs.Errorf(bkerrs.ErrCodeNotFound, "scoped env var %s not found", uriInput.ScopedEnvVarID),
-			)
-			return
-		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "delete scoped env var"))
+	if err = h.scopedEnvVars().Delete(ctx, envvars.ByID(ws.ID, id)); err != nil {
+		bkerrs.AbortWithErr(
+			c,
+			errors.Wrap(err, "delete scoped env var"),
+			scopedEnvVarNotFound(uriInput.ScopedEnvVarID),
+		)
 		return
 	}
 
+	group := audit.OperationGroup{WorkspaceID: ws.ID}
+	h.setGroupEnvAndApp(ctx, &group, obj)
 	go audit.AddOperationRecordAsync(
 		ctx,
 		audit.OperationTypeDelete,
@@ -304,7 +303,7 @@ func (h *Handler) DeleteScopedEnvVar(c *gin.Context) {
 		ws.ID,
 		audit.WithAttribute(audit.AttributeScopedEnvVars),
 		audit.WithDataBefore(obj),
-		audit.WithWorkspaceID(ws.ID),
+		audit.WithGroup(group),
 	)
 
 	ginutils.OK(c, serializer.EmptyOutput{})
@@ -337,9 +336,9 @@ func (h *Handler) ListPublicScopedEnvVars(c *gin.Context) {
 		return
 	}
 
-	scopedVars, err := h.registry.ScopedEnvVarStore.ListPublic(ctx, ws.ID)
+	scopedVars, err := envvars.ListPublic(ctx, h.registry.DB, ws.ID)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "list public scoped env vars"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "list public scoped env vars"))
 		return
 	}
 
@@ -375,14 +374,14 @@ func (h *Handler) ListDetailedEnvScopedEnvVars(c *gin.Context) {
 		return
 	}
 
-	scopedVars, err := h.registry.ScopedEnvVarStore.List(
-		ctx,
+	scopedVars, err := envvars.List(
+		ctx, h.registry.DB,
 		env.WorkspaceID,
 		envvars.WithScopes(envvartypes.ScopeEnv(env.Name)),
 		envvars.WithOrdering("created"),
 	)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "list env scoped env vars"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "list env scoped env vars"))
 		return
 	}
 
@@ -398,16 +397,13 @@ func (h *Handler) ListDetailedEnvScopedEnvVars(c *gin.Context) {
 		return item.Key
 	})
 	reader := envvars.NewUnifiedEnvVarsReader(
-		h.registry.ScopedEnvVarStore,
+		h.registry.DB,
 		h.registry.AppDepsVarReader,
 		h.registry.PolarisVarReader,
 	)
 	conflictedInfos, err := reader.BuildEnvConflictedInfoByKeys(ctx, keys, *env)
 	if err != nil {
-		bkerrs.AbortWithErr(
-			c,
-			bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "build scoped env var conflicted info"),
-		)
+		bkerrs.AbortInternal(c, errors.Wrap(err, "build scoped env var conflicted info"))
 		return
 	}
 
@@ -444,7 +440,7 @@ func (h *Handler) ListDetailedAppEnvVars(c *gin.Context) {
 		return
 	}
 
-	am, err := h.registry.AppModelStore.GetAppModel(ctx, app.ID)
+	am, err := store.Of(h.registry.DB, appmodel.AppModelMeta).Get(ctx, appmodel.ByApp(app.ID))
 	if err != nil {
 		if errors.Is(err, appmodel.ErrAppModelNotFound) {
 			ginutils.OK(c, serializer.ListDetailedAppEnvVarsOutput{
@@ -452,10 +448,7 @@ func (h *Handler) ListDetailedAppEnvVars(c *gin.Context) {
 			})
 			return
 		}
-		bkerrs.AbortWithErr(
-			c,
-			bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "get app model for app id=%s", app.ID),
-		)
+		bkerrs.AbortInternal(c, errors.Wrapf(err, "get app model for app id=%s", app.ID))
 		return
 	}
 
@@ -465,7 +458,7 @@ func (h *Handler) ListDetailedAppEnvVars(c *gin.Context) {
 	}
 
 	reader := envvars.NewUnifiedEnvVarsReader(
-		h.registry.ScopedEnvVarStore,
+		h.registry.DB,
 		h.registry.AppDepsVarReader,
 		h.registry.PolarisVarReader,
 	)
@@ -473,12 +466,9 @@ func (h *Handler) ListDetailedAppEnvVars(c *gin.Context) {
 		return item.Key
 	})
 
-	conflictedInfos, err := reader.BuildAppConflictedInfoByKeys(ctx, keys, app.WorkspaceID, app)
+	conflictedInfos, err := reader.BuildAppConflictedInfoByKeys(ctx, keys, app.WorkspaceID, app, am)
 	if err != nil {
-		bkerrs.AbortWithErr(
-			c,
-			bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "build app env var conflicted info"),
-		)
+		bkerrs.AbortInternal(c, errors.Wrap(err, "build app env var conflicted info"))
 		return
 	}
 
@@ -518,13 +508,13 @@ func (h *Handler) ListAppDefinedEnvVars(c *gin.Context) {
 		return
 	}
 
-	envVars, err := appmodel.NewAppEnvVarService(h.registry.AppModelStore).List(ctx, app.ID)
+	envVars, err := appmodel.NewAppEnvVarService(h.registry.DB).List(ctx, app.ID)
 	if err != nil {
 		if errors.Is(err, appmodel.ErrAppModelNotFound) {
 			ginutils.OK(c, serializer.ListAppDefinedEnvVarsOutput{Data: []*serializer.AppDefinedEnvVarOutputObj{}})
 			return
 		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "list app defined env vars"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "list app defined env vars"))
 		return
 	}
 
@@ -567,22 +557,19 @@ func (h *Handler) CreateAppDefinedEnvVar(c *gin.Context) {
 		return
 	}
 
-	created, err := appmodel.NewAppEnvVarService(h.registry.AppModelStore).Create(ctx, app.ID, appmodel.Variable{
+	created, err := appmodel.NewAppEnvVarService(h.registry.DB).Create(ctx, app.ID, appmodel.Variable{
 		Key:         input.Key,
 		Value:       input.Value,
 		Description: input.Description,
 		IsSensitive: input.IsSensitive,
 	})
 	if err != nil {
-		if errors.Is(err, appmodel.ErrEnvVarKeyExists) {
-			bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeAlreadyExists, "create app defined env var"))
-			return
-		}
-		if errors.Is(err, appmodel.ErrAppModelNotFound) {
-			bkerrs.AbortWithErr(c, bkerrs.Errorf(bkerrs.ErrCodeNotFound, "app(%s) model not found", app.Name))
-			return
-		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "create app defined env var"))
+		bkerrs.AbortWithErr(
+			c,
+			errors.Wrap(err, "create app defined env var"),
+			appEnvVarKeyExists(input.Key),
+			appModelNotFound(app.Name),
+		)
 		return
 	}
 
@@ -636,7 +623,7 @@ func (h *Handler) UpdateAppDefinedEnvVar(c *gin.Context) {
 		return
 	}
 
-	oldEnvVar, updatedEnvVar, err := appmodel.NewAppEnvVarService(h.registry.AppModelStore).Update(
+	oldEnvVar, updatedEnvVar, err := appmodel.NewAppEnvVarService(h.registry.DB).Update(
 		ctx,
 		app.ID,
 		uriInput.Key,
@@ -648,23 +635,18 @@ func (h *Handler) UpdateAppDefinedEnvVar(c *gin.Context) {
 		},
 	)
 	if err != nil {
-		if errors.Is(err, appmodel.ErrEnvVarNotFound) {
-			bkerrs.AbortWithErr(c, bkerrs.Errorf(bkerrs.ErrCodeNotFound, "app env var %s not found", uriInput.Key))
-			return
-		}
-		if errors.Is(err, appmodel.ErrEnvVarKeyExists) {
-			bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeAlreadyExists, "update app defined env var"))
-			return
-		}
-		if errors.Is(err, appmodel.ErrEnvVarSensitivityImmutable) {
-			bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidRequest, "update app defined env var"))
-			return
-		}
-		if errors.Is(err, appmodel.ErrAppModelNotFound) {
-			bkerrs.AbortWithErr(c, bkerrs.Errorf(bkerrs.ErrCodeNotFound, "app(%s) model not found", app.Name))
-			return
-		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "update app defined env var"))
+		bkerrs.AbortWithErr(
+			c,
+			errors.Wrap(err, "update app defined env var"),
+			appEnvVarNotFound(uriInput.Key),
+			appEnvVarKeyExists(input.UpdatedKey),
+			bkerrs.WhenIs(
+				appmodel.ErrEnvVarSensitivityImmutable,
+				bkerrs.ErrCodeInvalidRequest,
+				i18n.Msg("sensitive env var cannot be changed to non-sensitive"),
+			),
+			appModelNotFound(app.Name),
+		)
 		return
 	}
 
@@ -716,17 +698,14 @@ func (h *Handler) DeleteAppDefinedEnvVar(c *gin.Context) {
 		return
 	}
 
-	deletedEnvVar, err := appmodel.NewAppEnvVarService(h.registry.AppModelStore).Delete(ctx, app.ID, uriInput.Key)
+	deletedEnvVar, err := appmodel.NewAppEnvVarService(h.registry.DB).Delete(ctx, app.ID, uriInput.Key)
 	if err != nil {
-		if errors.Is(err, appmodel.ErrEnvVarNotFound) {
-			bkerrs.AbortWithErr(c, bkerrs.Errorf(bkerrs.ErrCodeNotFound, "app env var %s not found", uriInput.Key))
-			return
-		}
-		if errors.Is(err, appmodel.ErrAppModelNotFound) {
-			bkerrs.AbortWithErr(c, bkerrs.Errorf(bkerrs.ErrCodeNotFound, "app(%s) model not found", app.Name))
-			return
-		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "delete app defined env var"))
+		bkerrs.AbortWithErr(
+			c,
+			errors.Wrap(err, "delete app defined env var"),
+			appEnvVarNotFound(uriInput.Key),
+			appModelNotFound(app.Name),
+		)
 		return
 	}
 
@@ -772,13 +751,13 @@ func (h *Handler) ListEnvAvailableEnvVars(c *gin.Context) {
 	}
 
 	reader := envvars.NewUnifiedEnvVarsReader(
-		h.registry.ScopedEnvVarStore,
+		h.registry.DB,
 		h.registry.AppDepsVarReader,
 		h.registry.PolarisVarReader,
 	)
 	envVars, err := reader.ListEnvVars(ctx, *env)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "list available env vars"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "list available env vars"))
 		return
 	}
 
@@ -788,7 +767,7 @@ func (h *Handler) ListEnvAvailableEnvVars(c *gin.Context) {
 	ginutils.OK(c, serializer.ListEnvAvailableEnvVarsOutput{Data: data})
 }
 
-// validateScopedEnvVarScopeValue validates scopeValue that depends on persistent workspace data.
+// validateScopedEnvVarScopeValue validates scopeValue and returns the environment for env scope.
 // It is intentionally kept outside go-playground/validator because env scope
 // validation needs registry/database access to ensure the named environment
 // exists in the current workspace.
@@ -796,27 +775,76 @@ func (h *Handler) validateScopedEnvVarScopeValue(
 	ctx context.Context,
 	workspaceID string,
 	scope envvartypes.ScopedEnvVarScope,
-) error {
+) (*envmodel.Environment, error) {
 	if scope.ScopeType != envvartypes.ScopeTypeEnv {
-		return nil
+		return nil, nil
 	}
 
-	if _, err := h.registry.EnvStore.GetStdEnvByName(ctx, workspaceID, scope.ScopeValue); err != nil {
+	// The caller has already checked workspace edit permission, so both standard
+	// and feature environments in this workspace are valid targets.
+	environment, err := store.Of(h.registry.DB, envmodel.EnvMeta).
+		Get(ctx, envmodel.ByName(workspaceID, scope.ScopeValue))
+	if err != nil {
 		if errors.Is(err, envmodel.ErrEnvNotFound) {
-			return bkerrs.Errorf(bkerrs.ErrCodeNotFound, "environment %s not found", scope.ScopeValue)
+			return nil, bkerrs.Errorf(
+				bkerrs.ErrCodeNotFound,
+				i18n.Msg("environment %s not found"),
+				scope.ScopeValue,
+			)
 		}
-		return bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get standard environment by name")
+		return nil, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get environment by workspace and name")
 	}
-	return nil
+	return environment, nil
+}
+
+func (h *Handler) setGroupEnvAndApp(ctx context.Context, group *audit.OperationGroup, envVar *envvars.ScopedEnvVar) {
+	if envVar.ScopeType != envvartypes.ScopeTypeEnv {
+		return
+	}
+	group.EnvName = envVar.ScopeValue
+	environment, err := store.Of(h.registry.DB, envmodel.EnvMeta).
+		Get(ctx, envmodel.ByName(group.WorkspaceID, group.EnvName))
+	if err != nil {
+		log.Errorf(ctx, "get environment %s/%s for env var audit: %v", group.WorkspaceID, group.EnvName, err)
+		return
+	}
+	group.AppID = environment.OwnerAppID
 }
 
 func ensureAppSupportsDefinedEnvVars(app *bkmsapp.Application) error {
-	if bkmsapp.IsAppModelType(app.Type) {
+	if appruntime.IsAppModelType(app.Type) {
 		return nil
 	}
 	return bkerrs.Errorf(
 		bkerrs.ErrCodeInvalidRequest,
-		"app type %s does not support app-defined env vars",
+		i18n.Msg("app type %s does not support app-defined env vars"),
 		app.Type,
+	)
+}
+
+func (h *Handler) scopedEnvVars() *envvars.ScopedEnvVarStore {
+	return store.Of(h.registry.DB, envvars.ScopedEnvVarMeta)
+}
+
+func scopedEnvVarNotFound(id string) bkerrs.Rule {
+	return bkerrs.WhenIs(envvars.ErrScopedEnvVarNotFound, bkerrs.ErrCodeNotFound,
+		i18n.Msg("scoped env var %s not found"), id)
+}
+
+func appEnvVarNotFound(key string) bkerrs.Rule {
+	return bkerrs.WhenIs(appmodel.ErrEnvVarNotFound, bkerrs.ErrCodeNotFound, i18n.Msg("app env var %s not found"), key)
+}
+
+func appEnvVarKeyExists(key string) bkerrs.Rule {
+	return bkerrs.WhenIs(appmodel.ErrEnvVarKeyExists, bkerrs.ErrCodeAlreadyExists,
+		i18n.Msg("app env var %s already exists"), key)
+}
+
+func appModelNotFound(appName string) bkerrs.Rule {
+	return bkerrs.WhenIs(
+		appmodel.ErrAppModelNotFound,
+		bkerrs.ErrCodeNotFound,
+		i18n.Msg("app %s model not found"),
+		appName,
 	)
 }

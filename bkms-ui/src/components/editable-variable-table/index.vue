@@ -38,6 +38,12 @@
         v-bind="$attrs"
         :sort-config="{ remote: false, trigger: 'cell' }"
       >
+        <template #empty>
+          <TableException
+            :type="curExceptionType"
+            @clear="emit('clear')"
+          />
+        </template>
         <TableColumn
           field="key"
           label="Key"
@@ -71,7 +77,7 @@
               <InfoLine
                 v-if="hasConflict(row)"
                 v-bk-tooltips="buildEnvVarConflictTooltip(row.conflictedInfo!)"
-                class="text-[#979BA5] shrink-0"
+                class="bkms-text-secondary shrink-0"
                 :height="14"
                 :width="14"
               />
@@ -82,7 +88,7 @@
                 @click="copyText(row.key)"
               >
                 <Copy
-                  class="group-hover:opacity-100 opacity-0 transition text-[#3A84FF]"
+                  class="group-hover:opacity-100 opacity-0 transition bkms-text-brand"
                   :title="$t('复制')"
                 />
               </Button>
@@ -96,7 +102,7 @@
           <template #header>
             <span
               v-bk-tooltips="$t('敏感环境变量的值将在页面上以脱敏形式展示，只有应用进程内能够获取到这些变量的明文值。')"
-              class="border-b border-dashed border-[#979ba5]"
+              class="border-b border-dashed border-b-bkms-neutral-3"
             >
               {{ $t('是否敏感') }}
             </span>
@@ -111,7 +117,11 @@
             />
             <Tag
               v-else
-              :class="row.isSensitive ? 'text-[#2CAF5E] bg-[#DAF6E5]' : 'text-[#979BA5] bg-[#F0F1F5]'"
+              :class="
+                row.isSensitive
+                  ? 'text-bkms-success-2 bkms-bg-success'
+                  : 'bkms-text-secondary bg-bkms-neutral-6'
+              "
               :theme="row.isSensitive ? 'success' : 'default'"
             >
               {{ row.isSensitive ? $t('是') : $t('否') }}
@@ -157,7 +167,7 @@
               >
                 <div
                   class="whitespace-nowrap overflow-hidden text-ellipsis"
-                  :class="{ 'text-[#DCDEE5]': !row?.value }"
+                  :class="{ 'text-bkms-neutral-5': !row?.value }"
                 >
                   {{ row?.value || '--' }}
                 </div>
@@ -168,7 +178,7 @@
                   @click="copyText(row.value)"
                 >
                   <Copy
-                    class="group-hover:opacity-100 opacity-0 transition text-[#3A84FF]"
+                    class="group-hover:opacity-100 opacity-0 transition bkms-text-brand"
                     :title="$t('复制')"
                   />
                 </Button>
@@ -202,7 +212,7 @@
           <template #default="{ row }">
             <template v-if="!editStates[row.id].editing">
               <Button
-                class="mr-[10px]"
+                class="mr-[16px]"
                 text
                 theme="primary"
                 @click="editRow(row)"
@@ -233,7 +243,7 @@
                 {{ $t('保存') }}
               </Button>
               <Button
-                class="ml-[10px]"
+                class="ml-[16px]"
                 text
                 theme="primary"
                 @click="cancelEdit(row)"
@@ -256,7 +266,9 @@
   import { Copy, InfoLine } from 'bkui-vue/lib/icon';
   import { useI18n } from 'vue-i18n';
   import { BKMS_REGEX } from '~/common/const';
+  import TableException from '~/components/table-exception.vue';
   import { useCopy } from '~/composables/use-copy';
+  import useTableEmpty from '~/composables/use-table-empty';
 
   import SensitiveValueInput from './sensitive-value-input.vue';
   import SensitiveValuePlaceholder from './sensitive-value-placeholder.vue';
@@ -290,15 +302,19 @@
       editable?: boolean;
       // 变量列表
       list: EnvVariableConfig[];
+      // 搜索关键字，用于区分空数据与搜索无结果的空态展示
+      searchKeyword?: string;
     }>(),
     {
       editable: true,
       disableKeyEdit: false,
+      searchKeyword: '',
     },
   );
 
   const emit = defineEmits<{
     add: [item: EnvVariableConfig];
+    clear: [];
     delete: [item: EnvVariableConfig];
     edit: [item: EnvVariableConfig, originalItem: EnvVariableConfig];
     update: [value: EnvVariableConfig[]];
@@ -306,6 +322,9 @@
 
   const { copyText } = useCopy();
   const { t } = useI18n();
+
+  // 空状态类型：有关键字时展示搜索无结果，否则展示暂无数据
+  const { curExceptionType } = useTableEmpty({ filters: () => props.searchKeyword });
 
   // 编辑状态管理
   interface EditState {

@@ -22,11 +22,11 @@ package workload
 import (
 	"sync"
 
+	"go.mongodb.org/mongo-driver/v2/mongo"
+
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app/appcfg"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/standard"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/taf"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/trpc"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/framework/taf"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/framework/trpc"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/workload/plugin"
 )
 
@@ -35,17 +35,14 @@ var initOnce sync.Once
 // InitPlugin initializes and registers workload plugins with its dependencies.
 // This function must be called after database initialization and before the server starts.
 func InitPlugin(
-	appConfigFileStore appcfg.AppConfigFileStore,
-	appConfigFileDefStore appcfg.AppConfigFileDefStore,
-	polarisConfigStore polaris.PolarisConfigStore,
+	mountableFileProvider appcfg.MountableFileProvider,
+	db *mongo.Database,
 ) {
 	initOnce.Do(func() {
-		plugin.MustRegisterWorkloadPlugin(standard.Plugin{})
 		plugin.MustRegisterWorkloadPlugin(trpc.NewPlugin(
-			appConfigFileStore,
-			appConfigFileDefStore,
-			polarisConfigStore,
+			mountableFileProvider,
+			db,
 		))
-		plugin.MustRegisterWorkloadPlugin(taf.NewPlugin(appConfigFileStore, appConfigFileDefStore))
+		plugin.MustRegisterWorkloadPlugin(taf.NewPlugin(mountableFileProvider))
 	})
 }

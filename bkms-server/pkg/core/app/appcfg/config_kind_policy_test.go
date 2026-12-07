@@ -19,6 +19,8 @@
 package appcfg_test
 
 import (
+	"errors"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -48,14 +50,121 @@ var _ = Describe("FrameworkPolicy", func() {
 			Expect(err.Error()).To(ContainSubstring("YAML"))
 		})
 
-		It("should validate as YAML regardless of format parameter", func() {
+		It("should validate as YAML for an unknown format", func() {
 			Expect(policy.ValidateContent("key: value", "unknown_format")).To(Succeed())
+		})
+
+		It("should accept TAF config that is not valid YAML", func() {
+			content := `<taf>
+	<application>
+		<client>
+			locator=taf.tafregistry.QueryObj@tcp -h 1.1.1.1 -p 17890
+			timeout: 3000
+		</client>
+	</application>
+</taf>`
+			Expect(policy.ValidateContent(content, appcfg.FileFormatTAF)).To(Succeed())
+			// 同样内容按 YAML 校验会失败，确认校验按格式分流
+			Expect(policy.ValidateContent(content, appcfg.FileFormatYAML)).NotTo(Succeed())
 		})
 	})
 
-	Describe("GetEnvInstanceStrategy", func() {
-		It("should return overlay strategy", func() {
-			Expect(policy.GetEnvInstanceStrategy()).To(Equal(appcfg.EnvInstanceStrategyOverlay))
+	Describe("ValidateCreateParams", func() {
+		It("should reject disable enableEnvVarRender", func() {
+			enableEnvVarRender := false
+			err := policy.ValidateCreateParams(appcfg.CreateCfgFileParams{
+				EnableEnvVarRender: &enableEnvVarRender,
+			})
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("enableEnvVarRender"))
+		})
+
+		It("should reject mountedEnvNames", func() {
+			mountedEnvNames := []string{"prod"}
+			err := policy.ValidateCreateParams(appcfg.CreateCfgFileParams{
+				MountedEnvNames: &mountedEnvNames,
+			})
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("mountedEnvNames"))
+		})
+
+		DescribeTable("should reject a mount dir unless the framework allows it",
+			func(appType, framework string) {
+				err := policy.ValidateCreateParams(appcfg.CreateCfgFileParams{
+					AppType:   appType,
+					Framework: framework,
+					MountDir:  "/etc/a",
+				})
+				Expect(err).To(HaveOccurred())
+				Expect(errors.Is(err, appcfg.ErrInvalidConfigSpec)).To(BeTrue())
+				Expect(err.Error()).To(ContainSubstring("mountDir"))
+			},
+			Entry("helm", "helm", ""),
+			Entry("agones", "agones", ""),
+			Entry("bkmsApp with blank framework", "bkmsApp", "blank"),
+			Entry("empty app type", "", ""),
+		)
+
+		DescribeTable("should allow a framework file to set a mount dir",
+			func(appType, framework string) {
+				Expect(policy.ValidateCreateParams(appcfg.CreateCfgFileParams{
+					AppType:   appType,
+					Framework: framework,
+					MountDir:  "/usr/local/trpc/bin",
+				})).To(Succeed())
+			},
+			Entry("trpc", "trpc", "trpc"),
+			Entry("taf", "taf", "taf"),
+			Entry("bkmsApp with trpc framework", "bkmsApp", "trpc"),
+			Entry("bkmsApp with taf framework", "bkmsApp", "taf"),
+		)
+	})
+
+	Describe("InitializeEnvConfigMode", func() {
+		It("should initialize overwrite strategy for trpc framework", func() {
+			mode := &appcfg.EnvConfigMode{}
+			policy.InitializeEnvConfigMode(mode, appcfg.CreateCfgFileParams{AppType: "trpc"})
+			Expect(mode.EnvContentStrategy).To(Equal(appcfg.EnvContentStrategyOverwrite))
+		})
+
+		It("should initialize overlay strategy for helm framework", func() {
+			mode := &appcfg.EnvConfigMode{}
+			policy.InitializeEnvConfigMode(mode, appcfg.CreateCfgFileParams{AppType: "helm"})
+			Expect(mode.EnvContentStrategy).To(Equal(appcfg.EnvContentStrategyOverlay))
+		})
+	})
+
+	Describe("GetEnvContentStrategy", func() {
+		It("should return persisted strategy from framework def", func() {
+			strategy, err := policy.GetEnvContentStrategy(&appcfg.AppConfigFileDef{
+				ConfigKind: appcfg.ConfigKindFramework,
+				EnvConfigMode: appcfg.EnvConfigMode{
+					EnvContentStrategy: appcfg.EnvContentStrategyOverwrite,
+				},
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(strategy).To(Equal(appcfg.EnvContentStrategyOverwrite))
+		})
+
+		It("should reject empty persisted framework strategy", func() {
+			_, err := policy.GetEnvContentStrategy(&appcfg.AppConfigFileDef{
+				ConfigKind:         appcfg.ConfigKindFramework,
+				EnvConfigMode:      appcfg.EnvConfigMode{},
+				EnableEnvVarRender: true,
+			})
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("envContentStrategy"))
+		})
+
+		It("should reject invalid persisted framework strategy", func() {
+			_, err := policy.GetEnvContentStrategy(&appcfg.AppConfigFileDef{
+				ConfigKind: appcfg.ConfigKindFramework,
+				EnvConfigMode: appcfg.EnvConfigMode{
+					EnvContentStrategy: "invalid",
+				},
+			})
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("envContentStrategy"))
 		})
 	})
 
@@ -68,9 +177,53 @@ var _ = Describe("FrameworkPolicy", func() {
 		})
 	})
 
+	Describe("AllowNameUpdate", func() {
+		It("should not allow renaming a trpc framework file", func() {
+			Expect(policy.AllowNameUpdate("trpc")).To(BeFalse())
+		})
+
+		It("should allow renaming taf, blank and helm framework files", func() {
+			Expect(policy.AllowNameUpdate("taf")).To(BeTrue())
+			Expect(policy.AllowNameUpdate("blank")).To(BeTrue())
+			// Helm 应用没有框架
+			Expect(policy.AllowNameUpdate("")).To(BeTrue())
+		})
+	})
+
 	Describe("AllowMountDirUpdate", func() {
-		It("should not allow mount dir update", func() {
-			Expect(policy.AllowMountDirUpdate()).To(BeFalse())
+		It("should not allow mount dir update for helm and blank", func() {
+			// Helm 应用没有框架
+			Expect(policy.AllowMountDirUpdate("")).To(BeFalse())
+			Expect(policy.AllowMountDirUpdate("blank")).To(BeFalse())
+		})
+
+		It("should allow mount dir update for trpc and taf", func() {
+			Expect(policy.AllowMountDirUpdate("trpc")).To(BeTrue())
+			Expect(policy.AllowMountDirUpdate("taf")).To(BeTrue())
+		})
+	})
+
+	Describe("AllowMountedEnvNamesUpdate", func() {
+		It("should not allow mountedEnvNames update", func() {
+			Expect(policy.AllowMountedEnvNamesUpdate()).To(BeFalse())
+		})
+	})
+
+	Describe("AllowEnableEnvVarRenderUpdate", func() {
+		It("should not allow enableEnvVarRender update", func() {
+			Expect(policy.AllowEnableEnvVarRenderUpdate()).To(BeFalse())
+		})
+	})
+
+	Describe("AllowEnvContentStrategyUpdate", func() {
+		It("should allow envContentStrategy update", func() {
+			Expect(policy.AllowEnvContentStrategyUpdate()).To(BeTrue())
+		})
+	})
+
+	Describe("DefaultEnableEnvVarRender", func() {
+		It("should enable env var render by default", func() {
+			Expect(policy.DefaultEnableEnvVarRender()).To(BeTrue())
 		})
 	})
 })
@@ -174,6 +327,46 @@ var _ = Describe("PlainPolicy", func() {
 			})
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("overlay"))
+		})
+	})
+
+	Describe("AllowMountedEnvNamesUpdate", func() {
+		It("should allow mountedEnvNames update", func() {
+			Expect(policy.AllowMountedEnvNamesUpdate()).To(BeTrue())
+		})
+	})
+
+	Describe("AllowEnableEnvVarRenderUpdate", func() {
+		It("should allow enableEnvVarRender update", func() {
+			Expect(policy.AllowEnableEnvVarRenderUpdate()).To(BeTrue())
+		})
+	})
+
+	Describe("AllowEnvContentStrategyUpdate", func() {
+		It("should reject envContentStrategy update", func() {
+			Expect(policy.AllowEnvContentStrategyUpdate()).To(BeFalse())
+		})
+	})
+
+	Describe("InitializeEnvConfigMode", func() {
+		It("should not write persisted strategy for plain config", func() {
+			mode := &appcfg.EnvConfigMode{}
+			policy.InitializeEnvConfigMode(mode, appcfg.CreateCfgFileParams{AppType: "trpc"})
+			Expect(mode.EnvContentStrategy).To(BeEmpty())
+		})
+	})
+
+	Describe("GetEnvContentStrategy", func() {
+		It("should always return overwrite strategy", func() {
+			strategy, err := policy.GetEnvContentStrategy(nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(strategy).To(Equal(appcfg.EnvContentStrategyOverwrite))
+		})
+	})
+
+	Describe("DefaultEnableEnvVarRender", func() {
+		It("should disable env var render by default", func() {
+			Expect(policy.DefaultEnableEnvVarRender()).To(BeFalse())
 		})
 	})
 })

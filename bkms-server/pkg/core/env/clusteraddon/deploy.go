@@ -27,7 +27,6 @@ import (
 	"helm.sh/helm/v3/pkg/action"
 	"helm.sh/helm/v3/pkg/storage/driver"
 
-	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
 	helmdeploy "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/helm"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/helm"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/observability/metrics"
@@ -49,15 +48,15 @@ var ErrAddonNotApplicable = errors.New("cluster addon is not applicable to the t
 func InstallOrUpgradeClusterAddon(
 	ctx context.Context,
 	addonDef *ClusterAddonDef,
-	env *envmodel.Environment,
+	target ClusterTarget,
 	namespace, chartVersion string,
 	valuesMap map[string]any,
 ) (retErr error) {
 	startedAt := time.Now()
 	defer metrics.ClusterAddonOperationFinished(metrics.ClusterAddonOperationDeploy, startedAt, &retErr)
 
-	clusterID := env.Cluster.ClusterID
-	if !addonDef.IsApplicableToEnv(env) {
+	clusterID := target.ClusterID
+	if !addonDef.IsApplicableTo(target) {
 		return errors.Wrapf(
 			ErrAddonNotApplicable,
 			"install or upgrade addon %s in cluster %s",
@@ -73,6 +72,7 @@ func InstallOrUpgradeClusterAddon(
 
 	// 1. 从源仓库拉取 Chart 并进行 Lint 校验
 	chart, lintResult, err := helmdeploy.PullChart(
+		ctx,
 		repoURL,
 		addonDef.ChartInfo.ChartName,
 		chartVersion,
@@ -90,7 +90,7 @@ func InstallOrUpgradeClusterAddon(
 
 	// 3. 初始化 Helm SDK
 	debugLog := helm.NewHelmDebugLogger(ctx, releaseName, "cluster-addon-deploy")
-	cfg, err := helm.NewActionConfiguration(clusterID, namespace, debugLog)
+	cfg, err := helm.NewActionConfiguration(ctx, target.WorkspaceID, clusterID, namespace, debugLog)
 	if err != nil {
 		return errors.Wrapf(err, "init action configuration for deploy %s", releaseName)
 	}
@@ -126,7 +126,7 @@ func InstallOrUpgradeClusterAddon(
 func UninstallClusterAddon(
 	ctx context.Context,
 	addonDef *ClusterAddonDef,
-	clusterID, namespace string,
+	workspaceID, clusterID, namespace string,
 ) (retErr error) {
 	startedAt := time.Now()
 	defer metrics.ClusterAddonOperationFinished(metrics.ClusterAddonOperationUninstall, startedAt, &retErr)
@@ -135,7 +135,7 @@ func UninstallClusterAddon(
 
 	// 初始化 Helm SDK
 	debugLog := helm.NewHelmDebugLogger(ctx, releaseName, "cluster-addon-uninstall")
-	cfg, err := helm.NewActionConfiguration(clusterID, namespace, debugLog)
+	cfg, err := helm.NewActionConfiguration(ctx, workspaceID, clusterID, namespace, debugLog)
 	if err != nil {
 		return errors.Wrapf(err, "init action configuration for uninstall %s", releaseName)
 	}

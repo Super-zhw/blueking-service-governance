@@ -28,6 +28,7 @@ import (
 	"github.com/TencentBlueKing/gopkg/mapx"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
@@ -66,16 +67,17 @@ type Result struct {
 
 // Collector 拉取并汇总北极星配置在各环境下的实例统计。
 type Collector struct {
-	deployRecordStore appmodeldeploy.RecordStore
+	db *mongo.Database
 }
 
 // NewCollector 创建统计器。
-func NewCollector(deployRecordStore appmodeldeploy.RecordStore) *Collector {
-	return &Collector{deployRecordStore: deployRecordStore}
+func NewCollector(db *mongo.Database) *Collector {
+	return &Collector{db: db}
 }
 
 // Collect 返回配置关联各环境的实例统计，以及北极星服务全量健康实例数 / 权重。
-// 未部署环境直接返回全 0；部署记录 / Pod / 北极星查询失败则整体报错。
+// 未部署、或已标记部署但没有主部署记录的环境返回全 0；
+// Pod / 北极星查询失败，以及部署记录查询的其它错误则整体报错。
 func (c *Collector) Collect(
 	ctx context.Context,
 	appID string,
@@ -97,9 +99,15 @@ func (c *Collector) Collect(
 			continue
 		}
 
-		// 仅统计主部署（空泳道），与实例列表默认视图一致
-		record, err := c.deployRecordStore.GetLatest(ctx, appID, envName, "")
+		// 仅统计主部署（空泳道），与实例列表默认视图一致。
+		// 配置已记为部署、但主部署记录不存在时（环境已清理或记录缺失），该环境按 0 返回，
+		record, err := appmodeldeploy.GetLatestRecord(ctx, c.db, appID, envName, "")
 		if err != nil {
+			// immediate 模式下，如果用户绑定了未部署的环境，会导致配置标记为已部署，但实际没有主部署记录，
+			if errors.Is(err, appmodeldeploy.ErrDeployRecordNotFound) {
+				envStats[envName] = Stats{}
+				continue
+			}
 			return nil, errors.Wrapf(err, "get latest deploy record for env %s", envName)
 		}
 		pods, err := listEnvPods(ctx, record)
@@ -195,7 +203,11 @@ type envPods struct {
 
 // listEnvPods 根据主部署记录拉取该环境全部 Pod，提取 podIP 集合与权重覆盖数量。
 func listEnvPods(ctx context.Context, record *appmodeldeploy.Record) (*envPods, error) {
-	client := k8sclient.NewWithGVR(cluster.NewConfig(record.ClusterID), gvr.Po)
+	clusterCfg, err := cluster.NewConfigForWorkspace(ctx, record.WorkspaceID, record.ClusterID)
+	if err != nil {
+		return nil, errors.Wrap(err, "build cluster config")
+	}
+	client := k8sclient.NewWithGVR(clusterCfg, gvr.Po)
 	labelSelector := labels.SelectorFromSet(record.LabelSelector).String()
 	pods, err := client.List(ctx, record.Namespace, metav1.ListOptions{LabelSelector: labelSelector})
 	if err != nil {

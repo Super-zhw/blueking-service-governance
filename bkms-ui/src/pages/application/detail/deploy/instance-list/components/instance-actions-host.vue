@@ -19,8 +19,11 @@
 <template>
   <WeightDialog
     v-model:visible="weightVisible"
+    :clear-selection-on-success="weightClearSelectionOnSuccess"
     :env-name="weightEnvName"
-    :instance="weightInstance"
+    :initial-weight="weightInitialValue"
+    :instance-ids="weightInstanceIds"
+    :instance-name="weightInstanceName"
   />
   <GrayDialog
     v-model:visible="grayVisible"
@@ -37,6 +40,7 @@
   <ManagementCommandSideslider
     v-model:visible="commandVisible"
     :env-display-name="commandEnvDisplayName"
+    :env-name="commandEnvName"
     :instance-ids="commandInstanceIds"
   />
   <MonitorSideSlider
@@ -44,6 +48,7 @@
     :env-name="monitorEnvName"
     :env-names="monitorEnvNames"
     :initial-selection="monitorSelection"
+    :instance-groups="monitorInstanceGroups"
   />
 </template>
 
@@ -58,9 +63,23 @@
   import ManagementCommandSideslider from './actions/management-command-sideslider.vue';
   import WeightDialog from './actions/weight-dialog.vue';
 
+  import type { MonitorInstanceGroup } from '../types';
+
+  withDefaults(
+    defineProps<{
+      monitorInstanceGroups?: MonitorInstanceGroup[];
+    }>(),
+    {
+      monitorInstanceGroups: () => [],
+    },
+  );
+
   const weightVisible = ref(false);
   const weightEnvName = ref('');
-  const weightInstance = ref<AppInstanceOutputObj | null>(null);
+  const weightInstanceIds = ref<string[]>([]);
+  const weightInstanceName = ref('');
+  const weightInitialValue = ref<null | number>(null);
+  const weightClearSelectionOnSuccess = ref(false);
 
   const grayVisible = ref(false);
   const grayEnvName = ref('');
@@ -73,6 +92,7 @@
   const logInstance = ref<AppInstanceOutputObj | null>(null);
 
   const commandVisible = ref(false);
+  const commandEnvName = ref('');
   const commandEnvDisplayName = ref('');
   const commandInstanceIds = ref<string[]>([]);
 
@@ -81,9 +101,10 @@
   const monitorEnvName = ref<string>();
   const monitorEnvNames = ref<string[]>();
 
-  function openCommand(instanceIds: string[], envDisplayName?: string) {
-    commandInstanceIds.value = [...instanceIds];
-    commandEnvDisplayName.value = envDisplayName || '';
+  function openCommand(options: { envDisplayName?: string; envName: string; instanceIds: string[] }) {
+    commandEnvName.value = options.envName;
+    commandInstanceIds.value = [...options.instanceIds];
+    commandEnvDisplayName.value = options.envDisplayName || '';
     commandVisible.value = true;
   }
 
@@ -113,15 +134,28 @@
     monitorVisible.value = true;
   }
 
-  function openWeight(instance: AppInstanceOutputObj, envName: string) {
-    weightEnvName.value = envName;
-    weightInstance.value = instance;
+  function openWeight(options: {
+    clearSelectionOnSuccess?: boolean;
+    envName: string;
+    instances: AppInstanceOutputObj[];
+  }) {
+    const ids = options.instances.map(instance => instance.id).filter((id): id is string => !!id);
+    if (!options.envName || ids.length !== options.instances.length || !ids.length) return;
+
+    weightEnvName.value = options.envName;
+    weightInstanceIds.value = ids;
+    weightInstanceName.value = options.instances.length === 1 ? ids[0] : '';
+    // 单实例时回填当前权重，多实例时不给默认值
+    weightInitialValue.value =
+      options.instances.length === 1 ? Number(options.instances[0].polarisInfos?.[0]?.weight ?? 10) : null;
+    weightClearSelectionOnSuccess.value = Boolean(options.clearSelectionOnSuccess);
     weightVisible.value = true;
   }
 
   watch(commandVisible, visible => {
     if (!visible) {
       commandInstanceIds.value = [];
+      commandEnvName.value = '';
       commandEnvDisplayName.value = '';
     }
   });

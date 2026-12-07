@@ -24,10 +24,12 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	log "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/logging"
 	bkmsworkspace "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/perm"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 )
 
 const (
@@ -46,17 +48,18 @@ var (
 
 // Service 提供平台管理页下统一的 workspace admin 能力。
 type Service struct {
-	workspaceStore bkmsworkspace.WorkspaceStore
-	recordStore    Store
+	workspaceStore *bkmsworkspace.WorkspaceStore
+	records        *Store
 	permMgr        perm.Manager
 	grantDuration  time.Duration
 }
 
 // NewService 创建 workspace admin 服务。
-func NewService(workspaceStore bkmsworkspace.WorkspaceStore, recordStore Store, permMgr perm.Manager) *Service {
+// 平台管理要对全部租户的工作空间授予临时管理员，因此 workspace store 使用跨租户范围
+func NewService(db *mongo.Database, permMgr perm.Manager) *Service {
 	return &Service{
-		workspaceStore: workspaceStore,
-		recordStore:    recordStore,
+		workspaceStore: store.Of(db, bkmsworkspace.Meta),
+		records:        store.Of(db, Meta),
 		permMgr:        permMgr,
 		grantDuration:  defaultGrantDuration,
 	}
@@ -67,8 +70,9 @@ func (s *Service) GetRoleStatus(
 	ctx context.Context,
 	workspaceID, roleCode, username string,
 ) (*RoleStatus, error) {
-	if _, err := s.workspaceStore.Get(ctx, workspaceID); err != nil {
-		return nil, errors.Wrap(err, "get workspace")
+	ctx, err := s.scopeToWorkspace(ctx, workspaceID)
+	if err != nil {
+		return nil, err
 	}
 	_, hasRole, err := s.loadRoleState(ctx, workspaceID, roleCode, username)
 	if err != nil {
@@ -83,8 +87,9 @@ func (s *Service) GrantAdmin(
 	workspaceID, username string,
 	isTemporary bool,
 ) (*RoleStatus, error) {
-	if _, err := s.workspaceStore.Get(ctx, workspaceID); err != nil {
-		return nil, errors.Wrap(err, "get workspace")
+	ctx, err := s.scopeToWorkspace(ctx, workspaceID)
+	if err != nil {
+		return nil, err
 	}
 
 	roleID, hasAdminRole, record, err := s.loadAdminRoleAndRecord(ctx, workspaceID, username)
@@ -124,7 +129,7 @@ func (s *Service) GrantAdmin(
 		UpdatedAt:   now,
 		Updater:     username,
 	}
-	if err := s.recordStore.Create(ctx, record); err != nil {
+	if err := s.records.Create(ctx, record); err != nil {
 		if errors.Is(err, ErrRecordAlreadyExists) {
 			return nil, ErrTempAdminAlreadyExists
 		}
@@ -136,8 +141,9 @@ func (s *Service) GrantAdmin(
 
 // RevokeAdmin 统一回收目标空间管理员权限。
 func (s *Service) RevokeAdmin(ctx context.Context, workspaceID, username string) (*RoleStatus, error) {
-	if _, err := s.workspaceStore.Get(ctx, workspaceID); err != nil {
-		return nil, errors.Wrap(err, "get workspace")
+	ctx, err := s.scopeToWorkspace(ctx, workspaceID)
+	if err != nil {
+		return nil, err
 	}
 
 	roleID, hasAdminRole, record, err := s.loadAdminRoleAndRecord(ctx, workspaceID, username)
@@ -156,12 +162,22 @@ func (s *Service) RevokeAdmin(ctx context.Context, workspaceID, username string)
 	if record != nil {
 		record.IsRecycled = true
 		record.Updater = username
-		if err := s.recordStore.Update(ctx, record); err != nil {
+		if err := updateRecord(ctx, s.records, record); err != nil {
 			return nil, err
 		}
 	}
 
 	return &RoleStatus{HasRole: false}, nil
+}
+
+// scopeToWorkspace 跨租户查出目标空间，返回以该空间所属租户为当前租户的 ctx，
+// 后续的角色与授权记录读写都落在这个租户下
+func (s *Service) scopeToWorkspace(ctx context.Context, workspaceID string) (context.Context, error) {
+	ws, err := s.workspaceStore.Get(ctx, bkmsworkspace.ByWorkspaceID(workspaceID), store.TenantAll())
+	if err != nil {
+		return nil, errors.Wrap(err, "get workspace")
+	}
+	return store.ScopeToTenant(ctx, ws.TenantID), nil
 }
 
 // loadAdminRoleAndRecord 加载当前用户在目标空间的管理员角色与活跃临时授权记录。
@@ -178,12 +194,12 @@ func (s *Service) loadAdminRoleAndRecord(
 	if err != nil {
 		return "", false, nil, err
 	}
-	record, err := s.recordStore.GetLatestActiveGrant(ctx, workspaceID, username)
+	record, err := s.records.Get(ctx, ByActiveGrant(workspaceID, username))
 	if err != nil {
 		if errors.Is(err, ErrRecordNotFound) {
 			return roleID, hasAdminRole, nil, nil
 		}
-		return "", false, nil, err
+		return "", false, nil, errors.Wrap(err, "find active temporary admin grant")
 	}
 	return roleID, hasAdminRole, record, nil
 }

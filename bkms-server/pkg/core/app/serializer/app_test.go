@@ -19,6 +19,7 @@
 package serializer_test
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -100,7 +101,23 @@ var _ = Describe("App deploy status serializers", func() {
 		Expect(output.LastDeployStartedAt).To(HaveValue(Equal(startedAt)))
 	})
 
-	It("includes application timestamps in list output", func() {
+	It("projects list language and framework from new fields first", func() {
+		output := new(serializer.AppInfoOutputObj).FromModel(&bkmsapp.Application{
+			ID:          "app-id",
+			WorkspaceID: "workspace-id",
+			Name:        "app-name",
+			Type:        bkmsapp.AppTypeTRPC,
+			Language:    "cpp",
+			Framework:   "trpc",
+			TrpcSpec:    &bkmsapp.TrpcSpec{Language: "go"},
+		}, nil, time.Time{}, "")
+
+		Expect(output.Type).To(Equal("trpc"))
+		Expect(output.Language).To(Equal("cpp"))
+		Expect(output.Framework).To(Equal("trpc"))
+	})
+
+	It("includes application timestamps and the latest operator in list output", func() {
 		createdAt := time.Date(2026, 8, 17, 12, 0, 0, 0, time.UTC)
 		lastOperatedAt := createdAt.Add(time.Hour)
 		output := new(serializer.AppInfoOutputObj).FromModel(&bkmsapp.Application{
@@ -108,10 +125,22 @@ var _ = Describe("App deploy status serializers", func() {
 			WorkspaceID: "workspace-id",
 			Name:        "app-name",
 			CreatedAt:   createdAt,
-		}, nil, lastOperatedAt)
+		}, nil, lastOperatedAt, "alice")
 
 		Expect(output.CreatedAt).To(Equal(createdAt))
-		Expect(output.LastOperatedAt).To(HaveValue(Equal(lastOperatedAt)))
+		Expect(output.LastOperatedAt).To(Equal(lastOperatedAt))
+		Expect(output.LastOperator).To(Equal("alice"))
+	})
+
+	It("omits empty latest-operation fields from JSON", func() {
+		output := new(serializer.AppInfoOutputObj).FromModel(&bkmsapp.Application{}, nil, time.Time{}, "")
+		data, err := json.Marshal(output)
+		Expect(err).NotTo(HaveOccurred())
+
+		var fields map[string]any
+		Expect(json.Unmarshal(data, &fields)).To(Succeed())
+		Expect(fields).NotTo(HaveKey("lastOperatedAt"))
+		Expect(fields).NotTo(HaveKey("lastOperator"))
 	})
 
 	DescribeTable(
@@ -139,6 +168,45 @@ var _ = Describe("App deploy status serializers", func() {
 			AppID: "app.invalid",
 		}, []string{
 			"AppURIInput.AppID",
+			"failed on the 'uri_slug' tag",
+		}),
+	)
+
+	DescribeTable(
+		"UpdateAppVisibleEnvsInput validation",
+		func(input serializer.UpdateAppVisibleEnvsInput, expectedErrSubstrings []string) {
+			err := binding.Validator.ValidateStruct(input)
+			if len(expectedErrSubstrings) == 0 {
+				Expect(err).NotTo(HaveOccurred())
+				return
+			}
+
+			Expect(err).To(HaveOccurred())
+			for _, expected := range expectedErrSubstrings {
+				Expect(err.Error()).To(ContainSubstring(expected))
+			}
+		},
+		Entry("valid env names", serializer.UpdateAppVisibleEnvsInput{
+			VisibleEnvNames: lo.ToPtr([]string{"test", "stag"}),
+		}, nil),
+		Entry("explicit empty list clears the config", serializer.UpdateAppVisibleEnvsInput{
+			VisibleEnvNames: lo.ToPtr([]string{}),
+		}, nil),
+		// 请求体缺字段或传 null 都会解出 nil，不能被当成清空
+		Entry("missing or null list", serializer.UpdateAppVisibleEnvsInput{}, []string{
+			"UpdateAppVisibleEnvsInput.VisibleEnvNames",
+			"failed on the 'required' tag",
+		}),
+		Entry("duplicate env names", serializer.UpdateAppVisibleEnvsInput{
+			VisibleEnvNames: lo.ToPtr([]string{"test", "test"}),
+		}, []string{
+			"UpdateAppVisibleEnvsInput.VisibleEnvNames",
+			"failed on the 'unique' tag",
+		}),
+		Entry("invalid env name", serializer.UpdateAppVisibleEnvsInput{
+			VisibleEnvNames: lo.ToPtr([]string{" test "}),
+		}, []string{
+			"UpdateAppVisibleEnvsInput.VisibleEnvNames[0]",
 			"failed on the 'uri_slug' tag",
 		}),
 	)
@@ -174,10 +242,9 @@ var _ = Describe("App serializers", func() {
 				Command: []string{"/start"},
 				Args:    []string{"--debug"},
 				EnvVars: []appmodel.Variable{{Key: "ENV", Value: "prod", Description: "runtime env"}},
+				Type:    appmodel.WorkloadTypeTrpc,
 				TrpcConfig: appmodel.TrpcConfig{
 					Language:    "go",
-					FileName:    "trpc_go.yaml",
-					FilePath:    "/data/trpc_go.yaml",
 					FileContent: "content",
 				},
 			},
@@ -192,15 +259,17 @@ var _ = Describe("App serializers", func() {
 			ScopeEnvNames:        []string{"prod"},
 		}}
 
-		output := new(serializer.AppDetailOutputObj).FromModel(app, buildConfig, appModel, components)
+		output := new(serializer.AppDetailOutputObj).FromModel(app, buildConfig, appModel, components, "", "")
 
 		Expect(output).To(Equal(&serializer.AppDetailOutputObj{
-			ID:          "app-id",
-			WorkspaceID: "workspace-1",
-			Name:        "demo-app",
-			Type:        "trpc",
-			DisplayName: "Demo App",
-			Creator:     "tester",
+			ID:              "app-id",
+			WorkspaceID:     "workspace-1",
+			Name:            "demo-app",
+			Type:            "trpc",
+			DisplayName:     "Demo App",
+			Framework:       "trpc",
+			VisibleEnvNames: []string{},
+			Creator:         "tester",
 			BuildConfig: &serializer.BuildConfigOutputObj{
 				SourceType: "pipeline",
 				TagConfig: &serializer.TagConfigOutputObj{
@@ -231,8 +300,6 @@ var _ = Describe("App serializers", func() {
 				}},
 				TrpcSpec: &serializer.TrpcSpecOutputObj{
 					Language:    "go",
-					FileName:    "trpc_go.yaml",
-					FilePath:    "/data/trpc_go.yaml",
 					FileContent: "content",
 				},
 			},
@@ -249,11 +316,26 @@ var _ = Describe("App serializers", func() {
 			Creator:     "tester",
 		}
 
-		output := new(serializer.AppDetailOutputObj).FromModel(app, nil, nil, nil)
+		output := new(serializer.AppDetailOutputObj).FromModel(app, nil, nil, nil, "", "")
 
 		Expect(output.BuildConfig).To(BeNil())
 		Expect(output.HelmSpec).To(BeNil())
 		Expect(output.AppModelSpec).To(BeNil())
+		Expect(output.VisibleEnvNames).To(Equal([]string{}))
+	})
+
+	It("maps configured visible env names onto app detail output", func() {
+		app := &bkmsapp.Application{
+			ID:              "app-id",
+			WorkspaceID:     "workspace-1",
+			Name:            "demo-app",
+			Type:            bkmsapp.AppTypeTRPC,
+			VisibleEnvNames: []string{"test", "stag"},
+		}
+
+		output := new(serializer.AppDetailOutputObj).FromModel(app, nil, nil, nil, "", "")
+
+		Expect(output.VisibleEnvNames).To(Equal([]string{"test", "stag"}))
 	})
 
 	It("maps build config output from code repository source", func() {
@@ -363,7 +445,7 @@ var _ = Describe("App serializers", func() {
 			ScopeType: "global",
 		}}
 
-		output := new(serializer.AppModelSpecOutputObj).FromModel(appModel, components)
+		output := new(serializer.AppModelSpecOutputObj).FromModel(appModel, components, "", "")
 
 		Expect(output.Command).To(Equal([]string{}))
 		Expect(output.Args).To(Equal([]string{}))
@@ -388,18 +470,17 @@ var _ = Describe("App serializers", func() {
 	It("maps app model spec output with taf config", func() {
 		appModel := &appmodel.AppModel{
 			Workload: appmodel.Workload{
+				Type:    appmodel.WorkloadTypeTaf,
 				Command: []string{"run"},
 				Args:    []string{"--taf"},
 				EnvVars: []appmodel.Variable{{Key: "MODE", Value: "taf"}},
 				TafConfig: appmodel.TafConfig{
-					FileName:    "taf.conf",
-					FilePath:    "/data/taf.conf",
 					FileContent: "taf-content",
 				},
 			},
 		}
 
-		output := new(serializer.AppModelSpecOutputObj).FromModel(appModel, nil)
+		output := new(serializer.AppModelSpecOutputObj).FromModel(appModel, nil, "", "")
 
 		Expect(output).To(Equal(&serializer.AppModelSpecOutputObj{
 			Command:    []string{"run"},
@@ -407,11 +488,26 @@ var _ = Describe("App serializers", func() {
 			EnvVars:    []serializer.VariableOutputObj{{Key: "MODE", Value: "taf", Description: ""}},
 			Components: []serializer.ComponentOutputObj{},
 			TafSpec: &serializer.TafSpecOutputObj{
-				FileName:    "taf.conf",
-				FilePath:    "/data/taf.conf",
 				FileContent: "taf-content",
 			},
 		}))
+	})
+
+	It("fills framework file name and path from def", func() {
+		appModel := &appmodel.AppModel{
+			Workload: appmodel.Workload{
+				Type:       appmodel.WorkloadTypeTrpc,
+				TrpcConfig: appmodel.TrpcConfig{Language: "go"},
+			},
+		}
+
+		output := new(serializer.AppModelSpecOutputObj).FromModel(
+			appModel, nil, "trpc_go.yaml", "/usr/local/trpc/bin",
+		)
+
+		Expect(output.TrpcSpec.FileName).To(Equal("trpc_go.yaml"))
+		Expect(output.TrpcSpec.FilePath).To(Equal("/usr/local/trpc/bin"))
+		Expect(output.TrpcSpec.Language).To(Equal("go"))
 	})
 
 	DescribeTable(
@@ -471,6 +567,44 @@ var _ = Describe("App serializers", func() {
 			"VariableInput.Key",
 			"failed on the 'envvar_key' tag",
 		}),
+	)
+
+	DescribeTable(
+		"framework FilePath mount_dir validation",
+		func(input any, wantErr bool) {
+			err := binding.Validator.ValidateStruct(input)
+			if wantErr {
+				Expect(err).To(HaveOccurred())
+				Expect(err.Error()).To(ContainSubstring("mount_dir"))
+				return
+			}
+			Expect(err).NotTo(HaveOccurred())
+		},
+		Entry("trpc accepts absolute directory", serializer.TrpcSpecInput{
+			Language: "go", FileName: "trpc_go.yaml", FilePath: "/usr/local/trpc/bin",
+		}, false),
+		Entry("trpc accepts trailing slash", serializer.TrpcSpecInput{
+			Language: "go", FileName: "trpc_go.yaml", FilePath: "/usr/local/trpc/bin/",
+		}, false),
+		Entry("trpc accepts root", serializer.TrpcSpecInput{
+			Language: "go", FileName: "trpc_go.yaml", FilePath: "/",
+		}, false),
+		Entry("trpc rejects relative path", serializer.TrpcSpecInput{
+			Language: "go", FileName: "trpc_go.yaml", FilePath: "./application/resource/storage/conf/cn/test/",
+		}, true),
+		Entry("taf accepts absolute directory", serializer.TafSpecInput{
+			FileName: "taf.conf", FilePath: "/usr/local/taf/conf",
+		}, false),
+		Entry("taf accepts root", serializer.TafSpecInput{
+			FileName: "taf.conf", FilePath: "/",
+		}, false),
+		Entry("taf rejects relative path", serializer.TafSpecInput{
+			FileName: "taf.conf", FilePath: "etc/taf",
+		}, true),
+		Entry("trpc allows omitting file location for spec updates", serializer.TrpcSpecInput{
+			Language: "go",
+		}, false),
+		Entry("taf allows omitting file location for spec updates", serializer.TafSpecInput{}, false),
 	)
 
 	DescribeTable(
@@ -580,6 +714,76 @@ var _ = Describe("App serializers", func() {
 		}, []string{
 			"Key: 'CreateAppInput.AppModelSpec.TrpcSpec'",
 			"Error:Field validation for 'AppModelSpec.TrpcSpec' failed on the 'required' tag",
+		}),
+		Entry("sh command is mutually exclusive with args", serializer.CreateAppInput{
+			Name: "demo-app",
+			ID:   "demo-app",
+			Type: bkmsapp.AppTypeTRPC,
+			BuildConfig: &serializer.BuildConfigInput{
+				SourceType:          "pipeline",
+				PipelineBuildConfig: &serializer.PipelineBuildConfigInput{PipelineID: "pipeline-id"},
+			},
+			AppModelSpec: &serializer.AppModelSpecInput{
+				Args:      []string{"--port=8080"},
+				ShCommand: "./server",
+				TrpcSpec: &serializer.TrpcSpecInput{
+					Language: "go",
+					FileName: "trpc_go.yaml",
+					FilePath: "/data/trpc_go.yaml",
+				},
+			},
+		}, []string{
+			"CreateAppInput.AppModelSpec.ShCommand",
+			"failed on the 'exec_command_or_sh_command_exclusive' tag",
+		}),
+		Entry("sh command must not be blank", serializer.CreateAppInput{
+			Name: "demo-app",
+			ID:   "demo-app",
+			Type: bkmsapp.AppTypeTRPC,
+			BuildConfig: &serializer.BuildConfigInput{
+				SourceType:          "pipeline",
+				PipelineBuildConfig: &serializer.PipelineBuildConfigInput{PipelineID: "pipeline-id"},
+			},
+			AppModelSpec: &serializer.AppModelSpecInput{
+				ShCommand: " \n\t",
+				TrpcSpec: &serializer.TrpcSpecInput{
+					Language: "go",
+					FileName: "trpc_go.yaml",
+					FilePath: "/data/trpc_go.yaml",
+				},
+			},
+		}, []string{
+			"CreateAppInput.AppModelSpec.ShCommand",
+			"failed on the 'sh_command_not_blank' tag",
+		}),
+		Entry("trpc app requires framework file location on create", serializer.CreateAppInput{
+			Name: "demo-app",
+			ID:   "demo-app",
+			Type: bkmsapp.AppTypeTRPC,
+			BuildConfig: &serializer.BuildConfigInput{
+				SourceType:          "pipeline",
+				PipelineBuildConfig: &serializer.PipelineBuildConfigInput{PipelineID: "pipeline-id"},
+			},
+			AppModelSpec: &serializer.AppModelSpecInput{
+				TrpcSpec: &serializer.TrpcSpecInput{Language: "go"},
+			},
+		}, []string{
+			"Field validation for 'AppModelSpec.TrpcSpec.FileName' failed on the 'required' tag",
+			"Field validation for 'AppModelSpec.TrpcSpec.FilePath' failed on the 'required' tag",
+		}),
+		Entry("taf app requires framework file location on create", serializer.CreateAppInput{
+			Name: "demo-app",
+			ID:   "demo-app",
+			Type: bkmsapp.AppTypeTAF,
+			BuildConfig: &serializer.BuildConfigInput{
+				SourceType:          "pipeline",
+				PipelineBuildConfig: &serializer.PipelineBuildConfigInput{PipelineID: "pipeline-id"},
+			},
+			AppModelSpec: &serializer.AppModelSpecInput{
+				TafSpec: &serializer.TafSpecInput{FileName: "taf.conf"},
+			},
+		}, []string{
+			"Field validation for 'AppModelSpec.TafSpec.FilePath' failed on the 'required' tag",
 		}),
 		Entry("helm app requires helm repo config for helm repo type", serializer.CreateAppInput{
 			Name: "helm-app",
@@ -858,6 +1062,51 @@ var _ = Describe("App serializers", func() {
 			},
 		}))
 	})
+
+	DescribeTable(
+		"chartName validation",
+		func(chartName string, valid bool) {
+			helmErr := binding.Validator.ValidateStruct(serializer.HelmRepoConfigInput{
+				RepoURL:   "https://example.com/charts",
+				ChartName: chartName,
+			})
+			bcsErr := binding.Validator.ValidateStruct(serializer.BCSRepoConfigInput{
+				ProjectCode: "proj",
+				RepoName:    "repo",
+				ChartName:   chartName,
+			})
+			if valid {
+				Expect(helmErr).NotTo(HaveOccurred())
+				Expect(bcsErr).NotTo(HaveOccurred())
+				return
+			}
+			Expect(helmErr).To(MatchError(ContainSubstring("failed on the 'helm_chart_name' tag")))
+			Expect(bcsErr).To(MatchError(ContainSubstring("failed on the 'helm_chart_name' tag")))
+		},
+		Entry("mixed case, dot and underscore", "My_Chart.v2", true),
+		Entry("dot-dot traversal", "../../etc/passwd", false),
+		Entry("path separator", "a/b", false),
+		Entry("bare dot-dot", "..", false),
+	)
+
+	DescribeTable(
+		"repoURL validation",
+		func(repoURL string, valid bool) {
+			err := binding.Validator.ValidateStruct(serializer.HelmRepoConfigInput{
+				RepoURL:   repoURL,
+				ChartName: "demo",
+			})
+			if valid {
+				Expect(err).NotTo(HaveOccurred())
+				return
+			}
+			Expect(err).To(MatchError(ContainSubstring("failed on the 'http_url' tag")))
+		},
+		Entry("https", "https://example.com/charts", true),
+		Entry("http with port", "http://charts.example.com:8080", true),
+		Entry("file scheme", "file:///etc", false),
+		Entry("gopher scheme", "gopher://127.0.0.1:6379/_INFO", false),
+	)
 })
 
 var _ = Describe("Platform build serializer edge cases", func() {

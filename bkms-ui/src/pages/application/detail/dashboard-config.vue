@@ -27,7 +27,7 @@
         :title="$t('配置仪表盘')"
         :title-size="16"
       >
-        <span class="truncate text-[#979BA5]">{{ appDetailStore.app || '--' }}</span>
+        <span class="truncate bkms-text-secondary">{{ appDetailStore.app || '--' }}</span>
       </DividerHeader>
     </template>
 
@@ -74,7 +74,7 @@
             :width="120"
           >
             <template #default="{ row }">
-              <div class="flex items-center gap-[12px]">
+              <div class="flex items-center gap-[16px]">
                 <Button
                   text
                   theme="primary"
@@ -121,7 +121,6 @@
             filterable
             :loading="monitorDashboardsLoading"
             :placeholder="$t('请选择监控平台中的仪表盘')"
-            @change="handleUidChange"
           >
             <Select.Option
               v-for="item in catalogOptions"
@@ -139,27 +138,19 @@
                 </OverflowTitle>
                 <span
                   v-if="isUidTaken(item.uid)"
-                  class="shrink-0 text-[12px] text-[#979BA5]"
+                  class="shrink-0 text-[12px] bkms-text-secondary"
                 >
                   {{ $t('已添加到本应用') }}
                 </span>
               </div>
             </Select.Option>
             <template #extension>
-              <Button
-                class="w-full"
-                text
-                theme="primary"
-                @click="handleCreateInMonitor"
-              >
-                <Plus
-                  class="mr-[4px]"
-                  :height="16"
-                  :width="16"
-                />
-                {{ $t('前往监控平台新建') }}
-                <Share class="ml-[4px]" />
-              </Button>
+              <SelectBottomAction>
+                <SelectBottomActionItem @click="handleCreateInMonitor">
+                  <template #create>{{ $t('前往监控平台新建') }}</template>
+                  <Share />
+                </SelectBottomActionItem>
+              </SelectBottomAction>
             </template>
           </Select>
           <Button
@@ -178,7 +169,7 @@
             ></i>
           </Button>
         </div>
-        <div class="mt-[4px] text-[12px] text-[#979BA5]">
+        <div class="mt-[4px] text-[12px] bkms-text-secondary">
           {{ $t('从监控平台已有仪表盘中选择，新建后可刷新列表') }}
         </div>
       </Form.FormItem>
@@ -242,10 +233,7 @@
   const submitting = ref(false);
   const editingRow = ref<AppDashboardBinding>();
   const formRef = ref<InstanceType<typeof Form> | null>(null);
-  const formData = ref({
-    title: '',
-    uid: '',
-  });
+  const formData = ref({ uid: '' });
 
   const isEdit = computed(() => Boolean(editingRow.value));
   /** 可选仪表盘：补齐当前选中项（可能已不在监控列表中），并把已绑定的排到末尾 */
@@ -255,7 +243,7 @@
     if (currentUid && !items.some(item => item.uid === currentUid)) {
       items.unshift({
         folderTitle: '',
-        title: formData.value.title || currentUid,
+        title: editingRow.value?.title || currentUid,
         uid: currentUid,
         url: '',
       });
@@ -294,7 +282,9 @@
       confirmText: t('删除'),
       content: h('div', { class: 'text-left' }, [
         h('div', [t('仪表盘名称: {name}', { name: row.title || row.uid })]),
-        h('div', { class: 'mt-[14px] bg-[#F5F7FA] py-[12px] px-[16px]' }, [t('删除后，将不可恢复，请谨慎操作！')]),
+        h('div', { class: 'mt-[14px] bkms-bg-page rounded-bkms-card py-[12px] px-[16px]' }, [
+          t('删除后，将不可恢复，请谨慎操作！'),
+        ]),
       ]),
       footerAlign: 'center',
       headerAlign: 'center',
@@ -312,7 +302,6 @@
   function handleEdit(row: AppDashboardBinding) {
     editingRow.value = row;
     formData.value = {
-      title: row.title || '',
       uid: row.uid || '',
     };
     dialogVisible.value = true;
@@ -324,39 +313,26 @@
     Message({ message: t('仪表盘列表已刷新'), theme: 'success' });
   }
 
-  /** 提交：展示名称留空时依次回退为监控平台标题、仪表盘 uid */
+  /** 提交：仅使用选中的仪表盘 uid。 */
   async function handleSubmit() {
     const valid = await formRef.value?.validate().catch(() => false);
     if (!valid || !appDetailStore.appID || !formData.value.uid) return;
 
     submitting.value = true;
     try {
-      const payload = {
-        title:
-          formData.value.title ||
-          catalogOptions.value.find(item => item.uid === formData.value.uid)?.title ||
-          formData.value.uid,
-        uid: formData.value.uid,
-      };
       if (editingRow.value?.uid) {
-        await updateDashboard(appDetailStore.appID, editingRow.value.uid, payload);
+        await updateDashboard(appDetailStore.appID, editingRow.value.uid, formData.value.uid);
         Message({ message: t('更新成功'), theme: 'success' });
       } else {
-        await createDashboard(appDetailStore.appID, payload);
+        await createDashboard(appDetailStore.appID, formData.value.uid);
         Message({ message: t('创建成功'), theme: 'success' });
         handleResetPage();
       }
       dialogVisible.value = false;
-      emit('updated', payload.uid);
+      emit('updated', formData.value.uid);
     } finally {
       submitting.value = false;
     }
-  }
-
-  /** 切换仪表盘时同步展示名称，接口仍需传 title */
-  function handleUidChange(uid: string) {
-    const selected = catalogOptions.value.find(item => item.uid === uid);
-    formData.value.title = selected?.title || uid;
   }
 
   /** 该仪表盘是否已被本应用绑定（编辑时排除自身） */
@@ -372,7 +348,7 @@
   }
 
   function resetForm() {
-    formData.value = { title: '', uid: '' };
+    formData.value = { uid: '' };
     formRef.value?.clearValidate();
   }
 

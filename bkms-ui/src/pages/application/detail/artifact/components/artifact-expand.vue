@@ -17,7 +17,7 @@
 -->
 
 <template>
-  <div class="flex bg-[#FFFFFF] gap-[24px]">
+  <div class="flex bkms-bg-card gap-[24px]">
     <!-- 左侧：镜像详情 -->
     <div class="flex-1 min-w-0 py-[24px]">
       <FieldItem
@@ -25,7 +25,7 @@
         :field-value="t('镜像仓库')"
         :field-width="100"
         :value="row.repository"
-        value-color="#313238"
+        value-color="var(--bkms-neutral-1)"
         value-max-width="100%"
       />
       <FieldItem
@@ -33,21 +33,54 @@
         field-value="tag"
         :field-width="100"
         :value="row.tag"
-        value-color="#313238"
+        value-color="var(--bkms-neutral-1)"
       />
+      <FieldItem
+        :container-height="32"
+        :field-value="t('源材料')"
+        :field-width="100"
+      >
+        <template #value>
+          <div
+            v-if="row.sourceMaterial"
+            class="flex min-w-0 max-w-full items-center bkms-text-title"
+          >
+            <!-- 与蓝盾一致：分支 / Tag / CommitID 都用分支图标标修订，短哈希另用 commit 图标 -->
+            <span class="bkms-icon bkms-icon-branchs mr-[5px] shrink-0"></span>
+            <span class="truncate">{{ row.sourceMaterial.revision }}</span>
+            <template v-if="row.sourceMaterial.commitID">
+              <span class="bkms-icon bkms-icon-commit mx-[5px] shrink-0 text-[18px]"></span>
+              <Button
+                class="shrink-0"
+                :disabled="!row.sourceMaterial.commitURL"
+                text
+                theme="primary"
+                @click="handleToCommit(row.sourceMaterial.commitURL || '')"
+              >
+                {{ row.sourceMaterial.commitID.slice(0, 8) }}
+              </Button>
+            </template>
+          </div>
+          <span
+            v-else
+            class="bkms-text-title"
+            >--</span
+          >
+        </template>
+      </FieldItem>
       <FieldItem
         :container-height="32"
         :field-value="t('大小')"
         :field-width="100"
         :value="formatSize(Number(row?.size))"
-        value-color="#313238"
+        value-color="var(--bkms-neutral-1)"
       />
       <FieldItem
         :container-height="32"
         :field-value="t('构建时间')"
         :field-width="100"
         :value="row.builtAt ? formatDateString(row.builtAt) : '--'"
-        value-color="#313238"
+        value-color="var(--bkms-neutral-1)"
       />
       <FieldItem
         :container-height="32"
@@ -60,31 +93,33 @@
       </FieldItem>
       <FieldItem
         class="!min-h-[32px] !h-auto !items-start"
-        value-color="#313238"
+        value-color="var(--bkms-neutral-1)"
       >
         <template #field>
-          <div class="w-[100px] min-h-[32px] leading-[32px] text-align-end text-[#979BA5]">{{ t('已部署环境') }}：</div>
+          <div class="w-[100px] min-h-[32px] leading-[32px] text-align-end bkms-text-secondary">
+            {{ t('已部署环境') }}：
+          </div>
         </template>
         <template #value>
           <div
-            v-if="groupedEnvEntries.length"
+            v-if="groupedEnvTags.length"
             class="flex flex-col gap-[8px] py-[4px]"
           >
             <div
-              v-for="[envType, envs] in groupedEnvEntries"
-              :key="envType"
+              v-for="group in groupedEnvTags"
+              :key="group.key"
               class="flex flex-wrap items-center gap-[4px]"
             >
-              <Tag :class="envTypeTagClassMap[envType]">
-                {{ getEnvTypeLabel(envType) }}
+              <Tag :class="group.tagClass">
+                {{ group.label }}
               </Tag>
               <Tag
-                v-for="env in envs"
-                :key="env.envName"
-                class="bg-[#fff]"
+                v-for="(displayName, index) in group.displayNames"
+                :key="`${group.key}-${index}`"
+                class="bkms-bg-card"
                 type="stroke"
               >
-                {{ getEnvDisplayName(env?.envName ?? '') }}
+                {{ displayName }}
               </Tag>
             </div>
           </div>
@@ -99,13 +134,13 @@
     </div>
 
     <!-- 右侧：部署记录时间线 -->
-    <div class="w-[400px] min-h-[180px] flex-shrink-0 px-[16px] pt-[8px] bg-[#FAFBFD]">
+    <div class="w-[400px] min-h-[180px] flex-shrink-0 px-[16px] pt-[8px] bkms-bg-subtle">
       <div class="flex items-center h-[32px] leading-[32px]">
-        <span class="text-[12px] text-[#313238]">{{ t('部署记录') }}</span>
-        <span class="text-[12px] text-[#979BA5] ml-[4px]"> ({{ $t('仅展示前 5 条') }}) </span>
+        <span class="text-[12px] bkms-text-title">{{ t('部署记录') }}</span>
+        <span class="text-[12px] bkms-text-secondary ml-[4px]"> ({{ $t('仅展示前 5 条') }}) </span>
       </div>
       <div
-        v-bkloading="{ loading: isDeployRecordLoading, color: '#F5F7FA]' }"
+        v-bkloading="{ loading: isDeployRecordLoading, color: 'var(--bkms-neutral-7)' }"
         class="flex-1 h-full"
       >
         <Timeline
@@ -113,15 +148,15 @@
           :list="timelineList"
         >
           <template #content="{ content }">
-            <div class="text-[12px] text-[#979BA5]">{{ content }}</div>
+            <div class="text-[12px] bkms-text-secondary">{{ content }}</div>
           </template>
         </Timeline>
-        <Exception
+        <BkmsException
           v-else-if="!isDeployRecordLoading"
           :description="$t('暂无数据')"
           scene="part"
           type="empty"
-        ></Exception>
+        ></BkmsException>
       </div>
     </div>
   </div>
@@ -130,19 +165,18 @@
 <script lang="ts" setup>
   import { computed, h, onMounted, ref } from 'vue';
 
-  import { Exception, OverflowTitle, Tag, Timeline } from 'bkui-vue';
-  import { useI18n } from 'vue-i18n';
-  import { AppImageOutputObj, DeployedEnvInfoOutputObj, ImageTagDeployRecordOutputObj } from '~/@types/v1/images';
+  import { Button, OverflowTitle, Tag, Timeline } from 'bkui-vue';
+  import { I18nT, useI18n } from 'vue-i18n';
+  import { AppImageOutputObj, ImageTagDeployRecordOutputObj } from '~/@types/v1/images';
   import { ImagesService } from '~/api/modules/v1';
   import { APP_DEPLOY_STATUS, HELM_DEPLOY_STATUS } from '~/common/enums/deploy';
   import { formatSize } from '~/common/util';
   import FieldItem from '~/components/field-item.vue';
   import SvgIcon from '~/components/svg-icon.vue';
-  import { envTypeMap, envTypeTagClassMap } from '~/composables/use-env-manager';
+  import UserDisplay from '~/components/user-display.vue';
+  import { groupDeployedEnvs } from '~/composables/use-deployed-envs';
   import useTime from '~/composables/use-time';
   import { useAppDetail } from '~/stores/app-detail';
-
-  type GroupedEnvs = Record<string, DeployedEnvInfoOutputObj[]>;
 
   interface IProps {
     envNameDisplayMap?: Record<string, string>;
@@ -159,23 +193,13 @@
     return props.envNameDisplayMap?.[envName] || envName;
   }
 
-  function getEnvTypeLabel(envType: string) {
-    return envTypeMap[envType]?.name || envType;
+  /** 跳转代码仓库 commit 页 */
+  function handleToCommit(url: string) {
+    if (url) window.open(url, '_blank');
   }
 
-  /** 按环境类型分组 */
-  const groupedEnvs = computed<GroupedEnvs>(() => {
-    const envs = props.row.deployedEnvs;
-    if (!envs?.length) return {};
-    return envs.reduce((acc, env) => {
-      const type = env.envType || 'unknown';
-      acc[type] ||= [];
-      acc[type].push(env);
-      return acc;
-    }, {} as GroupedEnvs);
-  });
-
-  const groupedEnvEntries = computed(() => Object.entries(groupedEnvs.value));
+  /** 已部署环境按环境分类分行，特性环境计入其继承的分类 */
+  const groupedEnvTags = computed(() => groupDeployedEnvs(props.row.deployedEnvs, getEnvDisplayName));
 
   /** 部署记录 */
   const deployRecords = ref<ImageTagDeployRecordOutputObj[]>([]);
@@ -190,13 +214,13 @@
   }
 
   const DEPLOY_STATUS_MAP: Record<string, DeployStatusConfig> = {
-    [APP_DEPLOY_STATUS.DEPLOYED]: { color: '#2DCB56', label: '成功', timelineColor: 'green' },
-    [HELM_DEPLOY_STATUS.PENDING_INSTALL]: { color: '#3A84FF', label: '部署中' },
-    [HELM_DEPLOY_STATUS.PENDING_UPGRADE]: { color: '#3A84FF', label: '部署中' },
-    [APP_DEPLOY_STATUS.DEPLOYING]: { color: '#3A84FF', label: '部署中' },
-    [APP_DEPLOY_STATUS.FAILED]: { color: '#EA3636', label: '失败', timelineColor: 'red' },
-    [APP_DEPLOY_STATUS.POLLING_TIMEOUT]: { color: '#EA3636', label: '失败', timelineColor: 'red' },
-    [APP_DEPLOY_STATUS.POLLING_BROKEN]: { color: '#EA3636', label: '失败', timelineColor: 'red' },
+    [APP_DEPLOY_STATUS.DEPLOYED]: { color: 'var(--bkms-success-2)', label: '成功', timelineColor: 'green' },
+    [HELM_DEPLOY_STATUS.PENDING_INSTALL]: { color: 'var(--bkms-brand-2)', label: '部署中' },
+    [HELM_DEPLOY_STATUS.PENDING_UPGRADE]: { color: 'var(--bkms-brand-2)', label: '部署中' },
+    [APP_DEPLOY_STATUS.DEPLOYING]: { color: 'var(--bkms-brand-2)', label: '部署中' },
+    [APP_DEPLOY_STATUS.FAILED]: { color: 'var(--bkms-danger-2)', label: '失败', timelineColor: 'red' },
+    [APP_DEPLOY_STATUS.POLLING_TIMEOUT]: { color: 'var(--bkms-danger-2)', label: '失败', timelineColor: 'red' },
+    [APP_DEPLOY_STATUS.POLLING_BROKEN]: { color: 'var(--bkms-danger-2)', label: '失败', timelineColor: 'red' },
   };
 
   function getDeployStatusConfig(status: string): DeployStatusConfig {
@@ -216,9 +240,14 @@
     });
 
   function buildTimelineTag(record: ImageTagDeployRecordOutputObj) {
-    const tagText = t('{0} 部署 {1}', [record.operator, getEnvDisplayName(record?.envName ?? '')]);
+    const envName = getEnvDisplayName(record.envName ?? '');
     const { color, label } = getDeployStatusConfig(record?.status ?? '');
-    const tagTextVNode = h(OverflowTitle, { type: 'tips', style: { color: '#4D4F56', minWidth: 0 } }, () => tagText);
+    const tagTextVNode = h(
+      OverflowTitle,
+      { type: 'tips', style: { color: 'var(--bkms-neutral-2)', minWidth: 0 } },
+      () =>
+        h(I18nT, { keypath: '{0} 部署 {1}' }, { default: () => [h(UserDisplay, { value: record.operator }), envName] }),
+    );
     const statusVNode = h('span', { style: { color, flexShrink: '0', fontSize: '12px' } }, `（${t(label)}）`);
 
     return h(
@@ -240,7 +269,7 @@
   const timelineList = computed(() =>
     deployRecords.value.map(record => {
       const config = getDeployStatusConfig(record?.status ?? '');
-      const isLoading = config.color === '#3A84FF';
+      const isLoading = config.color === 'var(--bkms-brand-2)';
       return {
         tag: buildTimelineTag(record),
         nodeType: 'vnode',
@@ -280,10 +309,12 @@
 <style lang="postcss" scoped>
   :deep(.bk-timeline) {
     padding-left: 6px;
+
     li {
       padding-bottom: 12px;
     }
   }
+
   :deep(.bk-timeline-section) {
     margin-left: 4px;
     overflow: hidden;

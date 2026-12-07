@@ -37,6 +37,7 @@ import (
 	"github.com/samber/lo"
 	"go.mongodb.org/mongo-driver/v2/bson"
 
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris/accesspoint"
 	polarisInfra "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/polaris"
 )
 
@@ -74,7 +75,7 @@ type Properties struct {
 	// PolarisNamespace 北极星命名空间
 	PolarisNamespace string `bson:"polarisNamespace"`
 	// PolarisToken 北极星访问令牌
-	PolarisToken string `bson:"polarisToken"`
+	PolarisToken string `bson:"polarisToken" audit:"mask"`
 	// ServicePort 服务端口
 	ServicePort int32 `bson:"servicePort"`
 	// Direct 是否直连
@@ -83,9 +84,9 @@ type Properties struct {
 	KeepNotReadyPod bool `bson:"keepNotReadyPod"`
 	// EnableHealthCheck 是否启用健康检查
 	EnableHealthCheck bool `bson:"enableHealthCheck"`
-	// EnableWeightFactor 该北极星配置是否启用权重因子，决定用户能否为单个环境开启动态权重。
-	// 具体哪些环境开由 EnvDynamicWeights 记录，CR 上的开关直接取后者
-	EnableWeightFactor bool `bson:"enableWeightFactor"`
+	// EnableWeightFactor 仅在平台创建北极星服务时随请求带入，用来写服务 metadata。
+	// 不落库：线上开关以北极星为准，接口返回时实时查询。
+	EnableWeightFactor bool `bson:"-"`
 	// ServiceLabels 服务标签
 	ServiceLabels map[string]string `bson:"serviceLabels"`
 	// Operator 操作人
@@ -99,6 +100,8 @@ type Properties struct {
 type PolarisConfig struct {
 	// Name 配置名称，应用内唯一
 	Name string `bson:"name" validate:"required"`
+	// TenantID 所属租户，由 store 层自动写入
+	TenantID string `json:"-" bson:"tenantID"`
 	// AppID 所属应用 ID
 	AppID string `bson:"appID" validate:"required"`
 
@@ -107,6 +110,10 @@ type PolarisConfig struct {
 
 	// ScopeEnvNames 生效的环境列表
 	ScopeEnvNames []string `bson:"scopeEnvNames"`
+
+	// AccessPointID 配置使用的北极星接入点 ID，创建时由生效环境的集群绑定推导并固定；
+	// 为空表示平台托管接入点（存量数据），解析见 accesspoint.Resolver.ResolveForPolarisConfig
+	AccessPointID string `bson:"accessPointID"`
 
 	// DepSvcInstID 关联的依赖服务实例 ID（平台创建时有值，用于后续管理）
 	DepSvcInstID bson.ObjectID `bson:"depSvcInstID,omitempty"`
@@ -129,6 +136,28 @@ type PolarisConfig struct {
 	CreatedAt time.Time `bson:"createdAt"`
 	// UpdatedAt 更新时间
 	UpdatedAt time.Time `bson:"updatedAt"`
+}
+
+var _ accesspoint.PolarisConfigRef = (*PolarisConfig)(nil)
+
+// GetAppID 返回配置所属应用 ID
+func (c *PolarisConfig) GetAppID() string {
+	return c.AppID
+}
+
+// GetAccessPointID 返回配置使用的接入点 ID，存量配置为空
+func (c *PolarisConfig) GetAccessPointID() string {
+	return c.AccessPointID
+}
+
+// EffectiveAccessPointID 返回配置实际使用的接入点 ID：存量配置为空，按平台托管接入点处理
+func (c *PolarisConfig) EffectiveAccessPointID() string {
+	return lo.CoalesceOrEmpty(c.AccessPointID, accesspoint.PlatformID)
+}
+
+// Capabilities 返回配置所用接入点的能力。能力只取决于接入点类型，不需要解析接入点
+func (c *PolarisConfig) Capabilities() accesspoint.Capabilities {
+	return accesspoint.CapabilitiesOf(accesspoint.KindOfID(c.EffectiveAccessPointID()))
 }
 
 // GenerateName 生成配置名称
@@ -174,31 +203,33 @@ type ConfigVar struct {
 }
 
 // GetVars 返回该配置会注入到 Workload 的环境变量：
-// {instanceKey}_polarisToken、{instanceKey}_serviceport。
+// {instanceKey}_polarisToken（仅接入点能力 InjectClientToken 为 true 时）、{instanceKey}_serviceport。
 // immediate 模式不参与 Workload 渲染，返回空列表。
 func (c *PolarisConfig) GetVars() []ConfigVar {
 	if c.IsImmediateRegister() {
 		return []ConfigVar{}
 	}
-	return []ConfigVar{
-		{
+	vars := make([]ConfigVar, 0, 2)
+	if c.Capabilities().InjectClientToken {
+		vars = append(vars, ConfigVar{
 			Key:   c.InstanceKey + "_polarisToken",
 			Value: c.PolarisToken,
-		},
-		{
-			Key:   c.InstanceKey + "_serviceport",
-			Value: strconv.Itoa(int(c.ServicePort)),
-		},
+		})
 	}
+	return append(vars, ConfigVar{
+		Key:   c.InstanceKey + "_serviceport",
+		Value: strconv.Itoa(int(c.ServicePort)),
+	})
 }
 
 // ConfigUpdateData 定义了更新 PolarisConfig 时允许修改的数据
 type ConfigUpdateData struct {
-	InstanceKey        *string
-	ServicePort        *int32
-	Direct             *bool
-	KeepNotReadyPod    *bool
-	EnableHealthCheck  *bool
+	InstanceKey       *string
+	ServicePort       *int32
+	Direct            *bool
+	KeepNotReadyPod   *bool
+	EnableHealthCheck *bool
+	// EnableWeightFactor 非 nil 时写回北极星，不写入本地配置。
 	EnableWeightFactor *bool
 	ServiceLabels      map[string]string
 	// ScopeEnvNames 生效环境列表；nil 表示不更新，非 nil（含空切片）表示覆盖
@@ -262,7 +293,7 @@ type RedeployRequiredFields struct {
 	// InstanceKey 北极星实例标识，用于生成环境变量
 	InstanceKey string `bson:"instanceKey"`
 	// PolarisToken 北极星访问令牌
-	PolarisToken string `bson:"polarisToken"`
+	PolarisToken string `bson:"polarisToken" audit:"mask"`
 	// ServicePort 北极星服务端口
 	ServicePort int32 `bson:"servicePort"`
 }

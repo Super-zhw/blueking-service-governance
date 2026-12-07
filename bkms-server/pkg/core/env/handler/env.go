@@ -20,17 +20,29 @@
 package handler
 
 import (
+	"cmp"
+	"context"
+
 	"github.com/gin-gonic/gin"
+	"github.com/pkg/errors"
 	"github.com/samber/lo"
 	"github.com/spf13/cast"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/config"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
 	log "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/logging"
 	bkmsenv "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env"
+	envapierrs "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/apierrs"
 	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/serializer"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace/cluster"
 	deploystatus "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/status"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris/accesspoint"
+	accesspointapierrs "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris/accesspoint/apierrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris/accesspoint/binding"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
+	bkmapi "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/cloudapi/bkmonitor"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/perm"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/trafficmanager"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/audit"
@@ -39,6 +51,8 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
 	ginperm "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/perm"
 	storereg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/envvars"
 )
 
 // Handler handles Gin env API requests.
@@ -51,20 +65,49 @@ func New(registry *storereg.Registry) *Handler {
 	return &Handler{registry: registry}
 }
 
+func (h *Handler) envs() *envmodel.EnvironmentStore {
+	return store.Of(h.registry.DB, envmodel.EnvMeta)
+}
+
 func (h *Handler) newDeployStatusService() *deploystatus.DeployStatusService {
-	return deploystatus.NewDeployStatusService(
-		h.registry.AppStore,
-		h.registry.EnvStore,
-		h.registry.BuildAutoDeployRecordStore,
-		h.registry.AppModelDeployRecordStore,
-		h.registry.HelmDeployRecordStore,
-	)
+	return deploystatus.NewDeployStatusService(h.registry.DB)
+}
+
+// checkClusterRegistered 集群 Token 由空间登记时（bcs.clusterTokenSource 为 workspace），环境只能使用已接入空间的集群，
+// 未接入时返回 cluster.ErrClusterNotRegistered
+func (h *Handler) checkClusterRegistered(ctx context.Context, workspaceID, clusterID string) error {
+	if clusterID == "" {
+		return nil
+	}
+	return cluster.NewWorkspaceClusterMgr(h.registry.DB, workspaceID).CheckRegisteredIfRequired(ctx, clusterID)
+}
+
+// newEnvOutputs 构造环境列表输出，polarisAccessPointIDs 为集群 ID 到北极星接入点 ID 的映射；
+// 集群 Token 由空间登记时，按空间集群标记环境所在集群是否为共享集群
+func (h *Handler) newEnvOutputs(
+	ctx context.Context, workspaceID string, envs []envmodel.Environment, polarisAccessPointIDs map[string]string,
+) ([]*serializer.EnvOutput, error) {
+	outputs := lo.Map(envs, func(env envmodel.Environment, _ int) *serializer.EnvOutput {
+		return new(serializer.EnvOutput).FromModel(env, polarisAccessPointIDs[env.Cluster.ClusterID])
+	})
+	if !config.WorkspaceClusterTokensEnabled() || len(outputs) == 0 {
+		return outputs, nil
+	}
+	clusters, err := cluster.NewWorkspaceClusterMgr(h.registry.DB, workspaceID).MapByClusterID(ctx)
+	if err != nil {
+		return nil, errors.Wrapf(err, "list workspace clusters of workspace %s", workspaceID)
+	}
+	for _, output := range outputs {
+		output.Cluster.IsShared = clusters[output.Cluster.ClusterID].IsShared
+	}
+	return outputs, nil
 }
 
 // CreateEnv 创建部署环境。
 //
 //	@ID				CreateEnv
 //	@Summary		创建部署环境
+//	@Description	由空间接入集群时只能使用已接入空间的集群，否则返回详情码 CLUSTER_NOT_REGISTERED。
 //	@Tags			env
 //	@Accept			json
 //	@Produce		json
@@ -93,13 +136,20 @@ func (h *Handler) CreateEnv(c *gin.Context) {
 	}
 
 	if err = perm.NewManager().HasCreateEnvPerm(ctx, ws.ID); err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.WrapIAMNoPermission(err, ws.ID, "check app perm"))
+		bkerrs.AbortWithErr(c, bkerrs.WrapIAMNoPermission(
+			err, ws.ID, i18n.Msg("no permission to perform this operation on the environment"),
+		))
+		return
+	}
+
+	if err = h.checkClusterRegistered(ctx, ws.ID, input.Cluster.ClusterID); err != nil {
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "check cluster of env"))
 		return
 	}
 
 	// 创建环境(包括内置环境变量)
 	creator := auth.MustGetUser(ctx).ID
-	svc := bkmsenv.NewEnvService(h.registry.EnvStore)
+	svc := bkmsenv.NewEnvService(h.registry.DB)
 	envData := &envmodel.Environment{
 		Name:        input.Name,
 		WorkspaceID: ws.ID,
@@ -116,13 +166,9 @@ func (h *Handler) CreateEnv(c *gin.Context) {
 		Creator: creator,
 	}
 
-	envID, err := svc.Create(ctx, envData)
-	if err != nil {
+	if err = svc.Create(ctx, envData); err != nil {
 		metrics.CreateEnvFailed(ws.ID, input.Name)
-		if abortIfEnvClusterNamespaceOccupied(c, err) {
-			return
-		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrapf(err, bkerrs.ErrCodeInvalidRequest, "create env %s", input.Name))
+		bkerrs.AbortWithErr(c, errors.Wrapf(err, "create env %s", input.Name), envapierrs.NamespaceOccupied)
 		return
 	}
 
@@ -130,24 +176,24 @@ func (h *Handler) CreateEnv(c *gin.Context) {
 	// - 在环境创建时，如果对应监控项目已经就绪, 则同步创建 ApmApp 并添加 apm 相关环境变量
 	// - 在工作空间创建时的异步任务中，会定时检查监控项目状态。待其就绪时，会为空间下的所有环境创建 ApmApp 并添加 apm 相关环境变量
 	if ws.BkSystems.BkMonitorProjectID != "" {
-		apmSvc := bkmonitor.NewApmService(h.registry.ApmInstConfigStore, h.registry.ScopedEnvVarStore)
+		apmSvc := bkmonitor.NewApmService(h.registry.DB)
 		bkMonitorProjectID := cast.ToInt64(ws.BkSystems.BkMonitorProjectID)
 
 		if input.ApmID == nil || *input.ApmID == 0 {
 			// apmID 为空，按默认逻辑创建同名 APM 并绑定
 			if _, cErr := apmSvc.CreateAndBindToEnv(
-				ctx, envID, input.Name, ws.BkSystems.BkBCSProjectCode,
+				ctx, envData.ID, input.Name, ws.BkSystems.BkBCSProjectCode,
 				bkmonitor.CreateApmInstParams{
 					WorkspaceID:  ws.ID,
 					Username:     creator,
 					BkmProjectID: bkMonitorProjectID,
 				},
 			); cErr != nil {
-				bkerrs.AbortWithErr(c, bkerrs.Wrap(cErr, bkerrs.ErrCodeInternalError, "create and bind apm to env"))
+				bkerrs.AbortInternal(c, errors.Wrap(cErr, "create and bind apm to env"))
 				return
 			}
 			// APM 创建成功后，异步将 workspace 下 admin/sre 人员同步到新告警组（内部自带重试与延迟）
-			go bkmonitor.NewUserGroupService(h.registry.EnvStore).SyncMembersForEnvWithRetry(
+			go bkmonitor.NewUserGroupService(h.registry.DB).SyncMembersForEnvWithRetry(
 				ctx, ws, input.Name, creator,
 			)
 		} else {
@@ -158,11 +204,20 @@ func (h *Handler) CreateEnv(c *gin.Context) {
 				BkmProjectID: bkMonitorProjectID,
 			})
 			if cErr != nil {
-				bkerrs.AbortWithErr(c, bkerrs.Wrap(cErr, bkerrs.ErrCodeInternalError, "get or create apm"))
+				bkerrs.AbortWithErr(
+					c,
+					bkerrs.Wrap(cErr, bkerrs.ErrCodeInternalServerError, "get apm"),
+					bkerrs.WhenIs(
+						bkmapi.ErrApmAppNotFound,
+						bkerrs.ErrCodeInvalidArgument,
+						i18n.Msg("APM app %d not found in BK-Monitor"),
+						*input.ApmID,
+					),
+				)
 				return
 			}
-			if cErr = apmSvc.BindToEnv(ctx, apm, envID, input.Name); cErr != nil {
-				bkerrs.AbortWithErr(c, bkerrs.Wrap(cErr, bkerrs.ErrCodeInternalError, "bind apm to env"))
+			if cErr = apmSvc.BindToEnv(ctx, apm, envData.ID, input.Name); cErr != nil {
+				bkerrs.AbortInternal(c, errors.Wrap(cErr, "bind apm to env"))
 				return
 			}
 		}
@@ -172,14 +227,14 @@ func (h *Handler) CreateEnv(c *gin.Context) {
 		ctx,
 		audit.OperationTypeCreate,
 		audit.ResourceTypeEnv,
-		envID.Hex(),
+		envData.ID.Hex(),
 		audit.WithDataAfter(input),
 		audit.WithWorkspaceID(ws.ID),
 		audit.WithEnvName(input.Name),
 	)
 
 	ginutils.OK(c, serializer.CreateEnvOutput{
-		Data: &serializer.EnvIDOutput{ID: envID.Hex()},
+		Data: &serializer.EnvIDOutput{ID: envData.ID.Hex()},
 	})
 }
 
@@ -196,6 +251,7 @@ func (h *Handler) CreateEnv(c *gin.Context) {
 //	@Param			body	body		serializer.CreateFeatureEnvInput		true	"创建特性环境请求"
 //	@Success		200		{object}	serializer.CreateFeatureEnvOutput
 //	@Failure		400		{object}	bkerrs.GinErrorOutput
+//	@Failure		500		{object}	bkerrs.GinErrorOutput
 //	@Router			/apps/{appID}/feat-envs [post]
 func (h *Handler) CreateFeatureEnv(c *gin.Context) {
 	var uriInput serializer.AppURIInput
@@ -221,8 +277,8 @@ func (h *Handler) CreateFeatureEnv(c *gin.Context) {
 	}
 
 	svc := bkmsenv.NewFeatureEnvService(
-		h.registry.EnvStore,
-		h.registry.FeatureEnvCounterStore,
+		h.registry.DB,
+		envvars.NewFeatureEnvVarCopier(h.registry.DB),
 		bkmsenv.NewFeatureEnvNamespaceInitializer(),
 	)
 	featureEnv, err := svc.Create(ctx, bkmsenv.CreateFeatureEnvInput{
@@ -230,12 +286,16 @@ func (h *Handler) CreateFeatureEnv(c *gin.Context) {
 		SourceEnv:   sourceEnv,
 		DisplayName: input.DisplayName,
 		Creator:     auth.MustGetUser(ctx).ID,
+		CopyEnvVars: input.CopyEnvVars,
+		// 兼容未传 nsType 的存量前端请求
+		NsType: cmp.Or(input.NsType, bkmsenv.NsTypeIndependent),
 	})
 	if err != nil {
-		if abortIfEnvClusterNamespaceOccupied(c, err) {
-			return
-		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidRequest, "create feature environment"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "create feature environment"),
+			envapierrs.NamespaceOccupied,
+			envapierrs.InvalidFeatureEnvInput,
+			envapierrs.FeatureEnvNameConflict,
+		)
 		return
 	}
 
@@ -247,10 +307,19 @@ func (h *Handler) CreateFeatureEnv(c *gin.Context) {
 		audit.WithDataAfter(featureEnv),
 		audit.WithWorkspaceID(app.WorkspaceID),
 		audit.WithEnvName(featureEnv.Name),
+		audit.WithAppID(app.ID),
 	)
 
+	// 接入点按集群绑定，新建的环境也可能有北极星接入点
+	polarisAccessPointIDs, err := h.polarisAccessPointIDs(ctx, app.WorkspaceID, *featureEnv)
+	if err != nil {
+		bkerrs.AbortInternal(c, errors.Wrap(err, "resolve polaris access point"))
+		return
+	}
 	ginutils.OK(c, serializer.CreateFeatureEnvOutput{
-		Data: new(serializer.EnvOutput).FromModel(*featureEnv),
+		Data: new(serializer.EnvOutput).FromModel(
+			*featureEnv, polarisAccessPointIDs[featureEnv.Cluster.ClusterID],
+		),
 	})
 }
 
@@ -277,22 +346,31 @@ func (h *Handler) ListEnvs(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	if err := perm.NewManager().HasViewWorkspacePerm(ctx, uriInput.WorkspaceID); err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.WrapIAMNoPermission(err, uriInput.WorkspaceID, "check workspace perm"))
+		bkerrs.AbortWithErr(c, bkerrs.WrapIAMNoPermission(
+			err, uriInput.WorkspaceID, i18n.Msg("no permission to perform this operation on the workspace"),
+		))
 		return
 	}
 
-	svc := bkmsenv.NewEnvService(h.registry.EnvStore)
-	envs, err := svc.ListStdEnvs(ctx, uriInput.WorkspaceID)
+	envs, err := h.envs().List(
+		ctx, envmodel.StdEnvsIn(uriInput.WorkspaceID), envmodel.NewestFirst(),
+	)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidRequest, "list envs"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "list envs"))
+		return
+	}
+	polarisAccessPointIDs, err := h.polarisAccessPointIDs(ctx, uriInput.WorkspaceID, envs...)
+	if err != nil {
+		bkerrs.AbortInternal(c, errors.Wrap(err, "resolve polaris access points"))
 		return
 	}
 
-	ginutils.OK(c, serializer.ListEnvsOutput{
-		Data: lo.Map(envs, func(env envmodel.Environment, _ int) *serializer.EnvOutput {
-			return new(serializer.EnvOutput).FromModel(env)
-		}),
-	})
+	outputs, err := h.newEnvOutputs(ctx, uriInput.WorkspaceID, envs, polarisAccessPointIDs)
+	if err != nil {
+		bkerrs.AbortInternal(c, errors.Wrap(err, "build env outputs"))
+		return
+	}
+	ginutils.OK(c, serializer.ListEnvsOutput{Data: outputs})
 }
 
 // ListAppEnvs 获取应用可用的环境列表。
@@ -321,17 +399,24 @@ func (h *Handler) ListAppEnvs(c *gin.Context) {
 		return
 	}
 
-	envs, err := h.registry.EnvStore.ListAppEnvs(ctx, app.WorkspaceID, app.ID)
+	envs, err := h.envs().
+		List(ctx, envmodel.InWorkspace(app.WorkspaceID), envmodel.AvailableToApp(app.ID), envmodel.NewestFirst())
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidRequest, "list app envs"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "list app envs"))
+		return
+	}
+	polarisAccessPointIDs, err := h.polarisAccessPointIDs(ctx, app.WorkspaceID, envs...)
+	if err != nil {
+		bkerrs.AbortInternal(c, errors.Wrap(err, "resolve polaris access points"))
 		return
 	}
 
-	ginutils.OK(c, serializer.ListEnvsOutput{
-		Data: lo.Map(envs, func(env envmodel.Environment, _ int) *serializer.EnvOutput {
-			return new(serializer.EnvOutput).FromModel(env)
-		}),
-	})
+	outputs, err := h.newEnvOutputs(ctx, app.WorkspaceID, envs, polarisAccessPointIDs)
+	if err != nil {
+		bkerrs.AbortInternal(c, errors.Wrap(err, "build app env outputs"))
+		return
+	}
+	ginutils.OK(c, serializer.ListEnvsOutput{Data: outputs})
 }
 
 // ListFeatureEnvs 获取应用的特性环境管理列表。
@@ -364,9 +449,9 @@ func (h *Handler) ListFeatureEnvs(c *gin.Context) {
 		return
 	}
 
-	featureEnvs, sourceEnvByFeatEnvName, err := bkmsenv.ListAppFeatEnvs(ctx, h.registry.EnvStore, app)
+	featureEnvs, sourceEnvByFeatEnvName, err := bkmsenv.ListAppFeatEnvs(ctx, h.registry.DB, app)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidRequest, "list feature envs"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "list feature envs"))
 		return
 	}
 
@@ -375,10 +460,7 @@ func (h *Handler) ListFeatureEnvs(c *gin.Context) {
 	if queryInput.WithDeployStatus && len(featureEnvs) > 0 {
 		deployStatusByFeatEnvName, err = h.newDeployStatusService().ListFeatureEnvsForApp(ctx, app, featureEnvs)
 		if err != nil {
-			bkerrs.AbortWithErr(
-				c,
-				bkerrs.Wrap(err, bkerrs.ErrCodeInternalError, "list feature env deploy statuses"),
-			)
+			bkerrs.AbortInternal(c, errors.Wrap(err, "list feature env deploy statuses"))
 			return
 		}
 	}
@@ -418,12 +500,61 @@ func (h *Handler) GetEnv(c *gin.Context) {
 
 	deployStatuses, err := h.newDeployStatusService().ListForEnvironment(ctx, env)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalError, "list for environment"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "list deploy statuses for environment"))
+		return
+	}
+	polarisAccessPointIDs, err := h.polarisAccessPointIDs(ctx, env.WorkspaceID, *env)
+	if err != nil {
+		bkerrs.AbortInternal(c, errors.Wrap(err, "resolve polaris access point"))
 		return
 	}
 
 	ginutils.OK(c, serializer.GetEnvOutput{
-		Data: new(serializer.EnvDetailOutput).FromModel(*env, deployStatuses),
+		Data: new(serializer.EnvDetailOutput).FromModel(
+			*env, deployStatuses, polarisAccessPointIDs[env.Cluster.ClusterID],
+		),
+	})
+}
+
+// GetEnvByName 按工作空间和名称获取标准环境或特性环境信息。
+//
+// @ID GetEnvByName
+// @Summary 按工作空间和名称获取环境信息
+// @Tags env
+// @Produce json
+// @Security BkUserInfo
+// @Security BkUserCredential
+// @Param workspaceID path string true "工作空间 ID"
+// @Param envName path string true "环境名称，支持标准环境和特性环境"
+// @Success 200 {object} serializer.GetEnvByNameOutput
+// @Failure 400 {object} bkerrs.GinErrorOutput
+// @Router /workspaces/{workspaceID}/envs/{envName} [get]
+func (h *Handler) GetEnvByName(c *gin.Context) {
+	var uriInput serializer.WorkspaceEnvNameURIInput
+	if err := ginutils.BindURI(c, &uriInput); err != nil {
+		bkerrs.AbortWithErr(c, err)
+		return
+	}
+
+	ctx := c.Request.Context()
+	if _, err := ginperm.ValidateWorkspaceByID(ctx, h.registry, uriInput.WorkspaceID, ginperm.TypeView); err != nil {
+		bkerrs.AbortWithErr(c, err)
+		return
+	}
+
+	env, err := h.envs().Get(ctx, envmodel.ByName(uriInput.WorkspaceID, uriInput.EnvName))
+	if err != nil {
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "get env by workspace and name"))
+		return
+	}
+	polarisAccessPointIDs, err := h.polarisAccessPointIDs(ctx, env.WorkspaceID, *env)
+	if err != nil {
+		bkerrs.AbortInternal(c, errors.Wrap(err, "resolve polaris access point"))
+		return
+	}
+
+	ginutils.OK(c, serializer.GetEnvByNameOutput{
+		Data: new(serializer.EnvOutput).FromModel(*env, polarisAccessPointIDs[env.Cluster.ClusterID]),
 	})
 }
 
@@ -464,9 +595,9 @@ func (h *Handler) UpdateEnvBasicInfo(c *gin.Context) {
 		updateData.Type = input.Type
 	}
 
-	svc := bkmsenv.NewEnvService(h.registry.EnvStore)
+	svc := bkmsenv.NewEnvService(h.registry.DB)
 	if err = svc.Update(ctx, env.ID, updateData); err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidRequest, "update env basic info"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "update env basic info"))
 		return
 	}
 
@@ -479,6 +610,7 @@ func (h *Handler) UpdateEnvBasicInfo(c *gin.Context) {
 		audit.WithDataAfter(updateData),
 		audit.WithWorkspaceID(env.WorkspaceID),
 		audit.WithEnvName(env.Name),
+		audit.WithAppID(env.OwnerAppID),
 	)
 
 	ginutils.OK(c, serializer.EmptyOutput{})
@@ -488,6 +620,8 @@ func (h *Handler) UpdateEnvBasicInfo(c *gin.Context) {
 //
 //	@ID				UpdateEnvCluster
 //	@Summary		更新部署环境集群配置
+//	@Description	环境被北极星配置使用时，新集群须绑定与配置相同的北极星接入点，否则拒绝修改。
+//	@Description	由空间接入集群时只能使用已接入空间的集群，否则返回详情码 CLUSTER_NOT_REGISTERED。
 //	@Tags			env
 //	@Accept			json
 //	@Produce		json
@@ -515,6 +649,10 @@ func (h *Handler) UpdateEnvCluster(c *gin.Context) {
 
 	updateData := &envmodel.EnvironmentUpdateData{}
 	if input.ClusterID != "" {
+		if err = h.checkClusterRegistered(ctx, env.WorkspaceID, input.ClusterID); err != nil {
+			bkerrs.AbortWithErr(c, errors.Wrap(err, "check new cluster of env"))
+			return
+		}
 		isFederation := bkmsenv.IsFederationCluster(input.ClusterID)
 		updateData.ClusterID = &input.ClusterID
 		updateData.ClusterType = &input.ClusterType
@@ -523,13 +661,24 @@ func (h *Handler) UpdateEnvCluster(c *gin.Context) {
 	if input.Namespace != "" {
 		updateData.Namespace = &input.Namespace
 	}
+	err = binding.NewService(h.registry.DB).ValidateEnvClusterChange(ctx, *env, input.ClusterID)
+	if err != nil {
+		bkerrs.AbortWithErr(
+			c,
+			errors.Wrap(err, "validate polaris access point of the new cluster"),
+			accesspointapierrs.Rules,
+		)
+		return
+	}
 
-	svc := bkmsenv.NewEnvService(h.registry.EnvStore)
+	svc := bkmsenv.NewEnvService(h.registry.DB)
 	if err = svc.Update(ctx, env.ID, updateData); err != nil {
-		if abortIfEnvClusterNamespaceOccupied(c, err) {
-			return
-		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidRequest, "update env cluster"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "update env cluster"),
+			envapierrs.HasAppsCannotUpdateCluster,
+			envapierrs.SharedNamespaceCannotUpdateCluster,
+			envapierrs.HasNamespaceSharersCannotUpdateCluster,
+			envapierrs.NamespaceOccupied,
+		)
 		return
 	}
 
@@ -542,6 +691,7 @@ func (h *Handler) UpdateEnvCluster(c *gin.Context) {
 		audit.WithDataAfter(updateData),
 		audit.WithWorkspaceID(env.WorkspaceID),
 		audit.WithEnvName(env.Name),
+		audit.WithAppID(env.OwnerAppID),
 	)
 
 	ginutils.OK(c, serializer.EmptyOutput{})
@@ -574,14 +724,17 @@ func (h *Handler) DeleteEnv(c *gin.Context) {
 	}
 	envID := env.ID
 
-	if err = h.registry.ApmInstConfigStore.UnbindEnvFromAll(ctx, envID); err != nil {
-		log.Warnf(ctx, "remove env %s from all APMs failed: %v", envID.Hex(), err)
+	svc := bkmsenv.NewEnvService(h.registry.DB)
+	if err = svc.Delete(ctx, envID); err != nil {
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "delete environment"),
+			envapierrs.HasAppsCannotDelete,
+			envapierrs.HasFeatureEnvsCannotDelete,
+		)
+		return
 	}
 
-	svc := bkmsenv.NewEnvService(h.registry.EnvStore)
-	if err = svc.Delete(ctx, envID); err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "delete environment"))
-		return
+	if err = bkmonitor.UnbindEnvFromAll(ctx, h.registry.DB, envID); err != nil {
+		log.Warnf(ctx, "remove env %s from all APMs failed: %v", envID.Hex(), err)
 	}
 
 	go audit.AddOperationRecordAsync(
@@ -592,6 +745,7 @@ func (h *Handler) DeleteEnv(c *gin.Context) {
 		audit.WithDataBefore(env),
 		audit.WithWorkspaceID(env.WorkspaceID),
 		audit.WithEnvName(env.Name),
+		audit.WithAppID(env.OwnerAppID),
 	)
 
 	ginutils.OK(c, serializer.EmptyOutput{})
@@ -620,15 +774,16 @@ func (h *Handler) ListEnvTrafficLanes(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	if err := perm.NewManager().HasViewWorkspacePerm(ctx, uriInput.WorkspaceID); err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.WrapIAMNoPermission(err, uriInput.WorkspaceID, "check app perm"))
+		bkerrs.AbortWithErr(c, bkerrs.WrapIAMNoPermission(
+			err, uriInput.WorkspaceID, i18n.Msg("no permission to perform this operation on the workspace"),
+		))
 		return
 	}
 
 	lanes, err := trafficmanager.New().ListTrafficLanes(ctx, uriInput.WorkspaceID, uriInput.EnvName)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrapf(
-			err, bkerrs.ErrCodeInternalServerError,
-			"list workspace %s env %s traffic lanes", uriInput.WorkspaceID, uriInput.EnvName,
+		bkerrs.AbortInternal(c, errors.Wrapf(
+			err, "list workspace %s env %s traffic lanes", uriInput.WorkspaceID, uriInput.EnvName,
 		))
 		return
 	}
@@ -641,13 +796,11 @@ func (h *Handler) ListEnvTrafficLanes(c *gin.Context) {
 	)
 }
 
-func abortIfEnvClusterNamespaceOccupied(c *gin.Context, err error) bool {
-	info, ok := bkmsenv.GetEnvClusterNamespaceConflictInfo(err)
-	if !ok {
-		return false
-	}
-	bkerrs.AbortWithErr(c, bkerrs.WrapEnvClusterNamespaceOccupied(
-		info.ClusterID, info.Namespace, info.OccupiedByEnvName, info.OccupiedByWorkspaceID,
-	))
-	return true
+// polarisAccessPointIDs 返回各环境所在集群对应的北极星接入点 ID（clusterID -> accessPointID），
+// 见 accesspoint.Resolver.ResolveIDsByClusters
+func (h *Handler) polarisAccessPointIDs(
+	ctx context.Context, workspaceID string, envs ...envmodel.Environment,
+) (map[string]string, error) {
+	clusterIDs := lo.Map(envs, func(env envmodel.Environment, _ int) string { return env.Cluster.ClusterID })
+	return accesspoint.NewResolver(h.registry.DB).ResolveIDsByClusters(ctx, workspaceID, clusterIDs)
 }

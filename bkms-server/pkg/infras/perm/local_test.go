@@ -27,6 +27,7 @@ import (
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/bkintegrations/bkiam"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/bkintegrations/bkiam/role"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/config"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/ctxkey"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
 )
@@ -123,13 +124,13 @@ func (f *fakeIAMServicer) DeleteAllRolesByWorkspaceID(_ context.Context, workspa
 	return f.returnedErr
 }
 
-func (f *fakeIAMServicer) WorkspaceCreateIsAllowed(username string) (bool, error) {
+func (f *fakeIAMServicer) WorkspaceCreateIsAllowed(_ context.Context, username string) (bool, error) {
 	f.gotUsername = username
 	return f.allowed, f.returnedErr
 }
 
 func (f *fakeIAMServicer) WorkspaceActionIsAllowed(
-	username, workspaceID, actionID string,
+	_ context.Context, username, workspaceID, actionID string,
 ) (bool, error) {
 	f.gotUsername = username
 	f.gotWorkspaceID = workspaceID
@@ -138,7 +139,7 @@ func (f *fakeIAMServicer) WorkspaceActionIsAllowed(
 }
 
 func (f *fakeIAMServicer) WorkspacesMultiActionsAllowed(
-	username string, workspaceIDs, actionIDs []string,
+	_ context.Context, username string, workspaceIDs, actionIDs []string,
 ) (map[string]map[string]bool, error) {
 	f.gotUsername = username
 	f.gotIDsForMulti = workspaceIDs
@@ -146,14 +147,14 @@ func (f *fakeIAMServicer) WorkspacesMultiActionsAllowed(
 	return f.multiActionsResponse, f.returnedErr
 }
 
-func (f *fakeIAMServicer) AppCreateIsAllowed(username, workspaceID string) (bool, error) {
+func (f *fakeIAMServicer) AppCreateIsAllowed(_ context.Context, username, workspaceID string) (bool, error) {
 	f.gotUsername = username
 	f.gotWorkspaceID = workspaceID
 	return f.allowed, f.returnedErr
 }
 
 func (f *fakeIAMServicer) AppActionIsAllowed(
-	username, workspaceID, appID, actionID string,
+	_ context.Context, username, workspaceID, appID, actionID string,
 ) (bool, error) {
 	f.gotUsername = username
 	f.gotWorkspaceID = workspaceID
@@ -163,7 +164,7 @@ func (f *fakeIAMServicer) AppActionIsAllowed(
 }
 
 func (f *fakeIAMServicer) AppsMultiActionsAllowed(
-	username, workspaceID string, appIDs, actionIDs []string,
+	_ context.Context, username, workspaceID string, appIDs, actionIDs []string,
 ) (map[string]map[string]bool, error) {
 	f.gotUsername = username
 	f.gotWorkspaceID = workspaceID
@@ -172,14 +173,14 @@ func (f *fakeIAMServicer) AppsMultiActionsAllowed(
 	return f.multiActionsResponse, f.returnedErr
 }
 
-func (f *fakeIAMServicer) EnvCreateIsAllowed(username, workspaceID string) (bool, error) {
+func (f *fakeIAMServicer) EnvCreateIsAllowed(_ context.Context, username, workspaceID string) (bool, error) {
 	f.gotUsername = username
 	f.gotWorkspaceID = workspaceID
 	return f.allowed, f.returnedErr
 }
 
 func (f *fakeIAMServicer) EnvActionIsAllowed(
-	username, workspaceID, envID, actionID string,
+	_ context.Context, username, workspaceID, envID, actionID string,
 ) (bool, error) {
 	f.gotUsername = username
 	f.gotWorkspaceID = workspaceID
@@ -207,15 +208,22 @@ var _ = Describe("LocalManager", func() {
 	)
 
 	var (
-		fake *fakeIAMServicer
-		mgr  *LocalManager
-		ctx  context.Context
+		fake        *fakeIAMServicer
+		mgr         *LocalManager
+		ctx         context.Context
+		originalCfg *config.Config
 	)
 
 	BeforeEach(func() {
 		fake = newFakeIAMServicer()
 		mgr = &LocalManager{svc: fake}
 		ctx = ctxWithUser(testUser)
+		originalCfg = config.G
+		config.G = &config.Config{}
+	})
+
+	AfterEach(func() {
+		config.G = originalCfg
 	})
 
 	Context("HasCreateWorkspacePerm", func() {
@@ -315,6 +323,29 @@ var _ = Describe("LocalManager", func() {
 			Expect(fake.gotCreateWSData.BKRepo).NotTo(BeNil())
 			Expect(fake.gotCreateWSData.BKRepo.ProjectID).To(Equal(bkRepoID))
 			Expect(fake.gotCreateWSData.BKRepo.ProjectName).To(Equal(bkRepoID))
+		})
+	})
+
+	Context("independent bkrepo", func() {
+		BeforeEach(func() {
+			config.G.FeatureIntegrations.EnableIndependentBkRepo = true
+		})
+
+		It("does not grant bkrepo scopes to workspace admin", func() {
+			fake.createWSAdminResp = &role.Role{ID: "r-admin"}
+			Expect(mgr.CreateWorkspaceAdmin(
+				ctx, testWS, displayName, []string{"u1"}, bkCIID, bcsID, bkRepoID,
+			)).To(Succeed())
+			Expect(fake.gotCreateWSData.BKCI).NotTo(BeNil())
+			Expect(fake.gotCreateWSData.BKRepo).To(BeNil())
+		})
+
+		It("does not grant bkrepo scopes to builtin roles", func() {
+			Expect(mgr.CreateWorkspaceScopeBuiltinRoles(
+				ctx, testWS, displayName, bkCIID, bcsID, bkRepoID,
+			)).To(Succeed())
+			Expect(fake.gotCreateBuiltinData.BKCI).NotTo(BeNil())
+			Expect(fake.gotCreateBuiltinData.BKRepo).To(BeNil())
 		})
 	})
 

@@ -21,16 +21,17 @@ package handler
 
 import (
 	"context"
-	"errors"
 
 	"github.com/gin-gonic/gin"
+	"github.com/pkg/errors"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/audit"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/perm"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
+	storereg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appspec"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appspec/serializer"
 )
@@ -78,16 +79,12 @@ func getDefaultSection[T, O any](
 
 	sectionValue, err := appspec.GetDefaultSection(
 		ctx,
-		h.registry.AppSpecStore,
-		h.registry.AppModelStore,
+		h.registry.DB,
 		app.ID,
 		section,
 	)
 	if err != nil {
-		bkerrs.AbortWithErr(
-			c,
-			bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "getting default %s", sectionName),
-		)
+		bkerrs.AbortInternal(c, errors.Wrapf(err, "get default %s", sectionName))
 		return
 	}
 	ginutils.OK(c, sectionOutput[O]{Data: toOutput(sectionValue, app)})
@@ -117,37 +114,31 @@ func setDefaultSection[T, I any](
 
 	oldSection, err := appspec.GetDefaultSection(
 		ctx,
-		h.registry.AppSpecStore,
-		h.registry.AppModelStore,
+		h.registry.DB,
 		app.ID,
 		section,
 	)
 	if err != nil {
-		bkerrs.AbortWithErr(
-			c,
-			bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "getting default %s before update", sectionName),
-		)
+		bkerrs.AbortInternal(c, errors.Wrapf(err, "get default %s before update", sectionName))
 		return
 	}
 	newSection := toModel(input, app)
 
 	if err = appspec.SetDefaultSection(
 		ctx,
-		h.registry.AppSpecStore,
-		h.registry.AppModelStore,
+		h.registry.DB,
 		app.ID,
 		section,
 		newSection,
 		appspec.SectionWriteModeReplace,
 	); err != nil {
 		if errors.Is(err, appspec.ErrAppSpecValidation) {
-			bkerrs.AbortWithErr(c, bkerrs.Wrapf(err, bkerrs.ErrCodeInvalidRequest, "validate %s", sectionName))
+			bkerrs.AbortWithErr(c, bkerrs.Wrap(
+				err, bkerrs.ErrCodeInvalidRequest, i18n.Msg("invalid application configuration"),
+			))
 			return
 		}
-		bkerrs.AbortWithErr(
-			c,
-			bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "setting default %s", sectionName),
-		)
+		bkerrs.AbortInternal(c, errors.Wrapf(err, "set default %s", sectionName))
 		return
 	}
 	addAppSpecAudit(ctx, app, "", audit.OperationTypeUpdate, oldSection, newSection)
@@ -175,20 +166,21 @@ func getEnvSection[T, O any](
 		return
 	}
 
-	sectionValue, err := appspec.GetEnvSection(ctx, h.registry.AppSpecStore, app.ID, env.Name, section)
+	sectionValue, err := appspec.GetEnvSection(ctx, h.registry.DB, app.ID, env.Name, section)
 	if err != nil {
 		if errors.Is(err, appspec.ErrAppSpecNotFound) {
-			bkerrs.AbortWithErr(c, bkerrs.Wrapf(err, bkerrs.ErrCodeNotFound, "env %s not found", sectionName))
+			bkerrs.AbortWithErr(c, bkerrs.Wrap(
+				err, bkerrs.ErrCodeNotFound, i18n.Msg("environment configuration not found"),
+			))
 			return
 		}
-		bkerrs.AbortWithErr(
-			c,
-			bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "getting env %s", sectionName),
-		)
+		bkerrs.AbortInternal(c, errors.Wrapf(err, "get environment %s", sectionName))
 		return
 	}
 	if sectionValue == nil {
-		bkerrs.AbortWithErr(c, bkerrs.Errorf(bkerrs.ErrCodeNotFound, "env %s not found", sectionName))
+		bkerrs.AbortWithErr(c, bkerrs.New(
+			bkerrs.ErrCodeNotFound, i18n.Msg("environment configuration not found"),
+		))
 		return
 	}
 	ginutils.OK(c, sectionOutput[O]{Data: toOutput(sectionValue, app)})
@@ -217,17 +209,13 @@ func getEnvEffectiveSection[T, O any](
 
 	sectionValue, err := appspec.GetEnvEffectiveSection(
 		ctx,
-		h.registry.AppSpecStore,
-		h.registry.AppModelStore,
+		h.registry.DB,
 		app.ID,
 		env.Name,
 		section,
 	)
 	if err != nil {
-		bkerrs.AbortWithErr(
-			c,
-			bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "getting env effective %s", sectionName),
-		)
+		bkerrs.AbortInternal(c, errors.Wrapf(err, "get effective environment %s", sectionName))
 		return
 	}
 	ginutils.OK(c, sectionOutput[O]{Data: toOutput(sectionValue, app)})
@@ -240,6 +228,19 @@ func setEnvSection[T, I any](
 	section appspec.SectionHandle[T],
 	sectionName string,
 	toModel func(I, *bkmsapp.Application) *T,
+) {
+	setEnvSectionChecked(h, c, section, sectionName, func(input I, app *bkmsapp.Application) (*T, error) {
+		return toModel(input, app), nil
+	})
+}
+
+// setEnvSectionChecked 与 setEnvSection 相同，但 toModel 可以拒绝输入，错误按参数错误返回。
+func setEnvSectionChecked[T, I any](
+	h *Handler,
+	c *gin.Context,
+	section appspec.SectionHandle[T],
+	sectionName string,
+	toModel func(I, *bkmsapp.Application) (*T, error),
 ) {
 	var uriInput serializer.AppEnvURIInput
 	var input I
@@ -255,19 +256,22 @@ func setEnvSection[T, I any](
 		return
 	}
 
-	oldSection, err := appspec.GetEnvSection(ctx, h.registry.AppSpecStore, app.ID, env.Name, section)
+	oldSection, err := appspec.GetEnvSection(ctx, h.registry.DB, app.ID, env.Name, section)
 	if err != nil && !errors.Is(err, appspec.ErrAppSpecNotFound) {
-		bkerrs.AbortWithErr(
-			c,
-			bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "getting env %s before update", sectionName),
-		)
+		bkerrs.AbortInternal(c, errors.Wrapf(err, "get environment %s before update", sectionName))
 		return
 	}
-	newSection := toModel(input, app)
+	newSection, err := toModel(input, app)
+	if err != nil {
+		bkerrs.AbortWithErr(c, bkerrs.Wrap(
+			err, bkerrs.ErrCodeInvalidArgument, i18n.Msg("invalid environment configuration"),
+		))
+		return
+	}
 
 	if err = appspec.SetEnvSection(
 		ctx,
-		h.registry.AppSpecStore,
+		h.registry.DB,
 		app.ID,
 		env.Name,
 		section,
@@ -275,10 +279,12 @@ func setEnvSection[T, I any](
 		appspec.SectionWriteModeReplace,
 	); err != nil {
 		if errors.Is(err, appspec.ErrAppSpecValidation) {
-			bkerrs.AbortWithErr(c, bkerrs.Wrapf(err, bkerrs.ErrCodeInvalidRequest, "validate env %s", sectionName))
+			bkerrs.AbortWithErr(c, bkerrs.Wrap(
+				err, bkerrs.ErrCodeInvalidRequest, i18n.Msg("invalid environment configuration"),
+			))
 			return
 		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "setting env %s", sectionName))
+		bkerrs.AbortInternal(c, errors.Wrapf(err, "set environment %s", sectionName))
 		return
 	}
 	addAppSpecAudit(ctx, app, env.Name, audit.OperationTypeUpdate, oldSection, newSection)
@@ -305,18 +311,15 @@ func deleteEnvSection[T any](
 		return
 	}
 
-	oldSection, err := appspec.GetEnvSection(ctx, h.registry.AppSpecStore, app.ID, env.Name, section)
+	oldSection, err := appspec.GetEnvSection(ctx, h.registry.DB, app.ID, env.Name, section)
 	if err != nil && !errors.Is(err, appspec.ErrAppSpecNotFound) {
-		bkerrs.AbortWithErr(
-			c,
-			bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "getting env %s before deletion", sectionName),
-		)
+		bkerrs.AbortInternal(c, errors.Wrapf(err, "get environment %s before deletion", sectionName))
 		return
 	}
 
 	if err = appspec.SetEnvSection(
 		ctx,
-		h.registry.AppSpecStore,
+		h.registry.DB,
 		app.ID,
 		env.Name,
 		section,
@@ -324,10 +327,12 @@ func deleteEnvSection[T any](
 		appspec.SectionWriteModeReplace,
 	); err != nil {
 		if errors.Is(err, appspec.ErrAppSpecValidation) {
-			bkerrs.AbortWithErr(c, bkerrs.Wrapf(err, bkerrs.ErrCodeInvalidRequest, "validate env %s", sectionName))
+			bkerrs.AbortWithErr(c, bkerrs.Wrap(
+				err, bkerrs.ErrCodeInvalidRequest, i18n.Msg("invalid environment configuration"),
+			))
 			return
 		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "deleting env %s", sectionName))
+		bkerrs.AbortInternal(c, errors.Wrapf(err, "delete environment %s", sectionName))
 		return
 	}
 	if oldSection != nil {

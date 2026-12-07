@@ -20,6 +20,7 @@
 package handler
 
 import (
+	"context"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -27,8 +28,11 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
+	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app/appcfg"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris"
+	polarisapierrs "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris/apierrs"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris/instancestats"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris/serializer"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/audit"
@@ -36,6 +40,7 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/perm"
 	storereg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/taskqtask/polarisapply"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/envvars"
 )
 
@@ -49,19 +54,17 @@ func New(registry *storereg.Registry) *Handler {
 	return &Handler{registry: registry}
 }
 
+func (h *Handler) polarisConfigs() *polaris.ConfigStore {
+	return store.Of(h.registry.DB, polaris.ConfigMeta)
+}
+
 func (h *Handler) polarisConfigService() *polaris.PolarisConfigService {
 	return polaris.NewPolarisConfigService(
-		h.registry.PolarisConfigStore,
-		polaris.NewPolarisPlatformManager(
-			h.registry.DepSvcStore,
-			h.registry.DepSvcInstStore,
-			h.registry.PolarisConfigStore,
-		),
-		polaris.NewPolarisEnvStateManager(h.registry.PolarisConfigStore),
-		h.registry.EnvStore,
-		h.registry.AppModelStore,
+		h.registry.DB,
+		polaris.NewPolarisPlatformManager(h.registry.DB),
+		polaris.NewPolarisEnvStateManager(h.registry.DB),
 		envvars.NewUnifiedEnvVarsReader(
-			h.registry.ScopedEnvVarStore,
+			h.registry.DB,
 			h.registry.AppDepsVarReader,
 			h.registry.PolarisVarReader,
 		),
@@ -96,26 +99,27 @@ func (h *Handler) ListAppPolarisConfigs(c *gin.Context) {
 		return
 	}
 
-	configs, err := h.registry.PolarisConfigStore.ListByApp(ctx, app.ID)
+	configValues, err := h.polarisConfigs().List(ctx, polaris.ByApp(app.ID))
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "list polaris configs"))
+		bkerrs.AbortWithErr(c, errors.Wrap(err, "list polaris configs"))
 		return
 	}
+	configs := lo.ToSlicePtr(configValues)
 
 	cfgProvider := appcfg.NewMountableFileProvider(
-		h.registry.AppConfigFileStore,
-		h.registry.AppConfigFileDefStore,
-		h.registry.AppConfigFileVersionStore,
+		h.registry.DB,
 	)
 	outputList := lo.Map(configs, func(config *polaris.PolarisConfig, _ int) *serializer.PolarisConfigOutputObj {
 		warnings := polaris.CollectConfigWarnings(
 			ctx,
-			h.registry.AppModelStore,
+			h.registry.DB,
 			cfgProvider,
 			config,
 		)
 		return new(serializer.PolarisConfigOutputObj).FromModel(*config, warnings)
 	})
+	h.fillWithRemote(ctx, app, configs, outputList)
+	h.fillAccessPointNames(ctx, app, configs, outputList)
 
 	ginutils.OK(c, serializer.ListAppPolarisConfigsOutput{Data: outputList})
 }
@@ -149,45 +153,24 @@ func (h *Handler) CreateAppPolarisConfig(c *gin.Context) {
 		return
 	}
 
-	polarisToken := lo.FromPtr(jsonInput.PolarisToken)
-	if !jsonInput.CreateNewService && polarisToken == "" {
-		bkerrs.AbortWithErr(c, bkerrs.New(
-			bkerrs.ErrCodeInvalidRequest,
-			"polarisToken is required when importing existing polaris service",
-		))
-		return
-	}
+	config := jsonInput.ToConfig(app.ID)
 
-	config := &polaris.PolarisConfig{
-		AppID: app.ID,
-		Properties: polaris.Properties{
-			InstanceKey:        jsonInput.InstanceKey,
-			PolarisName:        jsonInput.PolarisName,
-			PolarisNamespace:   jsonInput.PolarisNamespace,
-			PolarisToken:       polarisToken,
-			ServicePort:        jsonInput.ServicePort,
-			Direct:             lo.FromPtrOr(jsonInput.Direct, true),
-			KeepNotReadyPod:    lo.FromPtrOr(jsonInput.KeepNotReadyPod, true),
-			EnableHealthCheck:  lo.FromPtrOr(jsonInput.EnableHealthCheck, false),
-			EnableWeightFactor: lo.FromPtrOr(jsonInput.EnableWeightFactor, false),
-			ServiceLabels:      jsonInput.ServiceLabels,
-			Operator:           lo.FromPtrOr(jsonInput.Operator, ""),
-			RegisterMode:       lo.FromPtrOr(jsonInput.RegisterMode, polaris.RegisterModeOnDeploy),
-		},
-		ScopeEnvNames: jsonInput.ScopeEnvNames,
-	}
-
-	createErr := h.polarisConfigService().Create(ctx, app, config, jsonInput.CreateNewService)
+	service := h.polarisConfigService()
+	createErr := service.Create(ctx, app, config, jsonInput.CreateNewService)
 	// 集群同步失败时配置已经落库，仍需记录审计并把失败原因返回给调用方
 	if createErr != nil && !errors.Is(createErr, polaris.ErrClusterSyncFailed) {
 		if errors.Is(createErr, polaris.ErrConfigNameExists) {
 			bkerrs.AbortWithErr(c, bkerrs.Errorf(
 				bkerrs.ErrCodeInvalidRequest,
-				"polaris config name already exists in app(%s)", uriInput.AppID,
+				i18n.Msg("polaris config name already exists in app %s"),
+				uriInput.AppID,
 			))
 			return
 		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(createErr, bkerrs.ErrCodeInternalServerError, "create polaris config"))
+		bkerrs.AbortWithErr(c,
+			bkerrs.Wrap(createErr, bkerrs.ErrCodeInternalServerError, "create polaris config"),
+			polarisapierrs.ClientRules,
+		)
 		return
 	}
 
@@ -203,15 +186,19 @@ func (h *Handler) CreateAppPolarisConfig(c *gin.Context) {
 	)
 
 	if createErr != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrapf(
-			createErr, bkerrs.ErrCodeInternalServerError,
-			"polaris config(%s) saved but registering to polaris failed", config.Name,
-		))
+		bkerrs.AbortInternal(
+			c, errors.Wrapf(createErr, "polaris config %s saved but registering to polaris failed", config.Name),
+		)
 		return
 	}
 
+	accessPointID := config.EffectiveAccessPointID()
 	ginutils.OK(c, serializer.CreateAppPolarisConfigOutput{
-		Data: serializer.PolarisNameOutputObj{Name: config.Name},
+		Data: serializer.PolarisNameOutputObj{
+			Name:            config.Name,
+			AccessPointID:   accessPointID,
+			AccessPointName: service.AccessPointNames(ctx, app, []*polaris.PolarisConfig{config})[accessPointID],
+		},
 	})
 }
 
@@ -237,7 +224,6 @@ func (h *Handler) PatchAppPolarisConfig(c *gin.Context) {
 		bkerrs.AbortWithErr(c, err)
 		return
 	}
-
 	ctx := c.Request.Context()
 	app, err := perm.ValidateAppByID(ctx, h.registry, uriInput.AppID, perm.TypeEdit)
 	if err != nil {
@@ -245,20 +231,20 @@ func (h *Handler) PatchAppPolarisConfig(c *gin.Context) {
 		return
 	}
 
-	existingConfig, err := h.registry.PolarisConfigStore.Get(ctx, app.ID, uriInput.ConfigName)
+	existingConfig, err := h.polarisConfigs().Get(ctx, polaris.ByName(app.ID, uriInput.ConfigName))
 	if err != nil {
 		if errors.Is(err, polaris.ErrConfigNotFound) {
 			bkerrs.AbortWithErr(c, bkerrs.Errorf(
 				bkerrs.ErrCodeNotFound,
-				"polaris config(%s) not found in app(%s)", uriInput.ConfigName, uriInput.AppID,
+				i18n.Msg("polaris config %s not found in app %s"), uriInput.ConfigName, uriInput.AppID,
 			))
 			return
 		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get polaris config"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "get polaris config"))
 		return
 	}
 
-	updateData := &polaris.ConfigUpdateData{
+	updatedConfig, updateErr := h.polarisConfigService().Update(ctx, app, existingConfig, &polaris.ConfigUpdateData{
 		InstanceKey:        jsonInput.InstanceKey,
 		ServicePort:        jsonInput.ServicePort,
 		Direct:             jsonInput.Direct,
@@ -269,24 +255,20 @@ func (h *Handler) PatchAppPolarisConfig(c *gin.Context) {
 		ScopeEnvNames:      jsonInput.ScopeEnvNames,
 		PolarisToken:       jsonInput.PolarisToken,
 		Operator:           jsonInput.Operator,
-	}
-
-	updatedConfig, updateErr := h.polarisConfigService().Update(ctx, app, existingConfig, updateData)
+	})
 	// 集群同步失败时配置已经落库，仍需记录审计并把失败原因返回给调用方
 	if updateErr != nil && !errors.Is(updateErr, polaris.ErrClusterSyncFailed) {
 		if errors.Is(updateErr, polaris.ErrConfigNotFound) {
 			bkerrs.AbortWithErr(c, bkerrs.Errorf(
 				bkerrs.ErrCodeNotFound,
-				"polaris config(%s) not found in app(%s)", uriInput.ConfigName, uriInput.AppID,
+				i18n.Msg("polaris config %s not found in app %s"), uriInput.ConfigName, uriInput.AppID,
 			))
 			return
 		}
-		if errors.Is(updateErr, polaris.ErrOperatorEmpty) ||
-			errors.Is(updateErr, polaris.ErrNotManaged) {
-			bkerrs.AbortWithErr(c, bkerrs.Wrap(updateErr, bkerrs.ErrCodeInvalidRequest, updateErr.Error()))
-			return
-		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(updateErr, bkerrs.ErrCodeInternalServerError, "update polaris config"))
+		bkerrs.AbortWithErr(c,
+			bkerrs.Wrap(updateErr, bkerrs.ErrCodeInternalServerError, "update polaris config"),
+			polarisapierrs.ClientRules,
+		)
 		return
 	}
 
@@ -301,16 +283,17 @@ func (h *Handler) PatchAppPolarisConfig(c *gin.Context) {
 		audit.WithWorkspaceID(app.WorkspaceID),
 		audit.WithAppID(app.ID),
 	)
-
 	if updateErr != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrapf(
-			updateErr, bkerrs.ErrCodeInternalServerError,
-			"polaris config(%s) saved but syncing to polaris failed", uriInput.ConfigName,
-		))
+		bkerrs.AbortInternal(
+			c, errors.Wrapf(updateErr, "polaris config %s saved but syncing to polaris failed", uriInput.ConfigName),
+		)
 		return
 	}
-
-	ginutils.OK(c, new(serializer.PatchAppPolarisConfigOutput).FromModel(updatedConfig))
+	output := new(serializer.PatchAppPolarisConfigOutput).FromModel(updatedConfig)
+	configs, outputs := []*polaris.PolarisConfig{updatedConfig}, []*serializer.PolarisConfigOutputObj{output.Data}
+	h.fillWithRemote(ctx, app, configs, outputs)
+	h.fillAccessPointNames(ctx, app, configs, outputs)
+	ginutils.OK(c, output)
 }
 
 // DeleteAppPolarisConfig 删除北极星配置。
@@ -342,17 +325,17 @@ func (h *Handler) DeleteAppPolarisConfig(c *gin.Context) {
 	}
 
 	service := h.polarisConfigService()
-	existingConfig, err := h.registry.PolarisConfigStore.Get(ctx, app.ID, uriInput.ConfigName)
+	existingConfig, err := h.polarisConfigs().Get(ctx, polaris.ByName(app.ID, uriInput.ConfigName))
 	if err != nil {
 		if errors.Is(err, polaris.ErrConfigNotFound) {
 			bkerrs.AbortWithErr(c, bkerrs.Errorf(
 				bkerrs.ErrCodeNotFound,
-				"polaris config(%s) not found in app(%s)",
+				i18n.Msg("polaris config %s not found in app %s"),
 				uriInput.ConfigName, uriInput.AppID,
 			))
 			return
 		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get polaris config"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "get polaris config"))
 		return
 	}
 
@@ -360,19 +343,19 @@ func (h *Handler) DeleteAppPolarisConfig(c *gin.Context) {
 		if strings.Contains(err.Error(), "some instances existed in service") {
 			bkerrs.AbortWithErr(c, bkerrs.Errorf(
 				bkerrs.ErrCodeAlreadyExists,
-				"some instances existed in service, please delete the instances first",
+				i18n.Msg("the polaris service still has instances, please delete them first"),
 			))
 			return
 		}
 		if errors.Is(err, polaris.ErrConfigNotFound) {
 			bkerrs.AbortWithErr(c, bkerrs.Errorf(
 				bkerrs.ErrCodeNotFound,
-				"polaris config(%s) not found in app(%s)",
+				i18n.Msg("polaris config %s not found in app %s"),
 				uriInput.ConfigName, uriInput.AppID,
 			))
 			return
 		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "delete polaris config"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "delete polaris config"))
 		return
 	}
 
@@ -418,17 +401,17 @@ func (h *Handler) ListAppPolarisConfigVars(c *gin.Context) {
 		return
 	}
 
-	config, err := h.registry.PolarisConfigStore.Get(ctx, app.ID, uriInput.ConfigName)
+	config, err := h.polarisConfigs().Get(ctx, polaris.ByName(app.ID, uriInput.ConfigName))
 	if err != nil {
 		if errors.Is(err, polaris.ErrConfigNotFound) {
 			bkerrs.AbortWithErr(c, bkerrs.Errorf(
 				bkerrs.ErrCodeNotFound,
-				"polaris config(%s) not found in app(%s)",
+				i18n.Msg("polaris config %s not found in app %s"),
 				uriInput.ConfigName, uriInput.AppID,
 			))
 			return
 		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get polaris config"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "get polaris config"))
 		return
 	}
 
@@ -469,28 +452,124 @@ func (h *Handler) ValidateAppPolarisConfig(c *gin.Context) {
 		return
 	}
 
-	config := &polaris.PolarisConfig{
-		AppID: app.ID,
-		Properties: polaris.Properties{
-			PolarisName:      jsonInput.PolarisName,
-			PolarisNamespace: jsonInput.PolarisNamespace,
-			RegisterMode:     lo.FromPtrOr(jsonInput.RegisterMode, polaris.RegisterModeOnDeploy),
-		},
-		ScopeEnvNames: jsonInput.ScopeEnvNames,
-	}
+	config := jsonInput.ToConfig(app.ID)
 
 	warnings := polaris.CollectConfigWarnings(
 		ctx,
-		h.registry.AppModelStore,
+		h.registry.DB,
 		appcfg.NewMountableFileProvider(
-			h.registry.AppConfigFileStore,
-			h.registry.AppConfigFileDefStore,
-			h.registry.AppConfigFileVersionStore,
+			h.registry.DB,
 		),
 		config,
 	)
 
 	ginutils.OK(c, serializer.ValidateAppPolarisConfigOutput{Warnings: warnings})
+}
+
+// GetImportedPolarisService 查询从现有引入的北极星服务信息。
+// Token 无效、服务不存在或北极星不可达时返回 400。
+//
+//	@ID			GetImportedPolarisService
+//	@Summary	查询从现有引入的北极星服务信息
+//	@Tags		polaris-config
+//	@Accept		json
+//	@Produce	json
+//	@Security	BkUserInfo
+//	@Security	BkUserCredential
+//	@Param		appID	path		string										true	"应用 ID"
+//	@Param		body	body		serializer.GetImportedPolarisServiceInput	true	"请求体"
+//	@Success	200		{object}	serializer.GetImportedPolarisServiceOutput
+//	@Failure	400		{object}	bkerrs.GinErrorOutput
+//	@Router		/apps/{appID}/deps/polaris-configs/imported-service [post]
+func (h *Handler) GetImportedPolarisService(c *gin.Context) {
+	var uriInput serializer.AppURIInput
+	var jsonInput serializer.GetImportedPolarisServiceInput
+	if err := ginutils.BindURIJSON(c, &uriInput, &jsonInput); err != nil {
+		bkerrs.AbortWithErr(c, err)
+		return
+	}
+
+	ctx := c.Request.Context()
+	app, err := perm.ValidateAppByID(ctx, h.registry, uriInput.AppID, perm.TypeEdit)
+	if err != nil {
+		bkerrs.AbortWithErr(c, err)
+		return
+	}
+
+	info, err := h.polarisConfigService().GetImportedService(
+		ctx, app, jsonInput.AccessPointID, jsonInput.PolarisName, jsonInput.PolarisNamespace, jsonInput.PolarisToken,
+	)
+	if err != nil {
+		bkerrs.AbortWithErr(c,
+			bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get imported polaris service"),
+			polarisapierrs.ClientRules,
+		)
+		return
+	}
+
+	ginutils.OK(c, serializer.GetImportedPolarisServiceOutput{
+		Service: serializer.ImportedPolarisServiceFromModel(info),
+	})
+}
+
+// UpdateImportedPolaris 修改从现有引入的北极星服务。目前只支持权重因子开关。
+// Token 无效、服务不存在时返回 400；北极星不可达等上游故障返回 500。
+//
+//	@ID			UpdateImportedPolaris
+//	@Summary	修改从现有引入的北极星服务
+//	@Tags		polaris-config
+//	@Accept		json
+//	@Produce	json
+//	@Security	BkUserInfo
+//	@Security	BkUserCredential
+//	@Param		appID	path		string										true	"应用 ID"
+//	@Param		body	body		serializer.UpdateImportedPolarisInput	true	"请求体"
+//	@Success	200		{object}	nil
+//	@Failure	400		{object}	bkerrs.GinErrorOutput
+//	@Router		/apps/{appID}/deps/polaris-configs/imported-service [put]
+func (h *Handler) UpdateImportedPolaris(c *gin.Context) {
+	var uriInput serializer.AppURIInput
+	var jsonInput serializer.UpdateImportedPolarisInput
+	if err := ginutils.BindURIJSON(c, &uriInput, &jsonInput); err != nil {
+		bkerrs.AbortWithErr(c, err)
+		return
+	}
+
+	ctx := c.Request.Context()
+	app, err := perm.ValidateAppByID(ctx, h.registry, uriInput.AppID, perm.TypeEdit)
+	if err != nil {
+		bkerrs.AbortWithErr(c, err)
+		return
+	}
+
+	enabled := *jsonInput.EnableWeightFactor
+	if err = h.polarisConfigService().UpdateImportedPolaris(
+		ctx, app, jsonInput.AccessPointID, jsonInput.PolarisName, jsonInput.PolarisNamespace,
+		jsonInput.PolarisToken, enabled,
+	); err != nil {
+		bkerrs.AbortWithErr(c,
+			bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "update polaris weight factor"),
+			polarisapierrs.ClientRules,
+		)
+		return
+	}
+
+	go audit.AddOperationRecordAsync(
+		c.Request.Context(),
+		audit.OperationTypeUpdate,
+		audit.ResourceTypeApp,
+		app.ID,
+		audit.WithAttribute(audit.AttributePolaris),
+		audit.WithDataAfter(map[string]any{
+			"polarisName":        jsonInput.PolarisName,
+			"polarisNamespace":   jsonInput.PolarisNamespace,
+			"enableWeightFactor": enabled,
+		}),
+		audit.WithWorkspaceID(app.WorkspaceID),
+		audit.WithAppID(app.ID),
+	)
+
+	ginutils.OK(c, nil)
 }
 
 // PutEnvWeight 更新指定环境的北极星实例权重。
@@ -525,17 +604,17 @@ func (h *Handler) PutEnvWeight(c *gin.Context) {
 		return
 	}
 
-	config, err := h.registry.PolarisConfigStore.Get(ctx, app.ID, uriInput.ConfigName)
+	config, err := h.polarisConfigs().Get(ctx, polaris.ByName(app.ID, uriInput.ConfigName))
 	if err != nil {
 		if errors.Is(err, polaris.ErrConfigNotFound) {
 			bkerrs.AbortWithErr(c, bkerrs.Errorf(
 				bkerrs.ErrCodeNotFound,
-				"polaris config(%s) not found in app(%s)",
+				i18n.Msg("polaris config %s not found in app %s"),
 				uriInput.ConfigName, uriInput.AppID,
 			))
 			return
 		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get polaris config"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "get polaris config"))
 		return
 	}
 
@@ -545,7 +624,7 @@ func (h *Handler) PutEnvWeight(c *gin.Context) {
 		!config.GetEnvState(uriInput.EnvName).IsDeployed() {
 		bkerrs.AbortWithErr(c, bkerrs.Errorf(
 			bkerrs.ErrCodeInvalidRequest,
-			"env(%s) is not in scope of polaris config(%s) and has not been deployed",
+			i18n.Msg("environment %s is not in scope of polaris config %s and has not been deployed"),
 			uriInput.EnvName, uriInput.ConfigName,
 		))
 		return
@@ -556,7 +635,11 @@ func (h *Handler) PutEnvWeight(c *gin.Context) {
 		ctx, app, config, uriInput.EnvName, *jsonInput.Weight, jsonInput.DynamicWeight,
 	)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "update env weight"))
+		bkerrs.AbortWithErr(
+			c,
+			bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "update env weight"),
+			polarisapierrs.ClientRules,
+		)
 		return
 	}
 
@@ -572,7 +655,11 @@ func (h *Handler) PutEnvWeight(c *gin.Context) {
 		audit.WithAppID(app.ID),
 	)
 
-	ginutils.OK(c, new(serializer.PutEnvWeightOutput).FromModel(updatedConfig))
+	output := new(serializer.PutEnvWeightOutput).FromModel(updatedConfig)
+	configs, outputs := []*polaris.PolarisConfig{updatedConfig}, []*serializer.PolarisConfigOutputObj{output.Data}
+	h.fillWithRemote(ctx, app, configs, outputs)
+	h.fillAccessPointNames(ctx, app, configs, outputs)
+	ginutils.OK(c, output)
 }
 
 // GetEnvInstanceStats 获取北极星配置在各环境下的实例统计。
@@ -604,25 +691,60 @@ func (h *Handler) GetEnvInstanceStats(c *gin.Context) {
 		return
 	}
 
-	config, err := h.registry.PolarisConfigStore.Get(ctx, app.ID, uriInput.ConfigName)
+	config, err := h.polarisConfigs().Get(ctx, polaris.ByName(app.ID, uriInput.ConfigName))
 	if err != nil {
 		if errors.Is(err, polaris.ErrConfigNotFound) {
 			bkerrs.AbortWithErr(c, bkerrs.Errorf(
 				bkerrs.ErrCodeNotFound,
-				"polaris config(%s) not found in app(%s)",
+				i18n.Msg("polaris config %s not found in app %s"),
 				uriInput.ConfigName, uriInput.AppID,
 			))
 			return
 		}
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "get polaris config"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "get polaris config"))
 		return
 	}
 
-	stats, err := instancestats.NewCollector(h.registry.AppModelDeployRecordStore).Collect(ctx, app.ID, config)
+	stats, err := instancestats.NewCollector(h.registry.DB).Collect(ctx, app.ID, config)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "collect env instance stats"))
+		bkerrs.AbortInternal(c, errors.Wrap(err, "collect env instance stats"))
 		return
 	}
 
 	ginutils.OK(c, new(serializer.GetEnvInstanceStatsOutput).FromModel(stats))
+}
+
+// fillWithRemote 用北极星线上服务填充以北极星为准的字段，查不到时保持为空。
+func (h *Handler) fillWithRemote(
+	ctx context.Context,
+	app *bkmsapp.Application,
+	configs []*polaris.PolarisConfig,
+	outputs []*serializer.PolarisConfigOutputObj,
+) {
+	services := h.polarisConfigService().GetRemoteServices(ctx, app, configs)
+	for _, out := range outputs {
+		if out == nil {
+			continue
+		}
+		svc := services[out.Name]
+		if svc == nil {
+			continue
+		}
+		out.EnableWeightFactor = lo.ToPtr(svc.EnableWeightFactor)
+	}
+}
+
+// fillAccessPointNames 按输出中的接入点 ID 填充接入点名称
+func (h *Handler) fillAccessPointNames(
+	ctx context.Context,
+	app *bkmsapp.Application,
+	configs []*polaris.PolarisConfig,
+	outputs []*serializer.PolarisConfigOutputObj,
+) {
+	names := h.polarisConfigService().AccessPointNames(ctx, app, configs)
+	for _, out := range outputs {
+		if out != nil {
+			out.AccessPointName = names[out.AccessPointID]
+		}
+	}
 }

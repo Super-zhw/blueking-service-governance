@@ -25,6 +25,7 @@ import (
 	"github.com/hibiken/asynq"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/autodeploy"
 	log "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/logging"
@@ -35,15 +36,14 @@ import (
 	storereg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
 )
 
-// handle asynq 入口：store 未初始化则 ErrStopRetry
-// auto deploy store 允许为 nil，普通部署 save 时跳过同步
+// handle asynq 入口：数据库未初始化则 ErrStopRetry
 func handle(ctx context.Context, args Args) error {
 	reg := storereg.G()
-	if reg == nil || reg.AppModelDeployRecordStore == nil {
+	if reg == nil || reg.DB == nil {
 		log.Errorf(ctx, "appmodel deploy poll stores not initialized, stop task: %s", args)
 		return errors.Wrap(taskq.ErrStopRetry, "appmodel deploy poll stores not initialized")
 	}
-	return NewPoller(reg.AppModelDeployRecordStore, reg.BuildAutoDeployRecordStore).Handle(ctx, args)
+	return NewPoller(reg.DB).Handle(ctx, args)
 }
 
 // onExhausted tick 重试耗尽后兜底标 StatusPollingBroken，避免记录永久停在 deploying
@@ -53,12 +53,12 @@ func onExhausted(ctx context.Context, args Args, lastErr error) {
 	log.Errorf(ctx, "appmodel deploy poll %s exhausted, try mark pollingBroken: %v", args, lastErr)
 
 	reg := storereg.G()
-	if reg == nil || reg.AppModelDeployRecordStore == nil {
+	if reg == nil || reg.DB == nil {
 		log.Errorf(ctx, "appmodel deploy poll stores not initialized, skip mark pollingBroken: %s", args)
 		return
 	}
-	p := NewPoller(reg.AppModelDeployRecordStore, reg.BuildAutoDeployRecordStore)
-	record, err := p.recordStore.Get(ctx, args.AppID, args.DeployID)
+	p := NewPoller(reg.DB)
+	record, err := appmodeldeploy.GetRecord(ctx, p.db, args.AppID, args.DeployID)
 	if err != nil {
 		log.Errorf(ctx, "get deploy record %s failed, skip mark pollingBroken: %v", args, err)
 		return
@@ -81,13 +81,12 @@ func onExhausted(ctx context.Context, args Args, lastErr error) {
 
 // Poller 执行一次 AppModel 部署状态轮询 tick
 type Poller struct {
-	recordStore     appmodeldeploy.RecordStore
-	autoDeployStore autodeploy.RecordStore
+	db *mongo.Database
 }
 
-// NewPoller 注入部署轮询所需 store，供 asynq handler 与单测共用
-func NewPoller(recordStore appmodeldeploy.RecordStore, autoDeployStore autodeploy.RecordStore) *Poller {
-	return &Poller{recordStore: recordStore, autoDeployStore: autoDeployStore}
+// NewPoller 注入部署轮询所需的数据库，供 asynq handler 与单测共用
+func NewPoller(db *mongo.Database) *Poller {
+	return &Poller{db: db}
 }
 
 // Handle 执行一次部署状态轮询 tick
@@ -95,12 +94,12 @@ func NewPoller(recordStore appmodeldeploy.RecordStore, autoDeployStore autodeplo
 // asynq MaxRetry 只约束本 tick 意外失败；轮询窗口与连续查状态失败分别由 pollingTimeout、FailureRetryRemain 截断
 // 记录不存在 wrap ErrStopRetry，瞬时错误交回 asynq 重试
 func (p *Poller) Handle(ctx context.Context, args Args) error {
-	// store / 记录缺失无法自行恢复，停掉 asynq 重试
-	if p.recordStore == nil {
+	// 数据库 / 记录缺失无法自行恢复，停掉 asynq 重试
+	if p.db == nil {
 		return errors.Wrap(taskq.ErrStopRetry, "appmodel deploy poll stores not initialized")
 	}
 
-	record, err := p.recordStore.Get(ctx, args.AppID, args.DeployID)
+	record, err := appmodeldeploy.GetRecord(ctx, p.db, args.AppID, args.DeployID)
 	if err != nil {
 		if errors.Is(err, appmodeldeploy.ErrDeployRecordNotFound) {
 			return errors.Wrapf(taskq.ErrStopRetry, "get deploy record: %v", err)
@@ -112,7 +111,6 @@ func (p *Poller) Handle(ctx context.Context, args Args) error {
 		log.Infof(ctx, "deploy %s already %s, skip polling", args, record.Status)
 		return p.finishIfStable(ctx, record, args)
 	}
-
 	// 拓扑刷新整轮只做一次，标记随 enqueueNext 透传
 	if !args.TopologyRefreshed {
 		go triggerTopologyRefresh(context.WithoutCancel(ctx), args, record)
@@ -121,12 +119,18 @@ func (p *Poller) Handle(ctx context.Context, args Args) error {
 
 	// 查状态失败走业务计数；首 tick 未带 remain 时补满
 	remain := lo.Ternary(args.FailureRetryRemain > 0, args.FailureRetryRemain, totalFailureRetryCount)
-	// 窗口按 StartedAt 计算，worker 积压时本 tick 可能一上来就在窗口外，
-	// 故先查一次真实状态再据此收尾，避免把已经成功的部署误判为超时
-	windowExceeded := time.Since(record.StartedAt) >= pollingTimeout()
+	// 判断断超时窗口，当分批发布时不做限制（人工暂停可以长时间暂停）
+	windowExceeded := record.GetReleaseMode() != appmodeldeploy.ReleaseModeCanary &&
+		time.Since(record.StartedAt) >= pollingTimeout()
 
 	curStatus := record.Status
 	state, err := appmodeldeploy.NewDeployStateGetter(record).Get(ctx)
+	// 查状态之前或期间，同环境 / 泳道又发起了部署：集群资源已由新部署接管（全量部署删除 Rollout，
+	// 再次分批重新下发同名 Rollout），本次查询失败或读到的进度都不属于本记录，不计失败、不写进度。
+	// 新部署先建记录再修改集群，查询结束时仍没有更新的记录，读到的状态就不受新部署影响
+	if p.hasNewerDeploy(ctx, args) {
+		return p.cancelForNewerDeploy(ctx, record, args)
+	}
 	if err != nil {
 		remain--
 		return p.onFetchFailed(ctx, record, args, remain, windowExceeded, err)
@@ -134,6 +138,16 @@ func (p *Poller) Handle(ctx context.Context, args Args) error {
 	// 查到状态即复位失败额度，额度约束的是连续失败
 	remain = totalFailureRetryCount
 
+	// 先于状态落库写入，进入终态后进度停在终态时的值。终态写失败交回 asynq 重试（终态后不再有下一 tick），
+	// 中间态失败只打日志，下一 tick 会重写
+	if state.BatchProgress != nil {
+		if err = appmodeldeploy.UpdateBatchProgress(ctx, p.db, args.DeployID, state.BatchProgress); err != nil {
+			if state.Status.IsStable() {
+				return errors.Wrap(err, "update batch progress before stable status")
+			}
+			log.Errorf(ctx, "failed to update batch progress of deploy %s: %v", args, err)
+		}
+	}
 	if state.Status != record.Status {
 		record.Status = state.Status
 		record.Message = state.Message
@@ -142,15 +156,11 @@ func (p *Poller) Handle(ctx context.Context, args Args) error {
 		}
 	}
 
-	p.markCanceledIfSuperseded(ctx, record, args)
-
 	// 窗口已过且仍未达终态：直接落超时终态，中间态不必再写一次库
-	// 被更新部署取代的记录已在上一步标 canceled，属终态，不受此分支影响
 	if windowExceeded && !record.Status.IsStable() && !record.Status.IsUninstall() {
 		log.Warnf(ctx, "deploy %s polling window exceeded at status %s, mark pollingTimeout", args, record.Status)
 		return p.terminate(ctx, record, args, appmodeldeploy.StatusPollingTimeout, "")
 	}
-
 	if record.Status != curStatus {
 		if err = p.save(ctx, record, args); err != nil {
 			// 终态落库失败交回 asynq 重试；中间态失败只打日志，下一 tick 会重写
@@ -191,21 +201,26 @@ func (p *Poller) onFetchFailed(
 	return p.enqueueNext(ctx, args, remain)
 }
 
-// markCanceledIfSuperseded 同环境出现更新部署时把当前记录标取消
-// 查最新记录失败只打日志，不影响本 tick 状态推进
-func (p *Poller) markCanceledIfSuperseded(ctx context.Context, record *appmodeldeploy.Record, args Args) {
-	latest, err := p.recordStore.GetLatest(ctx, args.AppID, args.EnvName, args.TrafficLaneName)
+// hasNewerDeploy 同环境 / 泳道的最新部署记录不是当前记录时返回 true
+// 查最新记录失败只打日志，按没有更新的部署处理，不影响本 tick 状态推进
+func (p *Poller) hasNewerDeploy(ctx context.Context, args Args) bool {
+	latest, err := appmodeldeploy.GetLatestRecord(ctx, p.db, args.AppID, args.EnvName, args.TrafficLaneName)
 	if err != nil {
 		log.Errorf(ctx, "failed to get latest deploy record: %v", err)
-		return
+		return false
 	}
 	if latest == nil || latest.ID.Hex() == args.DeployID {
-		return
+		return false
 	}
 	log.Warnf(ctx, "deploy %s status polling stopped by newer deployment %s", args, latest.ID.Hex())
-	record.Status = appmodeldeploy.StatusCanceled
-	record.Message = "deployment canceled: superseded by newer deployment"
-	record.EndedAt = time.Now()
+	return true
+}
+
+// cancelForNewerDeploy 同环境 / 泳道有更新的部署时，把当前记录标为 canceled 终态，不再查状态、不写进度
+func (p *Poller) cancelForNewerDeploy(ctx context.Context, record *appmodeldeploy.Record, args Args) error {
+	return p.terminate(
+		ctx, record, args, appmodeldeploy.StatusCanceled, "deployment canceled: superseded by newer deployment",
+	)
 }
 
 // enqueueNext 按配置间隔 ProcessIn 投递下一 tick
@@ -249,7 +264,7 @@ func (p *Poller) finishIfStable(ctx context.Context, record *appmodeldeploy.Reco
 	return p.onStable(ctx, record, args)
 }
 
-// save 落部署记录，有 auto deploy store 时同步其状态
+// save 落部署记录，并同步关联的构建自动部署记录状态
 // 库中已卸载则改回内存 status 并返回，不写库；随后 finishIfStable 按卸载收尾
 // 部署记录写失败才返回 error；auto deploy 同步失败只打日志
 func (p *Poller) save(ctx context.Context, record *appmodeldeploy.Record, args Args) error {
@@ -257,7 +272,7 @@ func (p *Poller) save(ctx context.Context, record *appmodeldeploy.Record, args A
 	defer cancel()
 
 	fromStatus := appmodeldeploy.Status("unknown")
-	dbRecord, err := p.recordStore.Get(saveCtx, args.AppID, args.DeployID)
+	dbRecord, err := appmodeldeploy.GetRecord(saveCtx, p.db, args.AppID, args.DeployID)
 	if err != nil {
 		log.Errorf(saveCtx, "failed to get appmodel deploy record: %v", err)
 	} else if dbRecord.Status.IsUninstall() {
@@ -275,14 +290,10 @@ func (p *Poller) save(ctx context.Context, record *appmodeldeploy.Record, args A
 		saveCtx, "appmodel deploy %s status changed from %s to %s, message: %s",
 		args, fromStatus, record.Status, record.Message,
 	)
-	if err = p.recordStore.Update(saveCtx, record); err != nil {
+	if err = appmodeldeploy.UpdateRecord(saveCtx, p.db, record); err != nil {
 		return err
 	}
-	if p.autoDeployStore == nil {
-		log.Warnf(saveCtx, "deploy %s auto deploy store is nil, skip sync", args)
-		return nil
-	}
-	operator, err := autodeploy.NewOperator(p.autoDeployStore)
+	operator, err := autodeploy.NewOperator(p.db)
 	if err != nil {
 		log.Errorf(saveCtx, "failed to init build auto deploy operator: %v", err)
 		return nil
@@ -315,16 +326,39 @@ func (p *Poller) onStable(ctx context.Context, record *appmodeldeploy.Record, ar
 		handleDeploySucceeded(ctx, args, record)
 	}
 
-	opResult := lo.Ternary(
-		record.Status == appmodeldeploy.StatusDeployed,
-		audit.ResultSuccess,
-		audit.ResultFailed,
-	)
 	go audit.AddOperationRecordAsync(
 		context.WithoutCancel(ctx),
 		audit.OperationTypeDeploy, audit.ResourceTypeApp, args.AppID,
-		audit.WithResult(opResult), audit.WithWorkspaceID(args.WorkspaceID),
-		audit.WithAppID(args.AppID), audit.WithEnvName(args.EnvName),
+		stableAuditOptions(record, args)...,
 	)
 	return nil
+}
+
+// stableAuditOptions 终态部署审计的选项。
+// 分批发布在下发时已写过一条审计（attribute 为发布策略），终态记录带同样的 attribute 与 deployID 与之关联；
+// 回滚是用户操作的结果而非故障，结果记为成功，具体终态见 extras 的 status
+func stableAuditOptions(record *appmodeldeploy.Record, args Args) []audit.Option {
+	opts := []audit.Option{
+		audit.WithWorkspaceID(args.WorkspaceID), audit.WithAppID(args.AppID), audit.WithEnvName(args.EnvName),
+	}
+	if record.GetReleaseMode() != appmodeldeploy.ReleaseModeCanary {
+		return append(opts, audit.WithResult(
+			lo.Ternary(record.Status == appmodeldeploy.StatusDeployed, audit.ResultSuccess, audit.ResultFailed),
+		))
+	}
+
+	succeeded := record.Status == appmodeldeploy.StatusDeployed || record.Status == appmodeldeploy.StatusRolledBack
+	strategy := lo.FromPtr(record.ReleaseStrategy)
+	return append(opts,
+		audit.WithResult(lo.Ternary(succeeded, audit.ResultSuccess, audit.ResultFailed)),
+		audit.WithAttribute(audit.AttributeReleaseStrategy),
+		audit.WithExtras(map[string]string{
+			"trafficLaneName":     args.TrafficLaneName,
+			"deployID":            args.DeployID,
+			"releaseMode":         string(appmodeldeploy.ReleaseModeCanary),
+			"releaseStrategyID":   strategy.ID,
+			"releaseStrategyName": strategy.Name,
+			"status":              string(record.Status),
+		}),
+	)
 }

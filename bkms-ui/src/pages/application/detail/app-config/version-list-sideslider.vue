@@ -28,16 +28,16 @@
       <div class="flex items-center">
         <span class="mr-[16px]">{{ $t('版本列表') }}</span>
         <div
-          v-if="isFileMode && currentFile"
+          v-if="isFileMode"
           class="mr-[12px] flex items-center"
         >
           <Divider
             class="h-[16px] mx-[0] text-[12px]"
-            color="#DCDEE5"
+            color="var(--bkms-neutral-5)"
             direction="vertical"
             type="solid"
           />
-          <span class="text-[14px] ml-[16px] text-[#979BA5]">{{ currentFile.name }}</span>
+          <span class="text-[14px] ml-[16px] bkms-text-secondary">{{ activeFileName }}</span>
         </div>
       </div>
     </template>
@@ -64,7 +64,8 @@
       <!-- 搜索框 -->
       <SearchSelect
         v-model="searchValue"
-        class="w-full bg-[#fff]"
+        class="w-full bkms-bg-card"
+        v-bind="searchSelectBind"
         :data="versionSearchData"
         :placeholder="
           createPlaceholder({
@@ -78,7 +79,7 @@
 
       <!-- 版本列表表格 -->
       <Table
-        v-bkloading="{ loading: versionListLoading }"
+        v-bkloading="{ loading: versionListLoading, zIndex: 8 }"
         :data="versionListWithCurrent"
         :pagination="pagination"
         @page-limit-change="pageSizeChange"
@@ -107,25 +108,25 @@
                 theme="dark"
               >
                 <div class="flex items-center cursor-pointer">
-                  <i class="bkms-icon bkms-icon-warning-circle text-[16px] text-[#979BA5]"></i>
+                  <i class="bkms-icon bkms-icon-warning-circle text-[16px] bkms-text-secondary"></i>
                 </div>
                 <template #content>
-                  <div class="max-w-[238px] text-[#fff]">
-                    <div class="leading-[20px] text-[#979BA5]">
+                  <div class="max-w-[238px] bkms-text-inverse">
+                    <div class="leading-[20px] bkms-text-secondary">
                       {{ $t('版本号自动生成规则') }}
                     </div>
                     <div class="text-[12px] leading-[20px]">
                       {{ $t('每次保存或回滚将自动递增生成新版本号，格式为') }}
                       <span
-                        class="inline-block h-[16px] leading-[16px] bg-[#4D4F56] text-[#AD7A6B] text-[10px] px-[4px] rounded-[2px]"
+                        class="inline-block h-[16px] leading-[16px] bg-bkms-neutral-2 text-bkms-accent-warm text-[10px] px-[4px] rounded-bkms-tag"
                         >VN
                       </span>
                       {{ $t('。') }}
                     </div>
-                    <div class="text-[12px] leading-[20px] mb-[8px] text-[#979BA5]">
+                    <div class="text-[12px] leading-[20px] mb-[8px] bkms-text-secondary">
                       {{ $t('示例：（ V1:V2:V3... ）') }}
                     </div>
-                    <div class="border-t border-[#4D4F56] pt-[8px] text-[12px] leading-[20px] text-[#979BA5]">
+                    <div class="border-t border-bkms-neutral-2 pt-[8px] text-[12px] leading-[20px] bkms-text-secondary">
                       {{ $t('回滚操作也会生成新版本号，原历史记录始终保留，不会被覆盖。') }}
                     </div>
                   </div>
@@ -163,7 +164,10 @@
           show-overflow-tooltip
         >
           <template #default="{ row }">
-            {{ row.creator || '--' }}
+            <UserDisplay
+              :plain="row.version === 1 && row.creator === 'system'"
+              :value="row.creator"
+            />
           </template>
         </TableColumn>
         <TableColumn
@@ -184,16 +188,23 @@
             <template v-if="row.isCurrent">--</template>
             <div
               v-else
-              class="flex items-center gap-[12px]"
+              class="flex items-center gap-[16px]"
             >
-              <Button
-                :disabled="row.isCurrent"
-                text
-                theme="primary"
-                @click="handleRollback(row)"
+              <span
+                v-bk-tooltips="{
+                  content: $t('该版本的环境文件生效方式与当前不同，文件类型不一致，不能回滚。'),
+                  disabled: !row.isTypeMismatch,
+                }"
               >
-                {{ $t('回滚到此版本') }}
-              </Button>
+                <Button
+                  :disabled="row.isTypeMismatch"
+                  text
+                  theme="primary"
+                  @click="handleRollback(row)"
+                >
+                  {{ $t('回滚到此版本') }}
+                </Button>
+              </span>
               <Button
                 text
                 theme="primary"
@@ -232,7 +243,7 @@
   <!-- 版本对比弹窗 -->
   <VersionCompareDialog
     v-model:is-show="compareDialogVisible"
-    :app-config-file-i-d="currentFile?.id"
+    :app-config-file-i-d="activeFileID"
     :app-i-d="appDetailStore.appID"
     :current-version-num="currentVersionNum"
     :env-name="curEnvName"
@@ -241,12 +252,13 @@
 </template>
 
 <script setup lang="ts">
-  import { computed, nextTick, ref, shallowRef, watch } from 'vue';
+  import { computed, nextTick, ref, watch } from 'vue';
 
   import { Table, TableColumn } from '@blueking/table';
   import { Button, Divider, PopConfirm, Popover, Radio, SearchSelect, Sideslider, Tag } from 'bkui-vue';
   import dayjs from 'dayjs';
   import { useI18n } from 'vue-i18n';
+  import { EnvInstanceObj } from '~/@types/v1/app-config-file-defs';
   import { AppConfigFileOutputObj, AppConfigFileVersionOutputObj } from '~/@types/v1/app-config-files';
   import { EnvOutput } from '~/@types/v1/env';
   import { AppConfigFilesService } from '~/api/modules/v1';
@@ -255,6 +267,7 @@
   import usePageConf from '~/composables/use-page';
   import { useSearchPlaceholder } from '~/composables/use-search-placeholder';
   import useTableEmpty from '~/composables/use-table-empty';
+  import useUserSearch from '~/composables/use-user-search';
   import { useAppDetail } from '~/stores/app-detail';
 
   import RollbackConfirmDialog from './components/rollback-confirm-dialog.vue';
@@ -265,17 +278,29 @@
   /** 默认配置环境 ID */
   const DEFAULT_ENV_ID = '__default__';
 
-  /** 版本项类型（接口数据 + isCurrent 计算字段） */
-  type VersionItem = AppConfigFileVersionOutputObj & { isCurrent: boolean };
+  /** 版本项类型（接口数据 + 当前版本和类型差异标记） */
+  type VersionItem = AppConfigFileVersionOutputObj & { isCurrent: boolean; isTypeMismatch: boolean };
 
   const props = defineProps<{
-    configFileList: AppConfigFileOutputObj[];
+    /** 配置文件定义 ID（Def 页面按环境切换版本时使用） */
+    configFileDefId?: string;
     /** 当前环境名（按环境模式时使用） */
     currentEnvName?: string;
     /** 当前选中的文件（Helm 按文件模式时使用） */
     currentFile?: AppConfigFileOutputObj | null;
+    /** 当前实例文件 ID（按文件模式时使用） */
+    currentFileId?: string;
+    /** 当前文件显示名（按文件模式时使用） */
+    currentFileName?: string;
+    /** 当前实例版本（按文件模式时使用） */
+    currentVersion?: number;
+    /** 定义的默认文件 ID 与当前版本 */
+    defaultFileId?: string;
+    defaultVersion?: number;
     /** 是否启用环境配置（按环境模式时使用） */
     enableEnvConfig?: boolean;
+    /** 定义下的环境实例 */
+    envInstances?: EnvInstanceObj[];
     /** 环境列表（按环境模式时使用） */
     envList?: EnvOutput[];
     visible: boolean;
@@ -297,8 +322,19 @@
     set: (val: boolean) => emit('update:visible', val),
   });
 
-  /** 是否为按文件模式（Helm 应用场景） */
-  const isFileMode = computed(() => !!props.currentFile);
+  /** 当前查询的文件 ID：环境尚无独立实例时使用定义的默认文件 ID */
+  const activeFileID = computed(() => {
+    if (props.configFileDefId) {
+      if (!props.enableEnvConfig || curEnvID.value === DEFAULT_ENV_ID) return props.defaultFileId || '';
+      if (!curEnvName.value) return '';
+      return props.envInstances?.find(item => item.envName === curEnvName.value)?.fileId || props.defaultFileId || '';
+    }
+    return props.currentFileId || props.currentFile?.id || '';
+  });
+  const activeFileName = computed(() => props.currentFileName || props.currentFile?.name || '');
+
+  /** 是否为按文件模式 */
+  const isFileMode = computed(() => !props.configFileDefId && !!activeFileID.value);
 
   /** 当前选中的环境 ID */
   const curEnvID = ref(DEFAULT_ENV_ID);
@@ -313,18 +349,27 @@
   /** 搜索值 */
   const searchValue = ref<ISearchValue[]>([]);
 
-  /** 搜索配置 */
-  const versionSearchData = shallowRef([
-    { name: t('版本号'), id: 'version', multiple: false, placeholder: t('请输入版本号') },
-    { name: t('版本描述'), id: 'description', multiple: false, placeholder: t('请输入版本描述') },
-    { name: t('创建人'), id: 'creator', multiple: false, placeholder: t('请输入创建人') },
-  ]);
+  // 多租户环境下创建人支持远程人员搜索（配置装饰与 hooks 由 composable 统一提供）
+  const { decorateSearchData, searchSelectBind } = useUserSearch('creator');
+
+  /** 搜索配置（创建人项的远程/本地行为由 decorateSearchData 按多租户标记） */
+  const versionSearchData = computed(() =>
+    decorateSearchData([
+      { name: t('版本号'), id: 'version', multiple: false, placeholder: t('请输入版本号') },
+      { name: t('版本描述'), id: 'description', multiple: false, placeholder: t('请输入版本描述') },
+      { name: t('创建人'), id: 'creator', multiple: false, placeholder: t('请输入创建人') },
+    ]),
+  );
 
   /** 版本列表加载状态 */
   const versionListLoading = ref(false);
+  let versionListRequestID = 0;
 
   /** 版本列表数据 */
   const versionList = ref<AppConfigFileVersionOutputObj[]>([]);
+
+  /** 当前实例的实时文件类型，生效方式变更不会生成版本历史 */
+  const currentFileType = computed(() => props.envInstances?.find(item => item.fileId === activeFileID.value)?.type);
 
   /** 分页总数 */
   const total = ref(0);
@@ -356,44 +401,65 @@
   /** 是否发生了回滚操作（关闭侧边栏时通知父组件刷新文件内容） */
   const hasRollback = ref(false);
 
-  /** 当前生效版本号（按文件模式从 currentFile 获取，按环境模式从 configFileList 获取） */
+  /** 当前生效版本号 */
   const currentVersionNum = computed(() => {
-    if (isFileMode.value) {
-      return props.currentFile?.currentVersion ?? 0;
+    if (props.configFileDefId) {
+      if (!props.enableEnvConfig || curEnvID.value === DEFAULT_ENV_ID) return props.defaultVersion ?? 0;
+      if (!curEnvName.value) return 0;
+      return props.envInstances?.find(item => item.envName === curEnvName.value)?.currentVersion ?? 0;
     }
-    const configFile = props.configFileList.find(item => item.envName === curEnvName.value);
-    return configFile?.currentVersion ?? 0;
+    return props.currentVersion ?? props.currentFile?.currentVersion ?? 0;
   });
 
-  /** 版本列表（附加 isCurrent 标记，当前生效版本置顶） */
+  /** 版本列表（附加当前版本和类型差异标记，当前生效版本置顶） */
   const versionListWithCurrent = computed<VersionItem[]>(() => {
     return versionList.value
-      .map(v => ({ ...v, isCurrent: v.version === currentVersionNum.value }))
+      .map(v => ({
+        ...v,
+        isCurrent: v.version === currentVersionNum.value,
+        isTypeMismatch: !!props.configFileDefId && !!currentFileType.value && v.type !== currentFileType.value,
+      }))
       .sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent));
   });
 
   /** 获取版本列表 */
   async function fetchVersionList() {
-    if (!appDetailStore.appID || (isFileMode.value && !props.currentFile?.id)) return;
+    const requestID = ++versionListRequestID;
+    if (!appDetailStore.appID || (props.configFileDefId && !activeFileID.value)) {
+      versionList.value = [];
+      total.value = 0;
+      versionListLoading.value = false;
+      return;
+    }
 
     versionListLoading.value = true;
     try {
-      const res = await AppConfigFilesService.listAppConfigFileVersions({
+      const fileParams = {
         appID: appDetailStore.appID,
-        // 按文件模式使用 appConfigFileID，按环境模式使用 envName
-        ...(isFileMode.value ? { appConfigFileID: props.currentFile!.id } : { envName: curEnvName.value }),
+        // 定义模式同时按文件与环境过滤，避免同一环境下其他文件的版本混入
+        ...(props.configFileDefId
+          ? { envName: curEnvName.value, appConfigFileID: activeFileID.value }
+          : isFileMode.value
+            ? { appConfigFileID: activeFileID.value }
+            : { envName: curEnvName.value }),
+      };
+      const res = await AppConfigFilesService.listAppConfigFileVersions({
+        ...fileParams,
         page: pageConf.current,
         pageSize: pageConf.limit,
         ...getSearchParams(),
       });
+      if (requestID !== versionListRequestID) return;
+
       versionList.value = res.results ?? [];
       total.value = res.count ?? 0;
       clearErrorType();
     } catch {
+      if (requestID !== versionListRequestID) return;
       versionList.value = [];
       setTypeToError();
     } finally {
-      versionListLoading.value = false;
+      if (requestID === versionListRequestID) versionListLoading.value = false;
     }
   }
 
@@ -438,6 +504,7 @@
 
   /** 面板关闭时重置状态 */
   function handleHidden() {
+    versionListRequestID += 1;
     if (hasRollback.value) {
       emit('rollback');
       hasRollback.value = false;
@@ -452,6 +519,7 @@
 
   /** 打开回滚确认弹窗 */
   function handleRollback(row: VersionItem) {
+    if (row.isCurrent || row.isTypeMismatch) return;
     currentRollbackRow.value = row;
     rollbackDialogVisible.value = true;
   }
@@ -512,6 +580,22 @@
       fetchVersionList();
     }
   });
+
+  /** 监听 Def 页面切换实例 */
+  watch(activeFileID, () => {
+    if (props.visible && isFileMode.value) {
+      handleResetPage();
+      fetchVersionList();
+    }
+  });
+
+  /** 定义的环境实例刷新后，同步当前环境版本列表 */
+  watch(
+    () => props.envInstances,
+    () => {
+      if (props.visible && props.configFileDefId) fetchVersionList();
+    },
+  );
 
   /** 监听搜索条件变化，重新请求数据 */
   watch(searchValue, () => {

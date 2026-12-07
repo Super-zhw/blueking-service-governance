@@ -29,7 +29,10 @@ import (
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/config"
 	log "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/logging"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app/appcfg"
+	wscluster "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace/cluster"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/database"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/kubernetes/cluster"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/perm"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/redis"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/taskq"
@@ -60,7 +63,6 @@ func NewWorkerCmd() *cobra.Command {
 			if err = log.InitDefaultLogger(cfg.Logging); err != nil {
 				return errors.Wrap(err, "init logger")
 			}
-
 			// 初始化蓝鲸监控 APM，与 webserver 保持一致，覆盖 worker 内异步任务的链路上报
 			shutdownAPM := apm.Setup(ctx, cfg.BkMonitor, cmd.Name())
 			defer func() {
@@ -84,15 +86,18 @@ func NewWorkerCmd() *cobra.Command {
 			taskq.InitClient(ctx, cfg.Asynq)
 			// 初始化 worker 侧可复用的 store registry
 			storereg.Init(ctx)
+			// 集群 API 按空间解析集群 Token（必须在 store 初始化之后）
+			cluster.SetTokenResolver(wscluster.NewTokenProvider(storereg.G().DB).GetToken)
 
 			// 启动阶段主动初始化权限管理器，提前暴露 IAM client、角色存储等构造问题，避免延迟到异步任务首次鉴权时才失败
 			_ = perm.NewManager()
 
 			// 初始化 workload 插件（必须在 store 初始化之后）
 			workload.InitPlugin(
-				storereg.G().AppConfigFileStore,
-				storereg.G().AppConfigFileDefStore,
-				storereg.G().PolarisConfigStore,
+				appcfg.NewMountableFileProvider(
+					storereg.G().DB,
+				),
+				storereg.G().DB,
 			)
 
 			// 启动通用任务框架 server: 初始化任务依赖并挂载所有业务任务 handler
@@ -104,7 +109,6 @@ func NewWorkerCmd() *cobra.Command {
 			if err = taskSrv.Start(); err != nil {
 				log.Fatalf("failed to start taskq server: %v", err)
 			}
-
 			log.Info(ctx, "worker started, waiting for tasks...")
 
 			// 等待信号（SIGINT / SIGTERM）触发 ctx.Done()

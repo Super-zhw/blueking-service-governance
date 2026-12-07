@@ -85,7 +85,7 @@
                       <h2 class="text-[14px] font-bold flex items-center">
                         <span class="mr-[6px]">{{ $t('请选择一个组件') }}</span>
                         <i
-                          class="bkms-icon bkms-icon-refresh cursor-pointer text-[#3A84FF]"
+                          class="bkms-icon bkms-icon-refresh cursor-pointer bkms-text-brand"
                           @click="handleRefresh"
                         ></i>
                       </h2>
@@ -141,7 +141,7 @@
                       v-for="(item, index) in curComponentList"
                       :key="`${index}-${item?.name}`"
                       :active="item.name === curComponent?.name"
-                      :class="['mt-[16px]', { 'bg-[#F0F5FF] !border-[#3A84FF]': activeIndex === index }]"
+                      :class="['mt-[16px]', { 'bkms-bg-brand-soft !bkms-line-active': activeIndex === index }]"
                       :data="item"
                       :disabled="disabledFn?.(item)"
                       :disabled-text="$t('应用必须且只有一个部署类组件，无法新增部署组件。')"
@@ -150,7 +150,7 @@
                       @selected="com => handleSelected(index, com)"
                     />
                   </Tab>
-                  <Exception
+                  <BkmsException
                     v-show="curComponentList.length === 0"
                     :description="$t('暂无数据')"
                     scene="part"
@@ -167,7 +167,7 @@
                       direction="vertical"
                       type="solid"
                     />
-                    <span class="text-[#979BA5]">{{ curInstanceObj?.name || '--' }}</span>
+                    <span class="bkms-text-secondary">{{ curInstanceObj?.name || '--' }}</span>
                   </div>
                   <div class="mt-[24px] flex-1 overflow-auto">
                     <ToggleCard
@@ -225,7 +225,7 @@
                 </div>
               </template>
             </Popover>
-            <p class="mb-[8px] text-[14px]">{{ $t('组件') }}<i class="text-[#EA3636] pl-[6px]">*</i></p>
+            <p class="mb-[8px] text-[14px]">{{ $t('组件') }}<i class="text-bkms-danger-2 pl-[6px]">*</i></p>
             <Button
               v-if="!curComponent"
               theme="primary"
@@ -239,22 +239,21 @@
               {{ $t('添加组件实例') }}
             </Button>
             <template v-else>
-              <Input
-                class="box-content"
-                disabled
-                :model-value="curComponent?.displayName || curComponent?.name || '--'"
-              >
-                <template #suffix>
-                  <Button
-                    class="!min-w-[60px] rounded-[0_2px_2px_0] text-[12px]"
-                    :disabled="!!data"
-                    theme="primary"
-                    @click="handleReSelect"
-                  >
-                    {{ $t('重选') }}
-                  </Button>
-                </template>
-              </Input>
+              <div class="flex items-center gap-0">
+                <Input
+                  class="component-picker-input min-w-0 flex-1"
+                  disabled
+                  :model-value="curComponent?.displayName || curComponent?.name || '--'"
+                />
+                <Button
+                  class="component-picker-reselect -ms-px shrink-0 !min-w-[60px] text-[12px] !shadow-none"
+                  :disabled="!!data"
+                  theme="primary"
+                  @click="handleReSelect"
+                >
+                  {{ $t('重选') }}
+                </Button>
+              </div>
               <Radio.Group
                 v-if="moduleType === 'app'"
                 v-model="isUseInstance"
@@ -274,8 +273,8 @@
                     {{ $t('引用空间配置的实例') }}
                     <span
                       :class="[
-                        'text-[#979BA5] rounded-[8px] px-[8px] transition',
-                        isUseInstance ? 'bg-[#3A84FF] text-[#fff]' : 'bg-[#F0F1F5]',
+                        'bkms-text-secondary rounded-bkms-overlay px-[8px] transition',
+                        isUseInstance ? 'bg-bkms-brand-2 bkms-text-inverse' : 'bg-bkms-neutral-6',
                       ]"
                     >
                       {{ curInstanceList.length }}
@@ -462,7 +461,7 @@
                   </Table>
                   <p
                     v-if="isInstanceMissing && !instanceDetail.type"
-                    class="text-[#EA3636] is-error"
+                    class="text-bkms-danger-2 is-error"
                   >
                     {{ instanceTips }}
                   </p>
@@ -471,7 +470,7 @@
             </template>
           </template>
           <template v-if="currentStep === 2">
-            <div class="bg-[#F1F2F6] text-[313238] font-bold text-[14px] px-[16px] py-[6px]">
+            <div class="bkms-bg-page bkms-text-title font-bold text-[14px] px-[16px] py-[6px] rounded-bkms-card">
               {{ $t('试运行结果预览') }}
             </div>
             <PatchPreviewCard
@@ -495,6 +494,7 @@
       <template #aside>
         <ViewDefaultEnvVars
           ref="envVarRef"
+          :border="false"
           :custom-request-fn="handleGetVarEnv"
           :env-list="envList"
         />
@@ -513,7 +513,6 @@
             >{{ $t('试运行') }}</Button
           >
           <Button
-            class="ml-[8px]"
             :disabled="isTrialRunning"
             @click="handleCancel"
             >{{ $t('取消') }}</Button
@@ -532,7 +531,6 @@
             >{{ $t('提交') }}</Button
           >
           <Button
-            class="ml-[8px]"
             :disabled="btnLoading"
             @click="handleCancel"
             >{{ $t('取消') }}</Button
@@ -547,20 +545,7 @@
   import { computed, nextTick, onBeforeMount, reactive, ref, shallowRef, watch } from 'vue';
 
   import { Table, TableColumn } from '@blueking/table';
-  import {
-    Alert,
-    Button,
-    Divider,
-    Exception,
-    Form,
-    Input,
-    OverflowTitle,
-    Popover,
-    Radio,
-    Sideslider,
-    Tab,
-    Tag,
-  } from 'bkui-vue';
+  import { Alert, Button, Divider, Form, Input, OverflowTitle, Popover, Radio, Sideslider, Tab, Tag } from 'bkui-vue';
   import { Plus } from 'bkui-vue/lib/icon';
   import { cloneDeep } from 'lodash-es';
   import { useI18n } from 'vue-i18n';
@@ -619,6 +604,7 @@
   }
 
   type IProps = {
+    appEnvList?: EnvOutput[];
     btnLoading?: boolean; // 按钮加载状态
     data?: ComponentOutputObj & { scoped?: { envs: string[]; type: ScopedType } };
     disabledFn?: (item: ComponentDefOutputObj) => boolean;
@@ -684,7 +670,8 @@
 
   const { focusOnErrorField } = useFocusOnErrorField();
 
-  const { envList, getAppEnvList, handleGetEnvList } = useEnvManager();
+  const { envList: fetchedEnvList, getAppEnvList, handleGetEnvList } = useEnvManager();
+  const envList = computed(() => props.appEnvList ?? fetchedEnvList.value);
   const envTypes = ref([
     {
       label: t('开发环境'),
@@ -705,7 +692,7 @@
   ]);
 
   function getInstanceRowClass({ row }: { row: WorkspaceComponentOutputObj }) {
-    return row.name === curInstanceObj.value?.name ? 'bg-[#F0F5FF]' : '';
+    return row.name === curInstanceObj.value?.name ? 'bkms-bg-brand-soft' : '';
   }
 
   /**
@@ -744,6 +731,7 @@
    * @description: 重新选择
    */
   function handleReSelect() {
+    isCollaspeAside.value = true;
     isShow.value = true;
     isUseInstance.value = false;
     curInstanceObj.value = undefined;
@@ -753,6 +741,7 @@
    * @description: 添加组件
    */
   function handleShowPopover() {
+    isCollaspeAside.value = true;
     isShow.value = true;
     isUseInstance.value = false;
   }
@@ -978,7 +967,9 @@
     } as UnSupportCategoryParams).catch(() => []);
   }
 
-  const envNameMap = ref<Record<string, EnvOutput>>({});
+  const envNameMap = computed<Record<string, EnvOutput>>(() =>
+    Object.fromEntries(envList.value.flatMap(env => (env.name ? [[env.name, env]] : []))),
+  );
 
   function getDynamicInputValue(value: unknown): DynamicInputValue {
     if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
@@ -1097,6 +1088,7 @@
     instanceDetail.type = row.type;
     instanceDetail.version = row.version;
     instanceDetail.properties = getFormProperties(row.properties);
+    isCollaspeAside.value = true;
     isShow.value = true;
   }
 
@@ -1130,13 +1122,20 @@
       // 默认显示 popover
       if (val && !props.data) {
         setTimeout(() => {
-          isShow.value = true;
+          if (localValue.value && isCollaspeAside.value) {
+            isShow.value = true;
+          }
         }, 200);
       }
     },
   );
   watch(localValue, val => {
     emits('update:modelValue', val);
+  });
+  watch(isCollaspeAside, collapsed => {
+    if (!collapsed) {
+      isShow.value = false;
+    }
   });
   watch(isUseInstance, val => {
     if (!val) {
@@ -1160,24 +1159,17 @@
   onBeforeMount(async () => {
     await handleGetInstance();
     if (props.moduleType === 'app') {
-      await getAppEnvList(appDetailStore.appID);
+      if (!props.appEnvList) await getAppEnvList(appDetailStore.appID);
     } else {
       await handleGetEnvList();
     }
     await getComponentInstanceList();
-    const tempEnvNameMap: Record<string, EnvOutput> = {};
-    envList.value.forEach(item => {
-      if (item.name) {
-        tempEnvNameMap[item.name] = item;
-      }
-    });
-    envNameMap.value = tempEnvNameMap;
   });
 
   watch(
     () => appDetailStore.appID,
     appID => {
-      if (props.moduleType === 'app') {
+      if (props.moduleType === 'app' && !props.appEnvList) {
         getAppEnvList(appID);
       }
     },
@@ -1189,16 +1181,18 @@
     overflow: auto;
 
     .bk-tab-panel {
-      height: 0px !important;
+      height: 0 !important;
     }
 
     &::-webkit-scrollbar {
       width: 4px;
     }
   }
+
   :deep(.bk-sideslider-footer) {
-    margin-top: 0px;
+    margin-top: 0;
   }
+
   :deep(.bk-exception-part .bk-exception-img) {
     width: 320px;
     height: 160px;
@@ -1209,19 +1203,36 @@
     scrollbar-gutter: auto !important;
   }
 
+  /* Input 关掉了属性继承，圆角必须打进内部 .bk-input / .bk-button */
+  :deep(.component-picker-input.bk-input) {
+    border-radius: var(--bkms-radius-field);
+    border-start-end-radius: var(--bkms-radius-none);
+    border-end-end-radius: var(--bkms-radius-none);
+  }
+
+  :deep(.component-picker-reselect.bk-button) {
+    position: relative;
+    border-radius: var(--bkms-radius-control);
+    border-start-start-radius: var(--bkms-radius-none);
+    border-end-start-radius: var(--bkms-radius-none);
+  }
+
   :deep(.bk-form-item) {
     &.form-item-properties {
       .bk-form-label {
         display: flex;
+
         & > span {
           display: flex;
-          max-width: calc(100% - 18px);
-          align-items: center;
           gap: 4px;
+          align-items: center;
+          max-width: calc(100% - 18px);
         }
+
         .position-relative {
           min-width: 0;
         }
+
         &::after {
           position: unset !important;
         }

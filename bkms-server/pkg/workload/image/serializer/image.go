@@ -19,8 +19,18 @@
 package serializer
 
 import (
+	"slices"
+	"strings"
 	"time"
 
+	"github.com/samber/lo"
+
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/bkintegrations/bkci/pipelineparam"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/bkintegrations/bkci/pipelinevar"
+	imgbuild "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/image"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/revision"
+	bkmsenv "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env"
+	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
 	appmodeldeploy "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/appmodel"
 	helmdeploy "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/helm"
 	deploytypes "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/types"
@@ -112,8 +122,12 @@ type ImageEmptyOutput struct{}
 type DeployedEnvInfoOutputObj struct {
 	// 环境名称
 	EnvName string `json:"envName"`
-	// 环境类型（development/test/staging/production）
+	// 环境展示名称
+	EnvDisplayName string `json:"envDisplayName"`
+	// 环境类型（development/test/staging/production），特性环境为其继承的类型
 	EnvType string `json:"envType"`
+	// 环境类别（standard / feature）
+	EnvKind string `json:"envKind"`
 }
 
 // SnapshotStatusInfoOutputObj is the JSON representation of snapshot status.
@@ -167,23 +181,28 @@ type AppImageOutputObj struct {
 	PromotedBy string `json:"promotedBy"`
 	// 已部署环境列表
 	DeployedEnvs []*DeployedEnvInfoOutputObj `json:"deployedEnvs"`
+	// 源材料（构建所用代码），非平台构建或无法精确关联到构建记录时为 null
+	SourceMaterial *ImageSourceMaterialOutputObj `json:"sourceMaterial"`
 }
 
 // FromModel fills output fields from image snapshot and related model data.
+// source 为产出该镜像的构建记录，可为 nil
 func (o *AppImageOutputObj) FromModel(
 	snap snapshot.Image,
 	repository string,
 	promo *promotion.Image,
 	deployed []deploytypes.ImageTagEnvPair,
-	envTypeMap map[string]string,
+	envMap map[string]envmodel.Environment,
+	source *imgbuild.Record,
 ) *AppImageOutputObj {
 	*o = AppImageOutputObj{
-		Repository:   repository,
-		Tag:          snap.Tag,
-		Digest:       snap.Digest,
-		Size:         snap.Size,
-		BuiltAt:      snap.BuiltAt,
-		DeployedEnvs: deployedEnvOutputs(deployed, envTypeMap),
+		Repository:     repository,
+		Tag:            snap.Tag,
+		Digest:         snap.Digest,
+		Size:           snap.Size,
+		BuiltAt:        snap.BuiltAt,
+		DeployedEnvs:   deployedEnvOutputs(deployed, envMap),
+		SourceMaterial: NewImageSourceMaterial(source),
 	}
 	if promo != nil {
 		o.IsPromoted = true
@@ -193,6 +212,48 @@ func (o *AppImageOutputObj) FromModel(
 	return o
 }
 
+// ImageSourceMaterialOutputObj is the JSON representation of the code that built an image.
+type ImageSourceMaterialOutputObj struct {
+	// 代码来源类型（branch / tag / commit）
+	RevisionType string `json:"revisionType"`
+	// 代码修订：分支名、Tag 名或 CommitID，按构建时填写原样返回
+	Revision string `json:"revision"`
+	// 构建实际检出的完整 CommitID
+	CommitID string `json:"commitID"`
+	// 代码仓库地址
+	RepoURL string `json:"repoURL"`
+	// 代码仓库中该提交的页面地址，仓库地址不是 http(s) 时为空
+	CommitURL string `json:"commitURL"`
+}
+
+// NewImageSourceMaterial 由构建记录生成源材料；记录为空或缺少仓库地址、CommitID 时返回 nil
+func NewImageSourceMaterial(r *imgbuild.Record) *ImageSourceMaterialOutputObj {
+	if r == nil {
+		return nil
+	}
+	// 优先取流水线实际检出的仓库：自定义流水线不一定按平台传入的仓库拉代码
+	repoURL := lo.CoalesceOrEmpty(r.Extras[pipelinevar.GitRepoURL], r.Params[pipelineparam.RepoURL])
+	commitID := r.Extras[pipelinevar.GitRepoHeadCommitID]
+	if repoURL == "" || commitID == "" {
+		return nil
+	}
+	return &ImageSourceMaterialOutputObj{
+		RevisionType: string(revision.TypeFromCheckoutBy(r.Params[pipelineparam.RepoCheckoutBy])),
+		Revision:     r.Params[pipelineparam.RepoRevision],
+		CommitID:     commitID,
+		RepoURL:      repoURL,
+		CommitURL:    commitPageURL(repoURL, commitID),
+	}
+}
+
+// commitPageURL 按工蜂 / GitHub 共用的 {仓库}/commit/{sha} 规则拼提交页地址
+func commitPageURL(repoURL, commitID string) string {
+	if !strings.HasPrefix(repoURL, "http://") && !strings.HasPrefix(repoURL, "https://") {
+		return ""
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(repoURL, "/"), ".git") + "/commit/" + commitID
+}
+
 // PaginatedAppImagesOutputObjs is the paginated app images payload.
 type PaginatedAppImagesOutputObjs struct {
 	Count int64 `json:"count,string"`
@@ -200,7 +261,7 @@ type PaginatedAppImagesOutputObjs struct {
 	Results []*AppImageOutputObj `json:"results"`
 	// 快照状态信息
 	SnapshotStatus *SnapshotStatusInfoOutputObj `json:"snapshotStatus"`
-	// 当前工作空间中所有生产类型环境的名称列表
+	// 应用可用的所有生产类型环境的名称列表（含继承生产类型的特性环境）
 	ProductionEnvNames []string `json:"productionEnvNames"`
 }
 
@@ -443,19 +504,34 @@ type ListDeployableImageTagsOutput struct {
 	Data *PaginatedDeployableImageTagOutputObjs `json:"data"`
 }
 
+// ProductionEnvNames returns the sorted names of production type envs in the app env map,
+// including feature envs that inherit the production type.
+func ProductionEnvNames(envMap map[string]envmodel.Environment) []string {
+	results := make([]string, 0, len(envMap))
+	for envName, env := range envMap {
+		if bkmsenv.IsProductionType(bkmsenv.Type(env.Type)) {
+			results = append(results, envName)
+		}
+	}
+	slices.Sort(results)
+	return results
+}
+
 func deployedEnvOutputs(
 	pairs []deploytypes.ImageTagEnvPair,
-	envTypeMap map[string]string,
+	envMap map[string]envmodel.Environment,
 ) []*DeployedEnvInfoOutputObj {
 	results := make([]*DeployedEnvInfoOutputObj, 0, len(pairs))
 	for _, pair := range pairs {
-		envType, exists := envTypeMap[pair.EnvName]
+		env, exists := envMap[pair.EnvName]
 		if !exists {
 			continue
 		}
 		results = append(results, &DeployedEnvInfoOutputObj{
-			EnvName: pair.EnvName,
-			EnvType: envType,
+			EnvName:        pair.EnvName,
+			EnvDisplayName: env.DisplayName,
+			EnvType:        env.Type,
+			EnvKind:        string(env.GetKind()),
 		})
 	}
 	return results

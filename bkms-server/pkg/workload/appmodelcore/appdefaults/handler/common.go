@@ -3,16 +3,18 @@ package handler
 
 import (
 	"context"
-	"errors"
 
 	"github.com/gin-gonic/gin"
+	"github.com/pkg/errors"
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/audit"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/perm"
 	storereg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appdefaults"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appdefaults/serializer"
 )
@@ -25,6 +27,10 @@ type Handler struct {
 // New creates an application-default API handler.
 func New(registry *storereg.Registry) *Handler {
 	return &Handler{registry: registry}
+}
+
+func (h *Handler) rules() *appdefaults.RuleStore {
+	return store.Of(h.registry.DB, appdefaults.RuleMeta)
 }
 
 type listRulesOutput[T any] struct {
@@ -54,9 +60,9 @@ func listRules[Output any](
 		return
 	}
 
-	rules, err := h.registry.AppDefaultRuleStore.ListByConfigType(ctx, workspace.ID, configType)
+	rules, err := h.rules().List(ctx, appdefaults.ByConfigType(workspace.ID, configType))
 	if err != nil {
-		bkerrs.AbortWithErr(c, apiError(err, "list "+configType.String()+" application default rules"))
+		bkerrs.AbortWithErr(c, errors.Wrapf(err, "list %s application default rules", configType), ruleRules)
 		return
 	}
 	data := make([]*Output, 0, len(rules))
@@ -95,11 +101,11 @@ func createRule[Input, Output any](
 		Spec:        definition.Spec,
 	}
 	if err = appdefaults.ValidateRule(created); err != nil {
-		bkerrs.AbortWithErr(c, apiError(err, "create "+configType.String()+" application default rule"))
+		bkerrs.AbortWithErr(c, errors.Wrapf(err, "create %s application default rule", configType), ruleRules)
 		return
 	}
-	if err = h.registry.AppDefaultRuleStore.Create(ctx, created); err != nil {
-		bkerrs.AbortWithErr(c, apiError(err, "create "+configType.String()+" application default rule"))
+	if err = h.rules().Create(ctx, created); err != nil {
+		bkerrs.AbortWithErr(c, errors.Wrapf(err, "create %s application default rule", configType), ruleRules)
 		return
 	}
 	recordAudit(ctx, workspace.ID, audit.OperationTypeCreate, nil, created)
@@ -128,15 +134,17 @@ func updateRule[Input, Output any](
 	}
 	ruleID, err := bson.ObjectIDFromHex(uri.RuleID)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidArgument, "invalid rule ID"))
+		bkerrs.AbortWithErr(c, bkerrs.Wrap(
+			err, bkerrs.ErrCodeInvalidArgument, i18n.Msg("invalid application default rule ID"),
+		))
 		return
 	}
 
 	// Workspace and config type stay fixed by the route; updating another
 	// section with the same rule ID therefore resolves as not found.
-	before, err := h.registry.AppDefaultRuleStore.Get(ctx, workspace.ID, configType, ruleID)
+	before, err := h.rules().Get(ctx, appdefaults.ByID(workspace.ID, configType, ruleID))
 	if err != nil {
-		bkerrs.AbortWithErr(c, apiError(err, "update "+configType.String()+" application default rule"))
+		bkerrs.AbortWithErr(c, errors.Wrapf(err, "update %s application default rule", configType), ruleRules)
 		return
 	}
 	definition := toModel(*input)
@@ -144,11 +152,12 @@ func updateRule[Input, Output any](
 	updated.EnvTypes = definition.EnvTypes
 	updated.Spec = definition.Spec
 	if err = appdefaults.ValidateRule(&updated); err != nil {
-		bkerrs.AbortWithErr(c, apiError(err, "update "+configType.String()+" application default rule"))
+		bkerrs.AbortWithErr(c, errors.Wrapf(err, "update %s application default rule", configType), ruleRules)
 		return
 	}
-	if err = h.registry.AppDefaultRuleStore.Update(ctx, workspace.ID, configType, &updated); err != nil {
-		bkerrs.AbortWithErr(c, apiError(err, "update "+configType.String()+" application default rule"))
+	// Replace the complete document so removed configuration cannot survive as stale BSON.
+	if err = h.rules().Replace(ctx, &updated, appdefaults.ByID(workspace.ID, configType, ruleID)); err != nil {
+		bkerrs.AbortWithErr(c, errors.Wrapf(err, "update %s application default rule", configType), ruleRules)
 		return
 	}
 	recordAudit(ctx, workspace.ID, audit.OperationTypeUpdate, before, &updated)
@@ -174,30 +183,30 @@ func deleteRule(
 	}
 	ruleID, err := bson.ObjectIDFromHex(uri.RuleID)
 	if err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(err, bkerrs.ErrCodeInvalidArgument, "invalid rule ID"))
+		bkerrs.AbortWithErr(c, bkerrs.Wrap(
+			err, bkerrs.ErrCodeInvalidArgument, i18n.Msg("invalid application default rule ID"),
+		))
 		return
 	}
 
-	deleted, err := h.registry.AppDefaultRuleStore.Delete(ctx, workspace.ID, configType, ruleID)
+	deleted, err := h.rules().GetAndDelete(ctx, appdefaults.ByID(workspace.ID, configType, ruleID))
 	if err != nil {
-		bkerrs.AbortWithErr(c, apiError(err, "delete "+configType.String()+" application default rule"))
+		bkerrs.AbortWithErr(c, errors.Wrapf(err, "delete %s application default rule", configType), ruleRules)
 		return
 	}
 	recordAudit(ctx, workspace.ID, audit.OperationTypeDelete, deleted, nil)
 	ginutils.OK(c, serializer.EmptyOutput{})
 }
 
-func apiError(err error, operation string) error {
-	switch {
-	case errors.Is(err, appdefaults.ErrRuleNotFound):
-		return bkerrs.Wrap(err, bkerrs.ErrCodeNotFound, operation)
-	case errors.Is(err, appdefaults.ErrInvalidRule),
-		errors.Is(err, appdefaults.ErrRuleConflict):
-		return bkerrs.Wrap(err, bkerrs.ErrCodeInvalidRequest, operation)
-	default:
-		return bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, operation)
-	}
-}
+// ruleRules 把应用默认规则的业务错误映射为接口错误，其他错误由错误出口处理。
+var ruleRules = bkerrs.Rules(
+	bkerrs.WhenIs(appdefaults.ErrRuleNotFound, bkerrs.ErrCodeNotFound,
+		i18n.Msg("application default rule not found")),
+	bkerrs.WhenIs(appdefaults.ErrInvalidRule, bkerrs.ErrCodeInvalidRequest,
+		i18n.Msg("invalid application default rule")),
+	bkerrs.WhenIs(appdefaults.ErrRuleConflict, bkerrs.ErrCodeInvalidRequest,
+		i18n.Msg("application default rule already exists for this environment type")),
+)
 
 func recordAudit(
 	ctx context.Context,

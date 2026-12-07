@@ -19,6 +19,7 @@
 <template>
   <Dialog
     v-model:is-show="isShow"
+    :before-close="handleBeforeClose"
     :width="500"
     @closed="handleClose"
   >
@@ -29,10 +30,12 @@
           icon="bkms-icon-tishi"
           :width="42"
         />
-        <span class="text-[#313238] text-[20px] leading-[32px] text-center mt-[18px]"> {{ $t('确定删除环境') }}? </span>
+        <span class="bkms-text-title text-[20px] leading-[32px] text-center mt-[18px]">
+          {{ $t('确定删除环境') }}?
+        </span>
       </div>
     </template>
-    <div class="bg-[#F5F7FA] mb-[10px] py-[12px] px-[14px] text-[12px]">
+    <div class="bkms-bg-page rounded-bkms-card mb-[10px] py-[12px] px-[14px] text-[12px]">
       {{ $t('删除环境后，所有配置、环境变量和操作记录将永久删除') }}
     </div>
     <i18n-t
@@ -41,7 +44,7 @@
     >
       <span
         v-bk-tooltips="$t('点击复制')"
-        class="font-bold text-[#EA3636] cursor-pointer rounded-[2px] px-[4px] hover:bg-[#FFEBEB]"
+        class="font-bold text-bkms-danger-2 cursor-pointer rounded-bkms-overlay px-[4px] hover:bkms-bg-danger"
         @click="copyText(envName)"
       >
         {{ envName }}
@@ -58,13 +61,13 @@
         <span
           v-bk-tooltips="{
             content: $t('请输入环境名称'),
-            disabled: formData.confirmName === envName,
+            disabled: formData.confirmName === envName || loading,
           }"
         >
           <Button
             class="mr-[8px]"
-            :disabled="formData.confirmName !== envName"
-            :loading="confirmLoading"
+            :disabled="formData.confirmName !== envName || loading"
+            :loading="loading"
             theme="danger"
             @click="handleConfirm"
           >
@@ -72,7 +75,7 @@
           </Button>
         </span>
         <Button
-          :loading="confirmLoading"
+          :disabled="loading"
           @click="handleClose"
         >
           {{ $t('取消') }}
@@ -92,25 +95,36 @@
   const { t } = useI18n();
 
   const isShow = defineModel<boolean>('isShow');
-  const props = defineProps<{
-    envDisplayName: string;
-    envName: string;
-  }>();
+  const props = withDefaults(
+    defineProps<{
+      envDisplayName: string;
+      envName: string;
+      loading?: boolean;
+    }>(),
+    {
+      loading: false,
+    },
+  );
   const emit = defineEmits<{
     confirm: [];
   }>();
 
-  const confirmLoading = ref(false);
   const formData = ref({
     confirmName: '',
   });
+
+  // 删除进行中禁止关闭弹窗，避免请求结果无法反馈
+  function handleBeforeClose() {
+    return !props.loading;
+  }
 
   function handleClose() {
     isShow.value = false;
     formData.value.confirmName = '';
   }
 
-  async function handleConfirm() {
+  function handleConfirm() {
+    if (props.loading) return;
     if (formData.value.confirmName !== props.envName) {
       Message({
         message: t('环境名称不一致，请重新输入'),
@@ -118,12 +132,7 @@
       });
       return;
     }
-    confirmLoading.value = true;
-    try {
-      emit('confirm');
-    } finally {
-      confirmLoading.value = false;
-    }
+    emit('confirm');
   }
 </script>
 
@@ -134,12 +143,13 @@
         padding-top: 48px;
       }
     }
+
     .bk-modal-footer {
       .bk-dialog-footer {
-        border: none;
-        background-color: unset;
         padding-top: 0;
         padding-bottom: 24px;
+        background-color: unset;
+        border: none;
       }
     }
   }

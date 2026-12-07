@@ -35,8 +35,11 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/bkintegrations/bkci"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/config"
 	log "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/logging"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app/appcfg"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/clusteraddon"
+	wscluster "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace/cluster"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/database"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/kubernetes/cluster"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/perm"
 	polarisInfra "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/polaris"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/redis"
@@ -82,7 +85,6 @@ func NewWebServerCmd() *cobra.Command {
 					log.Errorf(ctx, "shutdown APM: %v", err)
 				}
 			}()
-
 			// 启动 Prometheus Metrics Server
 			// metrics.StartServer 内部会监听 ctx.Done() 自行触发优雅关闭，无需在此重复调用 StopServer
 			metrics.StartServer(ctx)
@@ -98,41 +100,43 @@ func NewWebServerCmd() *cobra.Command {
 			// 初始化所有 store 实例（必须在 database 初始化之后）
 			storereg.Init(ctx)
 			reg := storereg.G()
-			router := server.RegisterRouter(ctx, *cfg, cmd.Name())
+			// 集群 API 按空间解析集群 Token（必须在 store 初始化之后）
+			cluster.SetTokenResolver(wscluster.NewTokenProvider(reg.DB).GetToken)
+			router, err := server.RegisterRouter(ctx, *cfg, cmd.Name())
+			if err != nil {
+				return err
+			}
 			workload.InitPlugin(
-				reg.AppConfigFileStore,
-				reg.AppConfigFileDefStore,
-				reg.PolarisConfigStore,
+				appcfg.NewMountableFileProvider(
+					reg.DB,
+				),
+				reg.DB,
 			)
 
 			// 加载流水线模板
 			// FIXME 建议该 Reload 逻辑放在 migration 中完成
-			//
 			// 使用 Errorf + return 而不是 log.Fatalf → os.Exit，确保上方注册的 shutdownAPM defer 能够被执行，
 			// 从而把已缓冲的 span 完整刷到蓝鲸监控采集端
-			if err = bkci.ReloadPipelineTemplates(cmd.Context()); err != nil {
+			if err = bkci.ReloadPipelineTemplates(cmd.Context(), reg.DB); err != nil {
 				log.Errorf(ctx, "failed to reload pipeline templates: %v", err)
 				return err
 			}
 
 			// 加载内置集群 Addon 定义
-			//
 			// 与 ReloadPipelineTemplates 保持一致，避免绕过 shutdownAPM defer
-			if err = clusteraddon.ReloadBuiltinClusterAddons(cmd.Context()); err != nil {
+			if err = clusteraddon.ReloadBuiltinClusterAddons(cmd.Context(), reg.DB); err != nil {
 				log.Errorf(ctx, "failed to reload builtin cluster addons: %v", err)
 				return err
 			}
 
 			// 启动阶段主动初始化权限管理器，提前暴露 IAM client、角色存储等构造问题，避免延迟到请求首次鉴权时才失败。
 			_ = perm.NewManager()
-
 			return serveHTTP(ctx, cfg.HTTPServer, router)
 		},
 	}
 
 	// 配置文件路径
 	wsCmd.Flags().StringVar(&srvCfg, "srvCfg", "", "server config file")
-
 	return &wsCmd
 }
 

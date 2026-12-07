@@ -474,6 +474,80 @@ func (_c *MockClient_CreateAppComponent_Call) RunAndReturn(run func(ctx context.
 	return _c
 }
 
+// CreateAppConfigFile provides a mock function for the type MockClient
+func (_mock *MockClient) CreateAppConfigFile(ctx context.Context, appID string, opts client.CreateAppConfigFileOptions) (*client.AppConfigFile, error) {
+	ret := _mock.Called(ctx, appID, opts)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CreateAppConfigFile")
+	}
+
+	var r0 *client.AppConfigFile
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, client.CreateAppConfigFileOptions) (*client.AppConfigFile, error)); ok {
+		return returnFunc(ctx, appID, opts)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, client.CreateAppConfigFileOptions) *client.AppConfigFile); ok {
+		r0 = returnFunc(ctx, appID, opts)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*client.AppConfigFile)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, client.CreateAppConfigFileOptions) error); ok {
+		r1 = returnFunc(ctx, appID, opts)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockClient_CreateAppConfigFile_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CreateAppConfigFile'
+type MockClient_CreateAppConfigFile_Call struct {
+	*mock.Call
+}
+
+// CreateAppConfigFile is a helper method to define mock.On call
+//   - ctx context.Context
+//   - appID string
+//   - opts client.CreateAppConfigFileOptions
+func (_e *MockClient_Expecter) CreateAppConfigFile(ctx any, appID any, opts any) *MockClient_CreateAppConfigFile_Call {
+	return &MockClient_CreateAppConfigFile_Call{Call: _e.mock.On("CreateAppConfigFile", ctx, appID, opts)}
+}
+
+func (_c *MockClient_CreateAppConfigFile_Call) Run(run func(ctx context.Context, appID string, opts client.CreateAppConfigFileOptions)) *MockClient_CreateAppConfigFile_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 client.CreateAppConfigFileOptions
+		if args[2] != nil {
+			arg2 = args[2].(client.CreateAppConfigFileOptions)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_CreateAppConfigFile_Call) Return(appConfigFile *client.AppConfigFile, err error) *MockClient_CreateAppConfigFile_Call {
+	_c.Call.Return(appConfigFile, err)
+	return _c
+}
+
+func (_c *MockClient_CreateAppConfigFile_Call) RunAndReturn(run func(ctx context.Context, appID string, opts client.CreateAppConfigFileOptions) (*client.AppConfigFile, error)) *MockClient_CreateAppConfigFile_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // CreateAppDashboard provides a mock function for the type MockClient
 func (_mock *MockClient) CreateAppDashboard(ctx context.Context, appID string, uid string) error {
 	ret := _mock.Called(ctx, appID, uid)
@@ -752,38 +826,48 @@ func (_c *MockClient_CreateAppPolarisConfig_Call) RunAndReturn(run func(ctx cont
 	return _c
 }
 
-// CreateAppTafDeploy provides a mock function for the type MockClient
-func (_mock *MockClient) CreateAppTafDeploy(ctx context.Context, appID string, envName string, opts client.AppModelDeployOptions) error {
-	ret := _mock.Called(ctx, appID, envName, opts)
+// CreateBKMSApp provides a mock function for the type MockClient
+func (_mock *MockClient) CreateBKMSApp(ctx context.Context, workspaceID string, body any) (*client.AppMinimal, error) {
+	ret := _mock.Called(ctx, workspaceID, body)
 
 	if len(ret) == 0 {
-		panic("no return value specified for CreateAppTafDeploy")
+		panic("no return value specified for CreateBKMSApp")
 	}
 
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, client.AppModelDeployOptions) error); ok {
-		r0 = returnFunc(ctx, appID, envName, opts)
-	} else {
-		r0 = ret.Error(0)
+	var r0 *client.AppMinimal
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, any) (*client.AppMinimal, error)); ok {
+		return returnFunc(ctx, workspaceID, body)
 	}
-	return r0
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, any) *client.AppMinimal); ok {
+		r0 = returnFunc(ctx, workspaceID, body)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*client.AppMinimal)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, any) error); ok {
+		r1 = returnFunc(ctx, workspaceID, body)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
 }
 
-// MockClient_CreateAppTafDeploy_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CreateAppTafDeploy'
-type MockClient_CreateAppTafDeploy_Call struct {
+// MockClient_CreateBKMSApp_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CreateBKMSApp'
+type MockClient_CreateBKMSApp_Call struct {
 	*mock.Call
 }
 
-// CreateAppTafDeploy is a helper method to define mock.On call
+// CreateBKMSApp is a helper method to define mock.On call
 //   - ctx context.Context
-//   - appID string
-//   - envName string
-//   - opts client.AppModelDeployOptions
-func (_e *MockClient_Expecter) CreateAppTafDeploy(ctx any, appID any, envName any, opts any) *MockClient_CreateAppTafDeploy_Call {
-	return &MockClient_CreateAppTafDeploy_Call{Call: _e.mock.On("CreateAppTafDeploy", ctx, appID, envName, opts)}
+//   - workspaceID string
+//   - body any
+func (_e *MockClient_Expecter) CreateBKMSApp(ctx any, workspaceID any, body any) *MockClient_CreateBKMSApp_Call {
+	return &MockClient_CreateBKMSApp_Call{Call: _e.mock.On("CreateBKMSApp", ctx, workspaceID, body)}
 }
 
-func (_c *MockClient_CreateAppTafDeploy_Call) Run(run func(ctx context.Context, appID string, envName string, opts client.AppModelDeployOptions)) *MockClient_CreateAppTafDeploy_Call {
+func (_c *MockClient_CreateBKMSApp_Call) Run(run func(ctx context.Context, workspaceID string, body any)) *MockClient_CreateBKMSApp_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -793,40 +877,35 @@ func (_c *MockClient_CreateAppTafDeploy_Call) Run(run func(ctx context.Context, 
 		if args[1] != nil {
 			arg1 = args[1].(string)
 		}
-		var arg2 string
+		var arg2 any
 		if args[2] != nil {
-			arg2 = args[2].(string)
-		}
-		var arg3 client.AppModelDeployOptions
-		if args[3] != nil {
-			arg3 = args[3].(client.AppModelDeployOptions)
+			arg2 = args[2].(any)
 		}
 		run(
 			arg0,
 			arg1,
 			arg2,
-			arg3,
 		)
 	})
 	return _c
 }
 
-func (_c *MockClient_CreateAppTafDeploy_Call) Return(err error) *MockClient_CreateAppTafDeploy_Call {
-	_c.Call.Return(err)
+func (_c *MockClient_CreateBKMSApp_Call) Return(appMinimal *client.AppMinimal, err error) *MockClient_CreateBKMSApp_Call {
+	_c.Call.Return(appMinimal, err)
 	return _c
 }
 
-func (_c *MockClient_CreateAppTafDeploy_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, opts client.AppModelDeployOptions) error) *MockClient_CreateAppTafDeploy_Call {
+func (_c *MockClient_CreateBKMSApp_Call) RunAndReturn(run func(ctx context.Context, workspaceID string, body any) (*client.AppMinimal, error)) *MockClient_CreateBKMSApp_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
-// CreateAppTrpcDeploy provides a mock function for the type MockClient
-func (_mock *MockClient) CreateAppTrpcDeploy(ctx context.Context, appID string, envName string, opts client.AppModelDeployOptions) error {
+// CreateBKMSAppDeploy provides a mock function for the type MockClient
+func (_mock *MockClient) CreateBKMSAppDeploy(ctx context.Context, appID string, envName string, opts client.AppModelDeployOptions) error {
 	ret := _mock.Called(ctx, appID, envName, opts)
 
 	if len(ret) == 0 {
-		panic("no return value specified for CreateAppTrpcDeploy")
+		panic("no return value specified for CreateBKMSAppDeploy")
 	}
 
 	var r0 error
@@ -838,21 +917,21 @@ func (_mock *MockClient) CreateAppTrpcDeploy(ctx context.Context, appID string, 
 	return r0
 }
 
-// MockClient_CreateAppTrpcDeploy_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CreateAppTrpcDeploy'
-type MockClient_CreateAppTrpcDeploy_Call struct {
+// MockClient_CreateBKMSAppDeploy_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CreateBKMSAppDeploy'
+type MockClient_CreateBKMSAppDeploy_Call struct {
 	*mock.Call
 }
 
-// CreateAppTrpcDeploy is a helper method to define mock.On call
+// CreateBKMSAppDeploy is a helper method to define mock.On call
 //   - ctx context.Context
 //   - appID string
 //   - envName string
 //   - opts client.AppModelDeployOptions
-func (_e *MockClient_Expecter) CreateAppTrpcDeploy(ctx any, appID any, envName any, opts any) *MockClient_CreateAppTrpcDeploy_Call {
-	return &MockClient_CreateAppTrpcDeploy_Call{Call: _e.mock.On("CreateAppTrpcDeploy", ctx, appID, envName, opts)}
+func (_e *MockClient_Expecter) CreateBKMSAppDeploy(ctx any, appID any, envName any, opts any) *MockClient_CreateBKMSAppDeploy_Call {
+	return &MockClient_CreateBKMSAppDeploy_Call{Call: _e.mock.On("CreateBKMSAppDeploy", ctx, appID, envName, opts)}
 }
 
-func (_c *MockClient_CreateAppTrpcDeploy_Call) Run(run func(ctx context.Context, appID string, envName string, opts client.AppModelDeployOptions)) *MockClient_CreateAppTrpcDeploy_Call {
+func (_c *MockClient_CreateBKMSAppDeploy_Call) Run(run func(ctx context.Context, appID string, envName string, opts client.AppModelDeployOptions)) *MockClient_CreateBKMSAppDeploy_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -880,12 +959,12 @@ func (_c *MockClient_CreateAppTrpcDeploy_Call) Run(run func(ctx context.Context,
 	return _c
 }
 
-func (_c *MockClient_CreateAppTrpcDeploy_Call) Return(err error) *MockClient_CreateAppTrpcDeploy_Call {
+func (_c *MockClient_CreateBKMSAppDeploy_Call) Return(err error) *MockClient_CreateBKMSAppDeploy_Call {
 	_c.Call.Return(err)
 	return _c
 }
 
-func (_c *MockClient_CreateAppTrpcDeploy_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, opts client.AppModelDeployOptions) error) *MockClient_CreateAppTrpcDeploy_Call {
+func (_c *MockClient_CreateBKMSAppDeploy_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, opts client.AppModelDeployOptions) error) *MockClient_CreateBKMSAppDeploy_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -1551,6 +1630,69 @@ func (_c *MockClient_DeleteAppSpecEnvSection_Call) RunAndReturn(run func(ctx con
 	return _c
 }
 
+// DeleteBKMSAppDeploy provides a mock function for the type MockClient
+func (_mock *MockClient) DeleteBKMSAppDeploy(ctx context.Context, appID string, envName string) error {
+	ret := _mock.Called(ctx, appID, envName)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DeleteBKMSAppDeploy")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) error); ok {
+		r0 = returnFunc(ctx, appID, envName)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockClient_DeleteBKMSAppDeploy_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DeleteBKMSAppDeploy'
+type MockClient_DeleteBKMSAppDeploy_Call struct {
+	*mock.Call
+}
+
+// DeleteBKMSAppDeploy is a helper method to define mock.On call
+//   - ctx context.Context
+//   - appID string
+//   - envName string
+func (_e *MockClient_Expecter) DeleteBKMSAppDeploy(ctx any, appID any, envName any) *MockClient_DeleteBKMSAppDeploy_Call {
+	return &MockClient_DeleteBKMSAppDeploy_Call{Call: _e.mock.On("DeleteBKMSAppDeploy", ctx, appID, envName)}
+}
+
+func (_c *MockClient_DeleteBKMSAppDeploy_Call) Run(run func(ctx context.Context, appID string, envName string)) *MockClient_DeleteBKMSAppDeploy_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_DeleteBKMSAppDeploy_Call) Return(err error) *MockClient_DeleteBKMSAppDeploy_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockClient_DeleteBKMSAppDeploy_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string) error) *MockClient_DeleteBKMSAppDeploy_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // DeleteEnv provides a mock function for the type MockClient
 func (_mock *MockClient) DeleteEnv(ctx context.Context, envID string) error {
 	ret := _mock.Called(ctx, envID)
@@ -1740,132 +1882,6 @@ func (_c *MockClient_DeleteScopedEnvVar_Call) RunAndReturn(run func(ctx context.
 	return _c
 }
 
-// DeleteTafDeploy provides a mock function for the type MockClient
-func (_mock *MockClient) DeleteTafDeploy(ctx context.Context, appID string, envName string) error {
-	ret := _mock.Called(ctx, appID, envName)
-
-	if len(ret) == 0 {
-		panic("no return value specified for DeleteTafDeploy")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) error); ok {
-		r0 = returnFunc(ctx, appID, envName)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockClient_DeleteTafDeploy_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DeleteTafDeploy'
-type MockClient_DeleteTafDeploy_Call struct {
-	*mock.Call
-}
-
-// DeleteTafDeploy is a helper method to define mock.On call
-//   - ctx context.Context
-//   - appID string
-//   - envName string
-func (_e *MockClient_Expecter) DeleteTafDeploy(ctx any, appID any, envName any) *MockClient_DeleteTafDeploy_Call {
-	return &MockClient_DeleteTafDeploy_Call{Call: _e.mock.On("DeleteTafDeploy", ctx, appID, envName)}
-}
-
-func (_c *MockClient_DeleteTafDeploy_Call) Run(run func(ctx context.Context, appID string, envName string)) *MockClient_DeleteTafDeploy_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		var arg2 string
-		if args[2] != nil {
-			arg2 = args[2].(string)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-		)
-	})
-	return _c
-}
-
-func (_c *MockClient_DeleteTafDeploy_Call) Return(err error) *MockClient_DeleteTafDeploy_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockClient_DeleteTafDeploy_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string) error) *MockClient_DeleteTafDeploy_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// DeleteTrpcDeploy provides a mock function for the type MockClient
-func (_mock *MockClient) DeleteTrpcDeploy(ctx context.Context, appID string, envName string) error {
-	ret := _mock.Called(ctx, appID, envName)
-
-	if len(ret) == 0 {
-		panic("no return value specified for DeleteTrpcDeploy")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) error); ok {
-		r0 = returnFunc(ctx, appID, envName)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockClient_DeleteTrpcDeploy_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DeleteTrpcDeploy'
-type MockClient_DeleteTrpcDeploy_Call struct {
-	*mock.Call
-}
-
-// DeleteTrpcDeploy is a helper method to define mock.On call
-//   - ctx context.Context
-//   - appID string
-//   - envName string
-func (_e *MockClient_Expecter) DeleteTrpcDeploy(ctx any, appID any, envName any) *MockClient_DeleteTrpcDeploy_Call {
-	return &MockClient_DeleteTrpcDeploy_Call{Call: _e.mock.On("DeleteTrpcDeploy", ctx, appID, envName)}
-}
-
-func (_c *MockClient_DeleteTrpcDeploy_Call) Run(run func(ctx context.Context, appID string, envName string)) *MockClient_DeleteTrpcDeploy_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		var arg2 string
-		if args[2] != nil {
-			arg2 = args[2].(string)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-		)
-	})
-	return _c
-}
-
-func (_c *MockClient_DeleteTrpcDeploy_Call) Return(err error) *MockClient_DeleteTrpcDeploy_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockClient_DeleteTrpcDeploy_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string) error) *MockClient_DeleteTrpcDeploy_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // DevModePublishPreflight provides a mock function for the type MockClient
 func (_mock *MockClient) DevModePublishPreflight(ctx context.Context, appID string, envName string, instanceIDs []string, publishAll bool) (*client.DevModePreflightData, error) {
 	ret := _mock.Called(ctx, appID, envName, instanceIDs, publishAll)
@@ -1948,155 +1964,6 @@ func (_c *MockClient_DevModePublishPreflight_Call) Return(devModePreflightData *
 }
 
 func (_c *MockClient_DevModePublishPreflight_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, instanceIDs []string, publishAll bool) (*client.DevModePreflightData, error)) *MockClient_DevModePublishPreflight_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ReportDevModePublish provides a mock function for the type MockClient
-func (_mock *MockClient) ReportDevModePublish(ctx context.Context, appID string, envName string, opts client.DevModePublishReportOptions) error {
-	ret := _mock.Called(ctx, appID, envName, opts)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ReportDevModePublish")
-	}
-
-	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, client.DevModePublishReportOptions) error); ok {
-		r0 = returnFunc(ctx, appID, envName, opts)
-	} else {
-		r0 = ret.Error(0)
-	}
-	return r0
-}
-
-// MockClient_ReportDevModePublish_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ReportDevModePublish'
-type MockClient_ReportDevModePublish_Call struct {
-	*mock.Call
-}
-
-// ReportDevModePublish is a helper method to define mock.On call
-//   - ctx context.Context
-//   - appID string
-//   - envName string
-//   - opts client.DevModePublishReportOptions
-func (_e *MockClient_Expecter) ReportDevModePublish(ctx any, appID any, envName any, opts any) *MockClient_ReportDevModePublish_Call {
-	return &MockClient_ReportDevModePublish_Call{Call: _e.mock.On("ReportDevModePublish", ctx, appID, envName, opts)}
-}
-
-func (_c *MockClient_ReportDevModePublish_Call) Run(run func(ctx context.Context, appID string, envName string, opts client.DevModePublishReportOptions)) *MockClient_ReportDevModePublish_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		var arg2 string
-		if args[2] != nil {
-			arg2 = args[2].(string)
-		}
-		var arg3 client.DevModePublishReportOptions
-		if args[3] != nil {
-			arg3 = args[3].(client.DevModePublishReportOptions)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-			arg3,
-		)
-	})
-	return _c
-}
-
-func (_c *MockClient_ReportDevModePublish_Call) Return(err error) *MockClient_ReportDevModePublish_Call {
-	_c.Call.Return(err)
-	return _c
-}
-
-func (_c *MockClient_ReportDevModePublish_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, opts client.DevModePublishReportOptions) error) *MockClient_ReportDevModePublish_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ListDevModePublishRecords provides a mock function for the type MockClient
-func (_mock *MockClient) ListDevModePublishRecords(ctx context.Context, appID string, envName string, keyword string) ([]client.DevModePublishRecord, error) {
-	ret := _mock.Called(ctx, appID, envName, keyword)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ListDevModePublishRecords")
-	}
-
-	var r0 []client.DevModePublishRecord
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string) ([]client.DevModePublishRecord, error)); ok {
-		return returnFunc(ctx, appID, envName, keyword)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string) []client.DevModePublishRecord); ok {
-		r0 = returnFunc(ctx, appID, envName, keyword)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]client.DevModePublishRecord)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string, string) error); ok {
-		r1 = returnFunc(ctx, appID, envName, keyword)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockClient_ListDevModePublishRecords_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListDevModePublishRecords'
-type MockClient_ListDevModePublishRecords_Call struct {
-	*mock.Call
-}
-
-// ListDevModePublishRecords is a helper method to define mock.On call
-//   - ctx context.Context
-//   - appID string
-//   - envName string
-//   - keyword string
-func (_e *MockClient_Expecter) ListDevModePublishRecords(ctx any, appID any, envName any, keyword any) *MockClient_ListDevModePublishRecords_Call {
-	return &MockClient_ListDevModePublishRecords_Call{Call: _e.mock.On("ListDevModePublishRecords", ctx, appID, envName, keyword)}
-}
-
-func (_c *MockClient_ListDevModePublishRecords_Call) Run(run func(ctx context.Context, appID string, envName string, keyword string)) *MockClient_ListDevModePublishRecords_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		var arg2 string
-		if args[2] != nil {
-			arg2 = args[2].(string)
-		}
-		var arg3 string
-		if args[3] != nil {
-			arg3 = args[3].(string)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-			arg3,
-		)
-	})
-	return _c
-}
-
-func (_c *MockClient_ListDevModePublishRecords_Call) Return(devModePublishRecords []client.DevModePublishRecord, err error) *MockClient_ListDevModePublishRecords_Call {
-	_c.Call.Return(devModePublishRecords, err)
-	return _c
-}
-
-func (_c *MockClient_ListDevModePublishRecords_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, keyword string) ([]client.DevModePublishRecord, error)) *MockClient_ListDevModePublishRecords_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -3157,6 +3024,148 @@ func (_c *MockClient_GetEnv_Call) Return(env *client.Env, err error) *MockClient
 }
 
 func (_c *MockClient_GetEnv_Call) RunAndReturn(run func(ctx context.Context, envID string) (*client.Env, error)) *MockClient_GetEnv_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// GetEnvByName provides a mock function for the type MockClient
+func (_mock *MockClient) GetEnvByName(ctx context.Context, workspaceID string, envName string) (*client.Env, error) {
+	ret := _mock.Called(ctx, workspaceID, envName)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetEnvByName")
+	}
+
+	var r0 *client.Env
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) (*client.Env, error)); ok {
+		return returnFunc(ctx, workspaceID, envName)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) *client.Env); ok {
+		r0 = returnFunc(ctx, workspaceID, envName)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*client.Env)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string) error); ok {
+		r1 = returnFunc(ctx, workspaceID, envName)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockClient_GetEnvByName_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetEnvByName'
+type MockClient_GetEnvByName_Call struct {
+	*mock.Call
+}
+
+// GetEnvByName is a helper method to define mock.On call
+//   - ctx context.Context
+//   - workspaceID string
+//   - envName string
+func (_e *MockClient_Expecter) GetEnvByName(ctx any, workspaceID any, envName any) *MockClient_GetEnvByName_Call {
+	return &MockClient_GetEnvByName_Call{Call: _e.mock.On("GetEnvByName", ctx, workspaceID, envName)}
+}
+
+func (_c *MockClient_GetEnvByName_Call) Run(run func(ctx context.Context, workspaceID string, envName string)) *MockClient_GetEnvByName_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_GetEnvByName_Call) Return(env *client.Env, err error) *MockClient_GetEnvByName_Call {
+	_c.Call.Return(env, err)
+	return _c
+}
+
+func (_c *MockClient_GetEnvByName_Call) RunAndReturn(run func(ctx context.Context, workspaceID string, envName string) (*client.Env, error)) *MockClient_GetEnvByName_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// GetRainbowTConf provides a mock function for the type MockClient
+func (_mock *MockClient) GetRainbowTConf(ctx context.Context, appID string) (*client.RainbowTConfOutput, error) {
+	ret := _mock.Called(ctx, appID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetRainbowTConf")
+	}
+
+	var r0 *client.RainbowTConfOutput
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (*client.RainbowTConfOutput, error)); ok {
+		return returnFunc(ctx, appID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) *client.RainbowTConfOutput); ok {
+		r0 = returnFunc(ctx, appID)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*client.RainbowTConfOutput)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = returnFunc(ctx, appID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockClient_GetRainbowTConf_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetRainbowTConf'
+type MockClient_GetRainbowTConf_Call struct {
+	*mock.Call
+}
+
+// GetRainbowTConf is a helper method to define mock.On call
+//   - ctx context.Context
+//   - appID string
+func (_e *MockClient_Expecter) GetRainbowTConf(ctx any, appID any) *MockClient_GetRainbowTConf_Call {
+	return &MockClient_GetRainbowTConf_Call{Call: _e.mock.On("GetRainbowTConf", ctx, appID)}
+}
+
+func (_c *MockClient_GetRainbowTConf_Call) Run(run func(ctx context.Context, appID string)) *MockClient_GetRainbowTConf_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_GetRainbowTConf_Call) Return(rainbowTConfOutput *client.RainbowTConfOutput, err error) *MockClient_GetRainbowTConf_Call {
+	_c.Call.Return(rainbowTConfOutput, err)
+	return _c
+}
+
+func (_c *MockClient_GetRainbowTConf_Call) RunAndReturn(run func(ctx context.Context, appID string) (*client.RainbowTConfOutput, error)) *MockClient_GetRainbowTConf_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -4248,6 +4257,92 @@ func (_c *MockClient_ListApps_Call) RunAndReturn(run func(ctx context.Context, w
 	return _c
 }
 
+// ListBKMSAppDeployRecords provides a mock function for the type MockClient
+func (_mock *MockClient) ListBKMSAppDeployRecords(ctx context.Context, appID string, envName string, keyword string, trafficLaneName string) ([]client.AppModelDeployRecord, error) {
+	ret := _mock.Called(ctx, appID, envName, keyword, trafficLaneName)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListBKMSAppDeployRecords")
+	}
+
+	var r0 []client.AppModelDeployRecord
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string, string) ([]client.AppModelDeployRecord, error)); ok {
+		return returnFunc(ctx, appID, envName, keyword, trafficLaneName)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string, string) []client.AppModelDeployRecord); ok {
+		r0 = returnFunc(ctx, appID, envName, keyword, trafficLaneName)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]client.AppModelDeployRecord)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string, string, string) error); ok {
+		r1 = returnFunc(ctx, appID, envName, keyword, trafficLaneName)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockClient_ListBKMSAppDeployRecords_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListBKMSAppDeployRecords'
+type MockClient_ListBKMSAppDeployRecords_Call struct {
+	*mock.Call
+}
+
+// ListBKMSAppDeployRecords is a helper method to define mock.On call
+//   - ctx context.Context
+//   - appID string
+//   - envName string
+//   - keyword string
+//   - trafficLaneName string
+func (_e *MockClient_Expecter) ListBKMSAppDeployRecords(ctx any, appID any, envName any, keyword any, trafficLaneName any) *MockClient_ListBKMSAppDeployRecords_Call {
+	return &MockClient_ListBKMSAppDeployRecords_Call{Call: _e.mock.On("ListBKMSAppDeployRecords", ctx, appID, envName, keyword, trafficLaneName)}
+}
+
+func (_c *MockClient_ListBKMSAppDeployRecords_Call) Run(run func(ctx context.Context, appID string, envName string, keyword string, trafficLaneName string)) *MockClient_ListBKMSAppDeployRecords_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
+		var arg4 string
+		if args[4] != nil {
+			arg4 = args[4].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+			arg4,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_ListBKMSAppDeployRecords_Call) Return(appModelDeployRecords []client.AppModelDeployRecord, err error) *MockClient_ListBKMSAppDeployRecords_Call {
+	_c.Call.Return(appModelDeployRecords, err)
+	return _c
+}
+
+func (_c *MockClient_ListBKMSAppDeployRecords_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, keyword string, trafficLaneName string) ([]client.AppModelDeployRecord, error)) *MockClient_ListBKMSAppDeployRecords_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListBuildRecords provides a mock function for the type MockClient
 func (_mock *MockClient) ListBuildRecords(ctx context.Context, appID string, keyword string) ([]client.BuildRecord, error) {
 	ret := _mock.Called(ctx, appID, keyword)
@@ -4386,6 +4481,86 @@ func (_c *MockClient_ListDashboardDirectoryTree_Call) Return(dashboardDirectoryI
 }
 
 func (_c *MockClient_ListDashboardDirectoryTree_Call) RunAndReturn(run func(ctx context.Context, workspaceID string) ([]client.DashboardDirectoryItem, error)) *MockClient_ListDashboardDirectoryTree_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ListDevModePublishRecords provides a mock function for the type MockClient
+func (_mock *MockClient) ListDevModePublishRecords(ctx context.Context, appID string, query client.DevModePublishRecordsQuery) ([]client.DevModePublishRecord, int64, error) {
+	ret := _mock.Called(ctx, appID, query)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListDevModePublishRecords")
+	}
+
+	var r0 []client.DevModePublishRecord
+	var r1 int64
+	var r2 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, client.DevModePublishRecordsQuery) ([]client.DevModePublishRecord, int64, error)); ok {
+		return returnFunc(ctx, appID, query)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, client.DevModePublishRecordsQuery) []client.DevModePublishRecord); ok {
+		r0 = returnFunc(ctx, appID, query)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]client.DevModePublishRecord)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, client.DevModePublishRecordsQuery) int64); ok {
+		r1 = returnFunc(ctx, appID, query)
+	} else {
+		r1 = ret.Get(1).(int64)
+	}
+	if returnFunc, ok := ret.Get(2).(func(context.Context, string, client.DevModePublishRecordsQuery) error); ok {
+		r2 = returnFunc(ctx, appID, query)
+	} else {
+		r2 = ret.Error(2)
+	}
+	return r0, r1, r2
+}
+
+// MockClient_ListDevModePublishRecords_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListDevModePublishRecords'
+type MockClient_ListDevModePublishRecords_Call struct {
+	*mock.Call
+}
+
+// ListDevModePublishRecords is a helper method to define mock.On call
+//   - ctx context.Context
+//   - appID string
+//   - query client.DevModePublishRecordsQuery
+func (_e *MockClient_Expecter) ListDevModePublishRecords(ctx any, appID any, query any) *MockClient_ListDevModePublishRecords_Call {
+	return &MockClient_ListDevModePublishRecords_Call{Call: _e.mock.On("ListDevModePublishRecords", ctx, appID, query)}
+}
+
+func (_c *MockClient_ListDevModePublishRecords_Call) Run(run func(ctx context.Context, appID string, query client.DevModePublishRecordsQuery)) *MockClient_ListDevModePublishRecords_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 client.DevModePublishRecordsQuery
+		if args[2] != nil {
+			arg2 = args[2].(client.DevModePublishRecordsQuery)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_ListDevModePublishRecords_Call) Return(devModePublishRecords []client.DevModePublishRecord, n int64, err error) *MockClient_ListDevModePublishRecords_Call {
+	_c.Call.Return(devModePublishRecords, n, err)
+	return _c
+}
+
+func (_c *MockClient_ListDevModePublishRecords_Call) RunAndReturn(run func(ctx context.Context, appID string, query client.DevModePublishRecordsQuery) ([]client.DevModePublishRecord, int64, error)) *MockClient_ListDevModePublishRecords_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -4680,92 +4855,6 @@ func (_c *MockClient_ListPublicEnvVars_Call) RunAndReturn(run func(ctx context.C
 	return _c
 }
 
-// ListTafDeployRecords provides a mock function for the type MockClient
-func (_mock *MockClient) ListTafDeployRecords(ctx context.Context, appID string, envName string, keyword string, trafficLaneName string) ([]client.AppModelDeployRecord, error) {
-	ret := _mock.Called(ctx, appID, envName, keyword, trafficLaneName)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ListTafDeployRecords")
-	}
-
-	var r0 []client.AppModelDeployRecord
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string, string) ([]client.AppModelDeployRecord, error)); ok {
-		return returnFunc(ctx, appID, envName, keyword, trafficLaneName)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string, string) []client.AppModelDeployRecord); ok {
-		r0 = returnFunc(ctx, appID, envName, keyword, trafficLaneName)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]client.AppModelDeployRecord)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string, string, string) error); ok {
-		r1 = returnFunc(ctx, appID, envName, keyword, trafficLaneName)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockClient_ListTafDeployRecords_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListTafDeployRecords'
-type MockClient_ListTafDeployRecords_Call struct {
-	*mock.Call
-}
-
-// ListTafDeployRecords is a helper method to define mock.On call
-//   - ctx context.Context
-//   - appID string
-//   - envName string
-//   - keyword string
-//   - trafficLaneName string
-func (_e *MockClient_Expecter) ListTafDeployRecords(ctx any, appID any, envName any, keyword any, trafficLaneName any) *MockClient_ListTafDeployRecords_Call {
-	return &MockClient_ListTafDeployRecords_Call{Call: _e.mock.On("ListTafDeployRecords", ctx, appID, envName, keyword, trafficLaneName)}
-}
-
-func (_c *MockClient_ListTafDeployRecords_Call) Run(run func(ctx context.Context, appID string, envName string, keyword string, trafficLaneName string)) *MockClient_ListTafDeployRecords_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		var arg2 string
-		if args[2] != nil {
-			arg2 = args[2].(string)
-		}
-		var arg3 string
-		if args[3] != nil {
-			arg3 = args[3].(string)
-		}
-		var arg4 string
-		if args[4] != nil {
-			arg4 = args[4].(string)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-			arg3,
-			arg4,
-		)
-	})
-	return _c
-}
-
-func (_c *MockClient_ListTafDeployRecords_Call) Return(appModelDeployRecords []client.AppModelDeployRecord, err error) *MockClient_ListTafDeployRecords_Call {
-	_c.Call.Return(appModelDeployRecords, err)
-	return _c
-}
-
-func (_c *MockClient_ListTafDeployRecords_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, keyword string, trafficLaneName string) ([]client.AppModelDeployRecord, error)) *MockClient_ListTafDeployRecords_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
 // ListTrpcAdminCmds provides a mock function for the type MockClient
 func (_mock *MockClient) ListTrpcAdminCmds(ctx context.Context, appID string, envName string, instanceIDs []string) ([]string, error) {
 	ret := _mock.Called(ctx, appID, envName, instanceIDs)
@@ -4842,92 +4931,6 @@ func (_c *MockClient_ListTrpcAdminCmds_Call) Return(strings []string, err error)
 }
 
 func (_c *MockClient_ListTrpcAdminCmds_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, instanceIDs []string) ([]string, error)) *MockClient_ListTrpcAdminCmds_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// ListTrpcDeployRecords provides a mock function for the type MockClient
-func (_mock *MockClient) ListTrpcDeployRecords(ctx context.Context, appID string, envName string, keyword string, trafficLaneName string) ([]client.AppModelDeployRecord, error) {
-	ret := _mock.Called(ctx, appID, envName, keyword, trafficLaneName)
-
-	if len(ret) == 0 {
-		panic("no return value specified for ListTrpcDeployRecords")
-	}
-
-	var r0 []client.AppModelDeployRecord
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string, string) ([]client.AppModelDeployRecord, error)); ok {
-		return returnFunc(ctx, appID, envName, keyword, trafficLaneName)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string, string) []client.AppModelDeployRecord); ok {
-		r0 = returnFunc(ctx, appID, envName, keyword, trafficLaneName)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]client.AppModelDeployRecord)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string, string, string) error); ok {
-		r1 = returnFunc(ctx, appID, envName, keyword, trafficLaneName)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockClient_ListTrpcDeployRecords_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListTrpcDeployRecords'
-type MockClient_ListTrpcDeployRecords_Call struct {
-	*mock.Call
-}
-
-// ListTrpcDeployRecords is a helper method to define mock.On call
-//   - ctx context.Context
-//   - appID string
-//   - envName string
-//   - keyword string
-//   - trafficLaneName string
-func (_e *MockClient_Expecter) ListTrpcDeployRecords(ctx any, appID any, envName any, keyword any, trafficLaneName any) *MockClient_ListTrpcDeployRecords_Call {
-	return &MockClient_ListTrpcDeployRecords_Call{Call: _e.mock.On("ListTrpcDeployRecords", ctx, appID, envName, keyword, trafficLaneName)}
-}
-
-func (_c *MockClient_ListTrpcDeployRecords_Call) Run(run func(ctx context.Context, appID string, envName string, keyword string, trafficLaneName string)) *MockClient_ListTrpcDeployRecords_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		var arg2 string
-		if args[2] != nil {
-			arg2 = args[2].(string)
-		}
-		var arg3 string
-		if args[3] != nil {
-			arg3 = args[3].(string)
-		}
-		var arg4 string
-		if args[4] != nil {
-			arg4 = args[4].(string)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-			arg3,
-			arg4,
-		)
-	})
-	return _c
-}
-
-func (_c *MockClient_ListTrpcDeployRecords_Call) Return(appModelDeployRecords []client.AppModelDeployRecord, err error) *MockClient_ListTrpcDeployRecords_Call {
-	_c.Call.Return(appModelDeployRecords, err)
-	return _c
-}
-
-func (_c *MockClient_ListTrpcDeployRecords_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, keyword string, trafficLaneName string) ([]client.AppModelDeployRecord, error)) *MockClient_ListTrpcDeployRecords_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -5217,12 +5220,12 @@ func (_c *MockClient_PatchAppPolarisConfig_Call) RunAndReturn(run func(ctx conte
 	return _c
 }
 
-// PreCheckTafDeploy provides a mock function for the type MockClient
-func (_mock *MockClient) PreCheckTafDeploy(ctx context.Context, appID string, envName string) (*client.DeployPrecheckResult, error) {
+// PreCheckBKMSAppDeploy provides a mock function for the type MockClient
+func (_mock *MockClient) PreCheckBKMSAppDeploy(ctx context.Context, appID string, envName string) (*client.DeployPrecheckResult, error) {
 	ret := _mock.Called(ctx, appID, envName)
 
 	if len(ret) == 0 {
-		panic("no return value specified for PreCheckTafDeploy")
+		panic("no return value specified for PreCheckBKMSAppDeploy")
 	}
 
 	var r0 *client.DeployPrecheckResult
@@ -5245,20 +5248,20 @@ func (_mock *MockClient) PreCheckTafDeploy(ctx context.Context, appID string, en
 	return r0, r1
 }
 
-// MockClient_PreCheckTafDeploy_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'PreCheckTafDeploy'
-type MockClient_PreCheckTafDeploy_Call struct {
+// MockClient_PreCheckBKMSAppDeploy_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'PreCheckBKMSAppDeploy'
+type MockClient_PreCheckBKMSAppDeploy_Call struct {
 	*mock.Call
 }
 
-// PreCheckTafDeploy is a helper method to define mock.On call
+// PreCheckBKMSAppDeploy is a helper method to define mock.On call
 //   - ctx context.Context
 //   - appID string
 //   - envName string
-func (_e *MockClient_Expecter) PreCheckTafDeploy(ctx any, appID any, envName any) *MockClient_PreCheckTafDeploy_Call {
-	return &MockClient_PreCheckTafDeploy_Call{Call: _e.mock.On("PreCheckTafDeploy", ctx, appID, envName)}
+func (_e *MockClient_Expecter) PreCheckBKMSAppDeploy(ctx any, appID any, envName any) *MockClient_PreCheckBKMSAppDeploy_Call {
+	return &MockClient_PreCheckBKMSAppDeploy_Call{Call: _e.mock.On("PreCheckBKMSAppDeploy", ctx, appID, envName)}
 }
 
-func (_c *MockClient_PreCheckTafDeploy_Call) Run(run func(ctx context.Context, appID string, envName string)) *MockClient_PreCheckTafDeploy_Call {
+func (_c *MockClient_PreCheckBKMSAppDeploy_Call) Run(run func(ctx context.Context, appID string, envName string)) *MockClient_PreCheckBKMSAppDeploy_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -5281,86 +5284,12 @@ func (_c *MockClient_PreCheckTafDeploy_Call) Run(run func(ctx context.Context, a
 	return _c
 }
 
-func (_c *MockClient_PreCheckTafDeploy_Call) Return(deployPrecheckResult *client.DeployPrecheckResult, err error) *MockClient_PreCheckTafDeploy_Call {
+func (_c *MockClient_PreCheckBKMSAppDeploy_Call) Return(deployPrecheckResult *client.DeployPrecheckResult, err error) *MockClient_PreCheckBKMSAppDeploy_Call {
 	_c.Call.Return(deployPrecheckResult, err)
 	return _c
 }
 
-func (_c *MockClient_PreCheckTafDeploy_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string) (*client.DeployPrecheckResult, error)) *MockClient_PreCheckTafDeploy_Call {
-	_c.Call.Return(run)
-	return _c
-}
-
-// PreCheckTrpcDeploy provides a mock function for the type MockClient
-func (_mock *MockClient) PreCheckTrpcDeploy(ctx context.Context, appID string, envName string) (*client.DeployPrecheckResult, error) {
-	ret := _mock.Called(ctx, appID, envName)
-
-	if len(ret) == 0 {
-		panic("no return value specified for PreCheckTrpcDeploy")
-	}
-
-	var r0 *client.DeployPrecheckResult
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) (*client.DeployPrecheckResult, error)); ok {
-		return returnFunc(ctx, appID, envName)
-	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) *client.DeployPrecheckResult); ok {
-		r0 = returnFunc(ctx, appID, envName)
-	} else {
-		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(*client.DeployPrecheckResult)
-		}
-	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string) error); ok {
-		r1 = returnFunc(ctx, appID, envName)
-	} else {
-		r1 = ret.Error(1)
-	}
-	return r0, r1
-}
-
-// MockClient_PreCheckTrpcDeploy_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'PreCheckTrpcDeploy'
-type MockClient_PreCheckTrpcDeploy_Call struct {
-	*mock.Call
-}
-
-// PreCheckTrpcDeploy is a helper method to define mock.On call
-//   - ctx context.Context
-//   - appID string
-//   - envName string
-func (_e *MockClient_Expecter) PreCheckTrpcDeploy(ctx any, appID any, envName any) *MockClient_PreCheckTrpcDeploy_Call {
-	return &MockClient_PreCheckTrpcDeploy_Call{Call: _e.mock.On("PreCheckTrpcDeploy", ctx, appID, envName)}
-}
-
-func (_c *MockClient_PreCheckTrpcDeploy_Call) Run(run func(ctx context.Context, appID string, envName string)) *MockClient_PreCheckTrpcDeploy_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 context.Context
-		if args[0] != nil {
-			arg0 = args[0].(context.Context)
-		}
-		var arg1 string
-		if args[1] != nil {
-			arg1 = args[1].(string)
-		}
-		var arg2 string
-		if args[2] != nil {
-			arg2 = args[2].(string)
-		}
-		run(
-			arg0,
-			arg1,
-			arg2,
-		)
-	})
-	return _c
-}
-
-func (_c *MockClient_PreCheckTrpcDeploy_Call) Return(deployPrecheckResult *client.DeployPrecheckResult, err error) *MockClient_PreCheckTrpcDeploy_Call {
-	_c.Call.Return(deployPrecheckResult, err)
-	return _c
-}
-
-func (_c *MockClient_PreCheckTrpcDeploy_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string) (*client.DeployPrecheckResult, error)) *MockClient_PreCheckTrpcDeploy_Call {
+func (_c *MockClient_PreCheckBKMSAppDeploy_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string) (*client.DeployPrecheckResult, error)) *MockClient_PreCheckBKMSAppDeploy_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -5587,6 +5516,206 @@ func (_c *MockClient_PreviewPublicEnvVars_Call) RunAndReturn(run func(ctx contex
 	return _c
 }
 
+// PromoteAppImage provides a mock function for the type MockClient
+func (_mock *MockClient) PromoteAppImage(ctx context.Context, appID string, tag string) error {
+	ret := _mock.Called(ctx, appID, tag)
+
+	if len(ret) == 0 {
+		panic("no return value specified for PromoteAppImage")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) error); ok {
+		r0 = returnFunc(ctx, appID, tag)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockClient_PromoteAppImage_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'PromoteAppImage'
+type MockClient_PromoteAppImage_Call struct {
+	*mock.Call
+}
+
+// PromoteAppImage is a helper method to define mock.On call
+//   - ctx context.Context
+//   - appID string
+//   - tag string
+func (_e *MockClient_Expecter) PromoteAppImage(ctx any, appID any, tag any) *MockClient_PromoteAppImage_Call {
+	return &MockClient_PromoteAppImage_Call{Call: _e.mock.On("PromoteAppImage", ctx, appID, tag)}
+}
+
+func (_c *MockClient_PromoteAppImage_Call) Run(run func(ctx context.Context, appID string, tag string)) *MockClient_PromoteAppImage_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_PromoteAppImage_Call) Return(err error) *MockClient_PromoteAppImage_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockClient_PromoteAppImage_Call) RunAndReturn(run func(ctx context.Context, appID string, tag string) error) *MockClient_PromoteAppImage_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// RefreshAppImages provides a mock function for the type MockClient
+func (_mock *MockClient) RefreshAppImages(ctx context.Context, appID string) (*client.RefreshAppImagesResult, error) {
+	ret := _mock.Called(ctx, appID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RefreshAppImages")
+	}
+
+	var r0 *client.RefreshAppImagesResult
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (*client.RefreshAppImagesResult, error)); ok {
+		return returnFunc(ctx, appID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) *client.RefreshAppImagesResult); ok {
+		r0 = returnFunc(ctx, appID)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*client.RefreshAppImagesResult)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = returnFunc(ctx, appID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockClient_RefreshAppImages_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RefreshAppImages'
+type MockClient_RefreshAppImages_Call struct {
+	*mock.Call
+}
+
+// RefreshAppImages is a helper method to define mock.On call
+//   - ctx context.Context
+//   - appID string
+func (_e *MockClient_Expecter) RefreshAppImages(ctx any, appID any) *MockClient_RefreshAppImages_Call {
+	return &MockClient_RefreshAppImages_Call{Call: _e.mock.On("RefreshAppImages", ctx, appID)}
+}
+
+func (_c *MockClient_RefreshAppImages_Call) Run(run func(ctx context.Context, appID string)) *MockClient_RefreshAppImages_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_RefreshAppImages_Call) Return(refreshAppImagesResult *client.RefreshAppImagesResult, err error) *MockClient_RefreshAppImages_Call {
+	_c.Call.Return(refreshAppImagesResult, err)
+	return _c
+}
+
+func (_c *MockClient_RefreshAppImages_Call) RunAndReturn(run func(ctx context.Context, appID string) (*client.RefreshAppImagesResult, error)) *MockClient_RefreshAppImages_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ReportDevModePublish provides a mock function for the type MockClient
+func (_mock *MockClient) ReportDevModePublish(ctx context.Context, appID string, envName string, opts client.DevModePublishReportOptions) error {
+	ret := _mock.Called(ctx, appID, envName, opts)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ReportDevModePublish")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, client.DevModePublishReportOptions) error); ok {
+		r0 = returnFunc(ctx, appID, envName, opts)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockClient_ReportDevModePublish_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ReportDevModePublish'
+type MockClient_ReportDevModePublish_Call struct {
+	*mock.Call
+}
+
+// ReportDevModePublish is a helper method to define mock.On call
+//   - ctx context.Context
+//   - appID string
+//   - envName string
+//   - opts client.DevModePublishReportOptions
+func (_e *MockClient_Expecter) ReportDevModePublish(ctx any, appID any, envName any, opts any) *MockClient_ReportDevModePublish_Call {
+	return &MockClient_ReportDevModePublish_Call{Call: _e.mock.On("ReportDevModePublish", ctx, appID, envName, opts)}
+}
+
+func (_c *MockClient_ReportDevModePublish_Call) Run(run func(ctx context.Context, appID string, envName string, opts client.DevModePublishReportOptions)) *MockClient_ReportDevModePublish_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 client.DevModePublishReportOptions
+		if args[3] != nil {
+			arg3 = args[3].(client.DevModePublishReportOptions)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_ReportDevModePublish_Call) Return(err error) *MockClient_ReportDevModePublish_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockClient_ReportDevModePublish_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, opts client.DevModePublishReportOptions) error) *MockClient_ReportDevModePublish_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ResolveApp provides a mock function for the type MockClient
 func (_mock *MockClient) ResolveApp(ctx context.Context, workspaceID string, input string) (string, error) {
 	ret := _mock.Called(ctx, workspaceID, input)
@@ -5655,6 +5784,80 @@ func (_c *MockClient_ResolveApp_Call) Return(s string, err error) *MockClient_Re
 }
 
 func (_c *MockClient_ResolveApp_Call) RunAndReturn(run func(ctx context.Context, workspaceID string, input string) (string, error)) *MockClient_ResolveApp_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// RestartDevModeProcesses provides a mock function for the type MockClient
+func (_mock *MockClient) RestartDevModeProcesses(ctx context.Context, appID string, opts client.DevModeRestartOptions) (*client.DevModeRestartData, error) {
+	ret := _mock.Called(ctx, appID, opts)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RestartDevModeProcesses")
+	}
+
+	var r0 *client.DevModeRestartData
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, client.DevModeRestartOptions) (*client.DevModeRestartData, error)); ok {
+		return returnFunc(ctx, appID, opts)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, client.DevModeRestartOptions) *client.DevModeRestartData); ok {
+		r0 = returnFunc(ctx, appID, opts)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*client.DevModeRestartData)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, client.DevModeRestartOptions) error); ok {
+		r1 = returnFunc(ctx, appID, opts)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockClient_RestartDevModeProcesses_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RestartDevModeProcesses'
+type MockClient_RestartDevModeProcesses_Call struct {
+	*mock.Call
+}
+
+// RestartDevModeProcesses is a helper method to define mock.On call
+//   - ctx context.Context
+//   - appID string
+//   - opts client.DevModeRestartOptions
+func (_e *MockClient_Expecter) RestartDevModeProcesses(ctx any, appID any, opts any) *MockClient_RestartDevModeProcesses_Call {
+	return &MockClient_RestartDevModeProcesses_Call{Call: _e.mock.On("RestartDevModeProcesses", ctx, appID, opts)}
+}
+
+func (_c *MockClient_RestartDevModeProcesses_Call) Run(run func(ctx context.Context, appID string, opts client.DevModeRestartOptions)) *MockClient_RestartDevModeProcesses_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 client.DevModeRestartOptions
+		if args[2] != nil {
+			arg2 = args[2].(client.DevModeRestartOptions)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_RestartDevModeProcesses_Call) Return(devModeRestartData *client.DevModeRestartData, err error) *MockClient_RestartDevModeProcesses_Call {
+	_c.Call.Return(devModeRestartData, err)
+	return _c
+}
+
+func (_c *MockClient_RestartDevModeProcesses_Call) RunAndReturn(run func(ctx context.Context, appID string, opts client.DevModeRestartOptions) (*client.DevModeRestartData, error)) *MockClient_RestartDevModeProcesses_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -5879,6 +6082,137 @@ func (_c *MockClient_SetAppSpecEnvSection_Call) Return(err error) *MockClient_Se
 }
 
 func (_c *MockClient_SetAppSpecEnvSection_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, section client.AppSpecSectionName, body any) error) *MockClient_SetAppSpecEnvSection_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SetRainbowTConf provides a mock function for the type MockClient
+func (_mock *MockClient) SetRainbowTConf(ctx context.Context, appID string, rawURL string) (*client.RainbowTConfOutput, error) {
+	ret := _mock.Called(ctx, appID, rawURL)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SetRainbowTConf")
+	}
+
+	var r0 *client.RainbowTConfOutput
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) (*client.RainbowTConfOutput, error)); ok {
+		return returnFunc(ctx, appID, rawURL)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) *client.RainbowTConfOutput); ok {
+		r0 = returnFunc(ctx, appID, rawURL)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*client.RainbowTConfOutput)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string) error); ok {
+		r1 = returnFunc(ctx, appID, rawURL)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockClient_SetRainbowTConf_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetRainbowTConf'
+type MockClient_SetRainbowTConf_Call struct {
+	*mock.Call
+}
+
+// SetRainbowTConf is a helper method to define mock.On call
+//   - ctx context.Context
+//   - appID string
+//   - rawURL string
+func (_e *MockClient_Expecter) SetRainbowTConf(ctx any, appID any, rawURL any) *MockClient_SetRainbowTConf_Call {
+	return &MockClient_SetRainbowTConf_Call{Call: _e.mock.On("SetRainbowTConf", ctx, appID, rawURL)}
+}
+
+func (_c *MockClient_SetRainbowTConf_Call) Run(run func(ctx context.Context, appID string, rawURL string)) *MockClient_SetRainbowTConf_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_SetRainbowTConf_Call) Return(rainbowTConfOutput *client.RainbowTConfOutput, err error) *MockClient_SetRainbowTConf_Call {
+	_c.Call.Return(rainbowTConfOutput, err)
+	return _c
+}
+
+func (_c *MockClient_SetRainbowTConf_Call) RunAndReturn(run func(ctx context.Context, appID string, rawURL string) (*client.RainbowTConfOutput, error)) *MockClient_SetRainbowTConf_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// UnsetRainbowTConf provides a mock function for the type MockClient
+func (_mock *MockClient) UnsetRainbowTConf(ctx context.Context, appID string) error {
+	ret := _mock.Called(ctx, appID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UnsetRainbowTConf")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) error); ok {
+		r0 = returnFunc(ctx, appID)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockClient_UnsetRainbowTConf_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UnsetRainbowTConf'
+type MockClient_UnsetRainbowTConf_Call struct {
+	*mock.Call
+}
+
+// UnsetRainbowTConf is a helper method to define mock.On call
+//   - ctx context.Context
+//   - appID string
+func (_e *MockClient_Expecter) UnsetRainbowTConf(ctx any, appID any) *MockClient_UnsetRainbowTConf_Call {
+	return &MockClient_UnsetRainbowTConf_Call{Call: _e.mock.On("UnsetRainbowTConf", ctx, appID)}
+}
+
+func (_c *MockClient_UnsetRainbowTConf_Call) Run(run func(ctx context.Context, appID string)) *MockClient_UnsetRainbowTConf_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_UnsetRainbowTConf_Call) Return(err error) *MockClient_UnsetRainbowTConf_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockClient_UnsetRainbowTConf_Call) RunAndReturn(run func(ctx context.Context, appID string) error) *MockClient_UnsetRainbowTConf_Call {
 	_c.Call.Return(run)
 	return _c
 }

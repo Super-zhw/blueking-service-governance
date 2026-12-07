@@ -30,17 +30,13 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/pkg/errors"
 
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/config"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/ctxkey"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth/backends"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/usertoken"
 )
 
 const (
-	// BackendBkTicket 使用 bk_ticket 完成用户认证。
-	BackendBkTicket = "bk_ticket"
-	// BackendBkToken 使用 bk_token 完成用户认证。
-	BackendBkToken = "bk_token"
-
 	// authTimeout 调用认证后端服务的超时时间。
 	authTimeout = 10 * time.Second
 )
@@ -49,8 +45,18 @@ const (
 type Config struct {
 	// BackendType 是用于认证的后端类型，例如 bk_ticket 或 bk_token。
 	BackendType string
-	// LoginURL 是用于认证的 bk_login 服务的访问地址。
+	// LoginURL 是登录页根地址，用于拼接 /plain/；未配网关时也作为直连校验的 host。
 	LoginURL string
+	// EnableBkLoginUserinfoAuth 为 true 时，bk_token 认证走 bk-login 网关 userinfo。
+	EnableBkLoginUserinfoAuth bool
+	// BkApiUrlTmpl 是蓝鲸网关地址模板，仅在 EnableBkLoginUserinfoAuth 时用于构造 bk-login 客户端。
+	BkApiUrlTmpl string
+	// BkLoginStage 是 bk-login 网关 stage；为空时由 sdk 默认使用 prod。
+	BkLoginStage string
+	// BkAppCode 应用 ID，走 API 网关时需要。
+	BkAppCode string
+	// BkAppSecret 应用密钥，走 API 网关时需要。
+	BkAppSecret string
 	// AllowSetUserInHeader 允许通过请求头直接设置已认证用户。
 	// 该选项仅可用于本地开发和测试。
 	AllowSetUserInHeader bool
@@ -77,16 +83,22 @@ func GetResult(ctx context.Context) (Result, bool) {
 
 // Optional 尝试认证当前用户，无论认证是否成功都会继续处理请求。
 // 在一些特殊的不强制要求用户认证的 API 中使用。
-func Optional(cfg Config, tokenClient usertoken.TokenClient) gin.HandlerFunc {
-	authBackend, backendType := getBackend(cfg)
-	return middleware(authBackend, backendType, tokenClient, cfg.AllowSetUserInHeader, false)
+func Optional(cfg Config, tokenClient usertoken.TokenClient) (gin.HandlerFunc, error) {
+	authBackend, backendType, err := getBackend(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return middleware(authBackend, backendType, tokenClient, cfg.AllowSetUserInHeader, false), nil
 }
 
 // Required 认证当前用户，认证失败时中止请求。
 // 应该作为项目最主要的默认认证中间件使用。
-func Required(cfg Config, tokenClient usertoken.TokenClient) gin.HandlerFunc {
-	authBackend, backendType := getBackend(cfg)
-	return middleware(authBackend, backendType, tokenClient, cfg.AllowSetUserInHeader, true)
+func Required(cfg Config, tokenClient usertoken.TokenClient) (gin.HandlerFunc, error) {
+	authBackend, backendType, err := getBackend(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return middleware(authBackend, backendType, tokenClient, cfg.AllowSetUserInHeader, true), nil
 }
 
 // 制造中间件函数的工厂函数。
@@ -132,6 +144,8 @@ func middleware(
 }
 
 // 完成用户认证的核心函数，供中间件调用。
+// TODO: 这里应一次产出完整当前用户（id/租户/名字/状态）并按登录态缓存，供 tenant
+// 等后置校验只读 request.user，不再各自回源。见 tenant.verifyTenantAccess。
 func authenticate(
 	ctx context.Context,
 	request *http.Request,
@@ -177,13 +191,17 @@ func authenticate(
 		return result
 	}
 
-	result.RequestUser = User{ID: userInfo.ID, Cred: cred}
+	result.RequestUser = User{ID: userInfo.ID, TenantID: userInfo.TenantID, TimeZone: userInfo.TimeZone, Cred: cred}
 	return result
 }
 
 // 用于保存来自于请求头的用户信息，供测试和开发环境使用。
 type headerUserInfo struct {
 	UserID string `json:"userId"`
+	// TenantID 用户所属租户，可选；多租户模式下 tenant 中间件据此校验租户头，不再回源 bk-user
+	TenantID string `json:"tenantId"`
+	// TimeZone 用户时区，可选
+	TimeZone string `json:"timeZone"`
 }
 
 // 从请求头中获取用户信息，仅在允许通过请求头设置用户的环境中使用。
@@ -200,20 +218,20 @@ func getUserFromHeaders(request *http.Request) (User, error) {
 		return User{}, errors.Errorf("%s header does not contain an authenticated user", BKAuthKey)
 	}
 
+	user := User{ID: userInfo.UserID, TenantID: userInfo.TenantID, TimeZone: userInfo.TimeZone}
 	// Get the optional credential field
 	rawCredential := request.Header.Get(BKCredentialKey)
 	if rawCredential == "" {
-		return User{ID: userInfo.UserID, Cred: UserCredential{}}, nil
+		return user, nil
 	}
-	credential := UserCredential{}
-	if err := json.Unmarshal([]byte(rawCredential), &credential); err != nil {
+	if err := json.Unmarshal([]byte(rawCredential), &user.Cred); err != nil {
 		return User{}, errors.Wrapf(err, "unmarshal %s header", BKCredentialKey)
 	}
-	return User{ID: userInfo.UserID, Cred: credential}, nil
+	return user, nil
 }
 
 func newCredential(backendType, userCredential string) UserCredential {
-	if backendType == BackendBkTicket {
+	if backendType == config.AuthBackendBkTicket {
 		return UserCredential{BkTicket: userCredential}
 	}
 	return UserCredential{BkToken: userCredential}

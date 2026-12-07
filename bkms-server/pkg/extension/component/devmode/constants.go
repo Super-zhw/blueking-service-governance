@@ -19,7 +19,10 @@
 // Package devmode 提供开发模式组件支持
 package devmode
 
-import "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env"
+import (
+	devmodecap "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime/capability/devmode"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env"
+)
 
 // 环境类型常量，用于判断是否允许启用开发模式
 const (
@@ -36,36 +39,19 @@ const (
 	EnvTypeProduction = string(env.TypeProduction)
 )
 
+// ConfigMapResourceSuffix ConfigMap 资源名称后缀
+const ConfigMapResourceSuffix = "-devmode-scripts"
+
+// 脚本路径，根目录与挂载目录取自能力声明 capability/devmode
 const (
-	// ConfigMapResourceSuffix ConfigMap 资源名称后缀
-	ConfigMapResourceSuffix = "-devmode-scripts"
-
-	// ScriptsSubDir 脚本子目录名称
-	ScriptsSubDir = "configmap-scripts"
-)
-
-// 开发模式 Kubernetes 资源名称和路径常量
-
-// trpc 相关常量
-const (
-	// TrpcBinaryPath trpc 二进制文件路径
-	TrpcBinaryPath = "/usr/local/trpc/bin"
-	// TrpcWorkPath trpc 开发模式根目录
-	TrpcWorkPath = "/data/bkms/dev-mode/trpc"
-	// TrpcMountPath trpc 脚本文件挂载路径
-	TrpcMountPath = TrpcWorkPath + "/" + ScriptsSubDir
 	// TrpcInitScriptPath trpc init.sh 脚本的完整路径
-	TrpcInitScriptPath = TrpcMountPath + "/init.sh"
-)
+	TrpcInitScriptPath = devmodecap.TrpcMountPath + "/init.sh"
+	// TrpcStartScriptPath trpc-start.sh 在 init.sh 拷贝出的脚本目录中的路径（仅 shell 模式使用），
+	// 与 start.sh 等脚本一样在 Pod 启动时固定，不随 ConfigMap 热更新变化
+	TrpcStartScriptPath = devmodecap.TrpcWorkPath + "/scripts/" + KeyTrpcStartScript
 
-// taf 相关常量
-const (
-	// TafWorkPath taf 开发模式根目录
-	TafWorkPath = "/data/bkms/dev-mode/taf"
-	// TafMountPath taf 脚本文件挂载路径
-	TafMountPath = TafWorkPath + "/" + ScriptsSubDir
 	// TafInitScriptPath taf init.sh 脚本的完整路径
-	TafInitScriptPath = TafMountPath + "/init.sh"
+	TafInitScriptPath = devmodecap.TafMountPath + "/init.sh"
 )
 
 // ConfigMap Data 中的脚本文件 key（同时也是挂载后的文件名）
@@ -90,6 +76,9 @@ const (
 
 	// KeyTafStartScript taf 启动脚本的 key（wrap 方式拉起 taf 进程）
 	KeyTafStartScript = "taf-start.sh"
+
+	// KeyTrpcStartScript trpc 启动脚本的 key（仅 StartupShCommand 模式使用，承载用户启动脚本）
+	KeyTrpcStartScript = "trpc-start.sh"
 
 	// KeyBkmsTrpcBinPath bkms trpc 二进制文件路径
 	KeyBkmsTrpcBinPath = "BKMS_TRPC_BIN_PATH"

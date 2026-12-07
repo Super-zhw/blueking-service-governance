@@ -45,10 +45,10 @@ type HelmSourceInput struct {
 
 // HelmRepoConfigInput is the Helm repo config input.
 type HelmRepoConfigInput struct {
-	// 仓库地址
-	RepoURL string `json:"repoURL" binding:"required,url"`
+	// 仓库地址，仅支持 http / https
+	RepoURL string `json:"repoURL" binding:"required,http_url"`
 	// Chart 名称
-	ChartName string `json:"chartName" binding:"required"`
+	ChartName string `json:"chartName" binding:"required,helm_chart_name"`
 	// 用户名（可选）
 	Username *string `json:"username"`
 	// 密码（可选）
@@ -62,17 +62,21 @@ type BCSRepoConfigInput struct {
 	// 仓库名称
 	RepoName string `json:"repoName" binding:"required"`
 	// Chart 名称
-	ChartName string `json:"chartName" binding:"required"`
+	ChartName string `json:"chartName" binding:"required,helm_chart_name"`
 }
 
 // HelmGitRepoConfigInput is the Helm Git repo config input.
 type HelmGitRepoConfigInput struct {
-	// 代码库类型
-	Type string `json:"type" binding:"required,oneof=TGit GitHub"`
-	// 代码库别名
-	RepoAlias string `json:"repoAlias" binding:"required"`
+	// 代码源名称，取值见前端开关 sourceProviders
+	Type string `json:"type" binding:"required,max=32"`
+	// 代码库别名，仅 bkci_git 代码源使用
+	RepoAlias string `json:"repoAlias" binding:"omitempty,max=256"`
 	// 代码库地址
 	RepoURL string `json:"repoURL" binding:"required,url"`
+	// 仓库账号，仅 bare_git 代码源使用，公开仓库不填
+	Username string `json:"username" binding:"omitempty,max=128"`
+	// 仓库密码，仅 bare_git 代码源使用，账号不变时不传则沿用已保存的
+	Password string `json:"password" binding:"omitempty,max=256"`
 	// 代码库分支
 	Revision string `json:"revision" binding:"required"`
 	// Helm Chart 目录
@@ -115,6 +119,8 @@ func (input *HelmSpecInput) ToModel() *bkmsapp.HelmSpec {
 			Type:      bkmsapp.GitRepoType(src.GitRepoConfig.Type),
 			RepoAlias: src.GitRepoConfig.RepoAlias,
 			RepoURL:   src.GitRepoConfig.RepoURL,
+			Username:  src.GitRepoConfig.Username,
+			Password:  src.GitRepoConfig.Password,
 			Revision:  src.GitRepoConfig.Revision,
 			SourceDir: src.GitRepoConfig.SourceDir,
 		}

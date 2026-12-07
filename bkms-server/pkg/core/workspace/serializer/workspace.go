@@ -72,6 +72,12 @@ type BkSystemsOutputObj struct {
 	BkMonitorProjectID string `json:"bkMonitorProjectID"`
 	// 蓝盾制品库项目 ID
 	BkRepoProjectID string `json:"bkRepoProjectID"`
+	// BSCP 项目 ID
+	BkBSCPProjectID string `json:"bkBSCPProjectID"`
+	// BSCP 项目 Key（如 BK-BSCP-00012）
+	BkBSCPProjectKey string `json:"bkBSCPProjectKey"`
+	// BSCP Credential ID
+	BscpCredentialID string `json:"bscpCredentialID"`
 	// bkcc 业务 ID
 	BkCCBizID string `json:"bkCCBizID"`
 	// 二级业务 ID
@@ -94,6 +100,9 @@ func (o *BkSystemsOutputObj) FromModel(bk workspace.BkSystems) *BkSystemsOutputO
 		BkLogProjectID:            bk.BkLogProjectID,
 		BkMonitorProjectID:        bk.BkMonitorProjectID,
 		BkRepoProjectID:           bk.BkRepoProjectID,
+		BkBSCPProjectID:           bk.BkBSCPProjectID,
+		BkBSCPProjectKey:          bk.BkBSCPProjectKey,
+		BscpCredentialID:          bk.BscpCredentialID,
 		BkCCBizID:                 bk.BkCCBizID,
 		Level2BizID:               bk.Level2BizID,
 		ObsProductID:              bk.ObsProductID,
@@ -114,13 +123,14 @@ type ImageRegistryInput struct {
 }
 
 // ImageRegistryOutputObj is the JSON representation of image registry info.
+// 不含密码，密码通过 GetWorkspaceImageRegistryCredential 单独获取。
 type ImageRegistryOutputObj struct {
 	// 镜像仓库地址
 	Registry string `json:"registry"`
 	// 镜像仓库用户名
 	Username string `json:"username"`
-	// 镜像仓库密码
-	Password string `json:"password"`
+	// 当前用户能否查看凭据（需要空间编辑权限）
+	CredentialViewable bool `json:"credentialViewable"`
 }
 
 // WorkspaceInfoOutputObj is the JSON representation of workspace brief info.
@@ -191,12 +201,12 @@ type WorkspaceDetailOutputObj struct {
 func (o *WorkspaceDetailOutputObj) FromModel(
 	ws workspace.Workspace,
 	imageRegistry *bkmsreg.ImageRegistry,
+	credentialViewable bool,
 ) *WorkspaceDetailOutputObj {
-	irOutput := &ImageRegistryOutputObj{}
+	irOutput := &ImageRegistryOutputObj{CredentialViewable: credentialViewable}
 	if imageRegistry != nil {
 		irOutput.Registry = imageRegistry.Registry
 		irOutput.Username = imageRegistry.Username
-		irOutput.Password = imageRegistry.Password
 	}
 	*o = WorkspaceDetailOutputObj{
 		ID:                ws.ID,
@@ -282,8 +292,10 @@ type AppInfoOutputObj struct {
 	DisplayName string `json:"displayName"`
 	// 创建人
 	Creator string `json:"creator"`
-	// 应用使用的编程语言（如 go、cpp），仅 trpc 类型应用有值
+	// 应用使用的编程语言（如 go、cpp）
 	Language string `json:"language"`
+	// 应用框架（trpc/taf/blank）；Helm/Agones 为空
+	Framework string `json:"framework,omitempty"`
 	// 应用部署的环境列表
 	DeployedEnvs []*AppDeployedEnvOutputObj `json:"deployedEnvs"`
 	// 应用最近操作时间（来自审计日志）
@@ -317,6 +329,25 @@ type AppDeployedEnvOutputObj struct {
 // GetWorkspaceOutput is the JSON response for GetWorkspace.
 type GetWorkspaceOutput struct {
 	Data *WorkspaceDetailOutputObj `json:"data"`
+}
+
+// -----------------------------------------------------------------------------
+// GetWorkspaceImageRegistryCredential
+// -----------------------------------------------------------------------------
+
+// ImageRegistryCredentialOutputObj is the JSON representation of image registry credential.
+type ImageRegistryCredentialOutputObj struct {
+	// 镜像仓库地址
+	Registry string `json:"registry"`
+	// 镜像仓库用户名
+	Username string `json:"username"`
+	// 镜像仓库密码
+	Password string `json:"password"`
+}
+
+// GetWorkspaceImageRegistryCredentialOutput is the JSON response for GetWorkspaceImageRegistryCredential.
+type GetWorkspaceImageRegistryCredentialOutput struct {
+	Data *ImageRegistryCredentialOutputObj `json:"data"`
 }
 
 // -----------------------------------------------------------------------------
@@ -385,9 +416,9 @@ type CreateWorkspaceInput struct {
 	DisplayName string `json:"displayName" binding:"required,min=1,max=32"`
 	// 描述信息（0-512 字符）
 	Description string `json:"description" binding:"max=512"`
-	// 蓝盾项目 ID;
-	// 创建时，新建容器项目，无需填写
-	// 创建时，绑定已有容器项目，必填.
+	// 蓝盾项目 ID / 绑定容器项目时的 BCS 项目 code。
+	// 创建时，新建容器项目，无需填写。
+	// 创建时，绑定已有容器项目，必填。
 	BkCIProjectID string `json:"bkCIProjectID"`
 	// 镜像仓库信息, 传入时代表绑定已有镜像仓库, 不传入则在容器项目的制品库中创建默认镜像仓库
 	ImageRegistry *ImageRegistryInput `json:"imageRegistry"`

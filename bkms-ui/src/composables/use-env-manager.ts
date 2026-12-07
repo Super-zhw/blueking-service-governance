@@ -23,7 +23,14 @@ import { EnvService } from '~/api/modules/v1/env';
 import { i18n } from '~/modules/i18n';
 import { useSpaceStore } from '~/stores/space';
 
+import type { LocationQueryRaw, RouteLocationRaw } from 'vue-router';
 import type { EnvDetailOutput, EnvOutput, FeatureEnvSourceOutput } from '~/@types/v1/env';
+
+export const ENV_DETAIL_MENUS = ['basicInfo', 'observability', 'setting'] as const;
+export type EnvDetailMenu = (typeof ENV_DETAIL_MENUS)[number];
+export const DEFAULT_ENV_DETAIL_MENU: EnvDetailMenu = 'basicInfo';
+
+const envTypeDisplayOrder = ['production', 'staging', 'gray', 'canary', 'test', 'qa', 'development'];
 
 /** listAppEnvs 可能携带来源环境对象，用于兼容不同空间的特性环境返回结构。 */
 export type EnvWithSource = EnvOutput & {
@@ -38,6 +45,28 @@ export interface StandardEnvMap {
 
 interface EnvTypeConfig {
   name: string;
+}
+
+/** 生成环境详情页路由，供列表、外链和子页返回复用。 */
+export function envDetailLocation(
+  envId: string,
+  menuName: string = DEFAULT_ENV_DETAIL_MENU,
+  query?: LocationQueryRaw,
+): RouteLocationRaw {
+  const spaceStore = useSpaceStore();
+  return {
+    name: 'envDetailItem',
+    params: {
+      space: spaceStore.currentSpace,
+      envId,
+      menuName: isEnvDetailMenu(menuName) ? menuName : DEFAULT_ENV_DETAIL_MENU,
+    },
+    query,
+  };
+}
+
+export function isEnvDetailMenu(value: unknown): value is EnvDetailMenu {
+  return typeof value === 'string' && (ENV_DETAIL_MENUS as readonly string[]).includes(value);
 }
 
 export const envTypeMap: Record<string, EnvTypeConfig> = {
@@ -61,6 +90,14 @@ export const envTypeTagClassMap: Record<string, string> = {
   test: 'env-tag-test',
   staging: 'env-tag-staging',
   production: 'env-tag-production',
+};
+
+/** 环境首字头像底色，与分类 Tag 对应。 */
+export const envTypeAvatarColorMap: Record<string, string> = {
+  development: 'var(--bkms-brand-2)',
+  test: 'var(--bkms-cyan-2)',
+  staging: 'var(--bkms-warning-1)',
+  production: 'var(--bkms-success-1)',
 };
 
 /** 建立标准环境索引，避免 id/name/displayName 的 key 空间互相冲突。 */
@@ -98,6 +135,16 @@ export function getFeatureSourceEnv(env: EnvOutput, standardEnvMap: StandardEnvM
   }
 }
 
+/** 按环境类型排列现有环境；特性环境排在最后，同类型保持原顺序。 */
+export function sortEnvsByType(envs: EnvOutput[]): EnvOutput[] {
+  const rank = (env: EnvOutput) => {
+    if (env.kind === 'feature') return envTypeDisplayOrder.length + 1;
+    const index = envTypeDisplayOrder.indexOf(env.type?.toLowerCase() || '');
+    return index === -1 ? envTypeDisplayOrder.length : index;
+  };
+  return [...envs].sort((a, b) => rank(a) - rank(b));
+}
+
 export default function useEnvManager() {
   const spaceStore = useSpaceStore();
 
@@ -125,12 +172,18 @@ export default function useEnvManager() {
   }
 
   /**
-   * 获取环境列表
+   * 获取环境列表。
+   * 传入 workspaceID 时以它为准（创建应用等页面的路由空间）；否则用全局当前空间。
+   * 两者都为空时不发请求，避免打出 /workspaces//envs。
    */
-  async function handleGetEnvList() {
+  async function handleGetEnvList(workspaceID = spaceStore.currentSpace) {
+    if (!workspaceID) {
+      envList.value = [];
+      return envList.value;
+    }
     loading.value = true;
     const data = await ApiServerService.ListEnvs({
-      workspaceID: spaceStore.currentSpace,
+      workspaceID,
     }).catch(() => []);
     loading.value = false;
     envList.value = data;

@@ -8,7 +8,8 @@ description: "在 bkms-server 中开发新的 Gin REST API 时使用；聚焦 ro
 ## 核心规则
 
 - 路由注册放在模块的 `router.go`，handler 文件只放视图逻辑。
-- Handler 应是带依赖的结构体方法；当前默认直接注入 `*store.Registry`。
+- Handler 应是带依赖的结构体方法；当前默认直接注入 `*storereg.Registry`（`pkg/server/registry`），
+  需要模型的 Store 时用 `store.Of(h.registry.DB, XxxMeta)`，见 `design_notes/generic_store.md`。
 - 注意 import cycle。安全模式是：
   - `pkg/<domain>/router.go` 只定义路由和小型 handler interface。
   - `handler.New(registry)` 在上层完成构造后，再调用 `domain.Register(...)`。
@@ -48,10 +49,10 @@ Handler 推荐结构：
 
 ```go
 type Handler struct {
-    registry *store.Registry
+    registry *storereg.Registry
 }
 
-func New(registry *store.Registry) *Handler {
+func New(registry *storereg.Registry) *Handler {
     return &Handler{registry: registry}
 }
 ```
@@ -62,10 +63,10 @@ func New(registry *store.Registry) *Handler {
 2. 有 body 时用 `ginutils.BindJSON` 绑定请求体。
 3. 用 `ginutils/perm` 做可复用的权限和资源校验。
 4. 处理当前接口特有的业务校验。
-5. 调用 `h.registry` 下的 store / service。
+5. 通过 `store.Of(h.registry.DB, XxxMeta)` 或领域 service 读写数据。
 6. 把领域模型转换为 serializer output。
 7. 用 `ginutils.JSON` 或 `ginutils.OK` 返回成功响应。
-8. 出错时用 `bkerrs.AbortErr(c, err)`。
+8. 出错时按 `pkg/common/bkerrs/README.md` 的「handler 中如何返回错误」选择 `bkerrs.AbortWithErr` 或快捷函数。
 
 不要为了“分层”额外包一层没有复用价值的私有函数。请求到响应的主流程应保持直接、清晰。
 
@@ -83,8 +84,8 @@ func New(registry *store.Registry) *Handler {
 ## 鉴权与错误处理
 
 - Gin 鉴权使用 `pkg/common/auth` 中的能力，常见链路是 `auth.UserAuth()`。
-- Gin 错误处理中间件使用 `bkerrs.ErrorHandler()`。
-- handler 内返回错误时使用 `bkerrs.AbortErr(c, err)`。
+- Gin 错误处理中间件使用 `bkerrs.ErrorHandler(ginutils.GlobalErrorRules...)`。
+- handler 内返回错误的写法、哪些文案需要 `i18n.Msg` 标记、错误码优先级，见 `pkg/common/bkerrs/README.md`。
 - Swagger 错误响应 schema 统一使用 `bkerrs.GinErrorOutput`。
 
 ## Swagger

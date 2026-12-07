@@ -17,14 +17,14 @@ assert {
 
 script:post-response {
   const axios = require("axios");
-  const {AUTH_HEADERS} = require("./common");
+  const {authHeaders} = require("./common");
 
   const serviceURL = bru.getEnvVar("serviceURL");
   const appID = bru.getVar("tafLifecycleAppID");
   const envName = bru.getVar("tafLifecycleEnvName");
   const resp = await axios.get(
     `${serviceURL}/apps/${appID}/envs/${envName}/taf-deploys/latest-status`,
-    {headers: AUTH_HEADERS, params: {trafficLaneName: ""}}
+    {headers: authHeaders(), params: {trafficLaneName: ""}}
   );
   bru.setVar("tafLifecycleLatestStatusJSON", JSON.stringify(resp.data?.data || null));
 }
@@ -50,6 +50,8 @@ tests {
     expect(latest.deployID).to.equal(bru.getVar("tafLifecycleFirstDeployID"));
     expect(latest.status).to.equal("deployed");
     expect(latest.isBuildAutoDeploy).to.equal(false);
+    expect(latest.releaseMode).to.equal("all");
+    expect(latest.inProgressReleaseMode).to.equal("");
   });
 }
 

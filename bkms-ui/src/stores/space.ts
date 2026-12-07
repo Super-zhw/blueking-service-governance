@@ -16,12 +16,13 @@
  * to the current version of the project delivered to anyone in the future.
  */
 
-import { ref, shallowRef } from 'vue';
+import { ref, shallowRef, watch } from 'vue';
 
 import { random } from 'bkui-vue/lib/shared';
 import { defineStore } from 'pinia';
-import { useI18n } from 'vue-i18n';
+import { CfgswitchService } from '~/api/modules/v1/cfgswitch';
 import { WorkspaceService } from '~/api/modules/v1/workspace';
+import { i18n } from '~/modules/i18n';
 
 import type {
   CreateWorkspaceRequest,
@@ -31,6 +32,8 @@ import type {
   WorkspaceInfoOutputObj,
 } from '~/@types/v1/workspace';
 
+type RainbowTConfStatus = 'disabled' | 'enabled' | 'error' | 'idle' | 'loading';
+
 export const useSpaceStore = defineStore('space', () => {
   const list = ref<WorkspaceInfoOutputObj[]>([]);
   const currentSpace = ref<string>('');
@@ -39,19 +42,48 @@ export const useSpaceStore = defineStore('space', () => {
   const workspaceDetail = ref<null | WorkspaceInfoOutputObj>(null);
   const isBoundExistedBKCIProject = ref<boolean>(false);
   const isLoading = ref<boolean>(false);
-  const { t } = useI18n();
+  const rainbowTConfStatus = ref<RainbowTConfStatus>('idle');
+  let workspaceRevision = 0;
+
+  watch(
+    currentSpace,
+    () => {
+      workspaceRevision += 1;
+      rainbowTConfStatus.value = 'idle';
+    },
+    { flush: 'sync' },
+  );
+
+  async function fetchRainbowTConf() {
+    const workspaceID = currentSpace.value;
+    if (!workspaceID || rainbowTConfStatus.value === 'loading') return;
+
+    const revision = workspaceRevision;
+    rainbowTConfStatus.value = 'loading';
+    try {
+      const switches = await CfgswitchService.getCfgSwitches({ workspaceID }, { interceptorErr: false });
+      if (revision !== workspaceRevision) return;
+      rainbowTConfStatus.value = switches?.rainbowTConf === true ? 'enabled' : 'disabled';
+    } catch {
+      if (revision === workspaceRevision) {
+        rainbowTConfStatus.value = 'error';
+      }
+    }
+  }
 
   // 空间状态
   enum spaceState {
     Disabled = 'Disabled',
+    Processing = 'Processing',
     Ready = 'Ready',
   }
 
   // 空间分类
   const statusTab = ref('');
 
+  // 使用全局 i18n 实例（store setup 内不可调用组件级 useI18n，vue-i18n ≥11.1.12 会抛错）
   const repositoryTypeMap: Record<string, string> = {
-    system: t('系统内置'),
+    system: i18n.global.t('系统内置'),
   };
 
   function getRepositoryTypeName(type?: string) {
@@ -64,13 +96,21 @@ export const useSpaceStore = defineStore('space', () => {
     return '--';
   }
 
-  // 获取空间列表
-  async function handleGetWorkspaceList(params?: Partial<ListWorkspacesRequest>) {
+  // 兼容既有调用方：获取失败时返回空数组，并保留上一次成功的列表。
+  function handleGetWorkspaceList(params?: Partial<ListWorkspacesRequest>) {
+    return refreshWorkspaceList(params).catch(() => []);
+  }
+
+  // 显式刷新入口：失败时保留列表并抛错，供错误空态和轮询判断请求结果。
+  async function refreshWorkspaceList(params?: Partial<ListWorkspacesRequest>) {
     isLoading.value = true;
-    list.value = await WorkspaceService.listWorkspaces(params).catch(() => []);
-    validateSpace();
-    isLoading.value = false;
-    return list.value;
+    try {
+      list.value = await WorkspaceService.listWorkspaces(params);
+      validateSpace();
+      return list.value;
+    } finally {
+      isLoading.value = false;
+    }
   }
   // 创建空间
   async function handleCreateWorkspace(params: CreateWorkspaceRequest) {
@@ -144,6 +184,8 @@ export const useSpaceStore = defineStore('space', () => {
     workspaceDetail,
     isBoundExistedBKCIProject,
     isLoading,
+    rainbowTConfStatus,
+    fetchRainbowTConf,
     statusTab,
     spaceState,
     routeViewKey,
@@ -151,6 +193,7 @@ export const useSpaceStore = defineStore('space', () => {
     validateSpace,
     updateCurrentSpace,
     handleGetWorkspaceList,
+    refreshWorkspaceList,
     handleCreateWorkspace,
     handleUpdateWorkspace,
     handleDeleteWorkspace,

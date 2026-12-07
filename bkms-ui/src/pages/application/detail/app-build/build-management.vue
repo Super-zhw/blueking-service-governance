@@ -19,8 +19,10 @@
 <template>
   <div class="w-full">
     <!-- 自定义 Header -->
-    <div class="h-[52px] flex items-center justify-between px-[24px] bg-[#FFF] shadow-[0_3px_4px_0_#0000000a]">
-      <div class="text-[16px] text-[#313238]">{{ $t('构建管理') }}</div>
+    <div
+      class="h-[52px] flex items-center justify-between px-[24px] bkms-bg-card shadow-[0_3px_4px_0_var(--bkms-shadow-header)]"
+    >
+      <div class="text-[16px] bkms-text-title">{{ $t('构建管理') }}</div>
       <Button
         text
         theme="primary"
@@ -30,7 +32,7 @@
         <span class="text-[14px]">{{ $t('构建配置') }}</span>
       </Button>
     </div>
-    <div class="px-[24px] py-[20px]">
+    <div class="p-[16px]">
       <Skeleton
         :loading="loading"
         theme="gray"
@@ -45,244 +47,250 @@
           <Layout.shape :width="400" />
           <Layout.table class="mt-[10px]" />
         </template>
-        <FlexRow>
-          <template #left>
-            <div class="flex">
-              <Button
-                v-if="isImageRegistry"
-                v-bk-tooltips="$t('应用的镜像来源为镜像仓库，无需执行构建')"
-                class="mr-[10px] w-[80px]"
-                disabled
-                theme="primary"
-              >
-                {{ $t('执行构建') }}
-              </Button>
-              <Popover
-                v-else
-                hide-ignore-reference
-                :is-show="showPopConfirm"
-                placement="bottom-start"
-                theme="light"
-                trigger="manual"
-              >
+        <div
+          class="overflow-hidden rounded-bkms-card bkms-bg-card p-[16px] shadow-[0_2px_4px_0_var(--bkms-shadow-card)]"
+        >
+          <FlexRow>
+            <template #left>
+              <div class="flex">
                 <Button
+                  v-if="isImageRegistry"
+                  v-bk-tooltips="$t('应用的镜像来源为镜像仓库，无需执行构建')"
                   class="mr-[10px] w-[80px]"
+                  disabled
                   theme="primary"
-                  @click="showPopConfirm = true"
                 >
                   {{ $t('执行构建') }}
                 </Button>
-                <template #content>
-                  <div @mousedown="dismissBranchSelectOnOutsideMouseDown">
-                    <div class="pb-[16px] text-[14px]">{{ $t('执行配置') }}</div>
-                    <Form
-                      ref="executeFormRef"
-                      form-type="vertical"
-                      :model="formData"
-                      :rules="rules"
-                    >
-                      <Form.FormItem
-                        :description="$t('值会通过变量 {0} 传给流水线', ['BKMS_REPO_REVISION'])"
-                        :label="$t('代码分支')"
-                        property="branch"
-                        :required="isBuildFieldRequired"
-                      >
-                        <!-- 代码分支 -->
-                        <RepoRefSelect
-                          ref="branchSelectRef"
-                          v-model="formData.branch"
-                          class="w-[400px]"
-                          :repository-id="repoAlias"
-                          :workspace-id="workspaceId"
-                          @branch-commit="handleBranchSelect"
-                        />
-                      </Form.FormItem>
-                      <Form.FormItem
-                        :description="$t('值会通过变量 {0} 传给流水线', ['BKMS_IMAGE_TAG'])"
-                        :label="$t('版本号（镜像 Tag）')"
-                        property="tag"
-                        :required="isBuildFieldRequired"
-                      >
-                        <Input
-                          v-model.trim="formData.tag"
-                          class="w-[400px]"
-                          clearable
-                          :placeholder="`${$t('请输入，例如')}v1.0.0-alpha.1`"
-                        />
-                        <p
-                          v-if="recommendTag"
-                          class="text-[#979BA5]"
-                        >
-                          {{ $t('推荐版本号') }}：{{ recommendTag }}
-                        </p>
-                      </Form.FormItem>
-                    </Form>
-                    <div class="flex justify-end mt-[10px]">
-                      <Button
-                        :loading="isLoading"
-                        size="small"
-                        theme="primary"
-                        @click="handleExecuteSource"
-                      >
-                        {{ $t('确认') }}
-                      </Button>
-                      <Button
-                        class="ml-[8px]"
-                        size="small"
-                        @click="showPopConfirm = false"
-                      >
-                        {{ $t('取消') }}
-                      </Button>
-                    </div>
-                  </div>
-                </template>
-              </Popover>
-              <Input
-                v-model.trim="searchValue"
-                class="w-[400px]"
-                clearable
-                :placeholder="
-                  createPlaceholder({
-                    labels: ['制品', '触发人'],
-                  })
-                "
-                type="search"
-                @focus="showPopConfirm = false"
-              />
-            </div>
-          </template>
-        </FlexRow>
-        <Table
-          auto-resize
-          class="mt-[16px] w-full build-table"
-          :data="buildList"
-          :pagination="pagination"
-          :row-config="{
-            isHover: true,
-            isCurrent: true,
-          }"
-          :settings="settings"
-          :show-settings="true"
-          :sort-config="sortConfig"
-          sync-resize
-          :tooltip-config="tooltipConfig"
-          @page-limit-change="pageSizeChange"
-          @page-value-change="pageChange"
-          @setting-change="handleSettingChange"
-        >
-          <template #empty>
-            <TableException
-              :type="curExceptionType"
-              @clear="handleClearFilters"
-              @refresh="fetchBuildList"
-            >
-            </TableException>
-          </template>
-          <TableColumn
-            field="buildNum"
-            fixed="left"
-            :label="$t('构建号')"
-            show-overflow="tooltip"
-            :width="100"
-          >
-            <template #default="{ row }">
-              <div
-                class="cursor-pointer flex items-center"
-                @click.stop="handleOpenBuildLog(row)"
-              >
-                <span
-                  v-if="row.buildNum"
-                  :class="[getColor(row.status)]"
+                <Popover
+                  v-else
+                  hide-ignore-reference
+                  :is-show="showPopConfirm"
+                  placement="bottom-start"
+                  theme="light"
+                  trigger="manual"
                 >
-                  {{ `#${row.buildNum}` }}
-                </span>
-                <span v-else>--</span>
-                <StatusIcon
-                  v-if="isRunning(row.status)"
-                  class="ml-[6px]"
-                  hide-text
-                  pending
+                  <Button
+                    class="mr-[10px] w-[80px]"
+                    theme="primary"
+                    @click="showPopConfirm = true"
+                  >
+                    {{ $t('执行构建') }}
+                  </Button>
+                  <template #content>
+                    <div @mousedown="dismissBranchSelectOnOutsideMouseDown">
+                      <div class="pb-[16px] text-[14px]">{{ $t('执行配置') }}</div>
+                      <Form
+                        ref="executeFormRef"
+                        form-type="vertical"
+                        :model="formData"
+                        :rules="rules"
+                      >
+                        <CodeRevisionField
+                          ref="branchSelectRef"
+                          v-model="formData.revision"
+                          v-model:revision-type="formData.revisionType"
+                          control-class="w-[400px]"
+                          :default-revision="defaultRevision"
+                          :description="$t('值会通过变量 {0} 传给流水线', ['BKMS_REPO_REVISION'])"
+                          :repository-id="repoAlias"
+                          :required="isBuildFieldRequired"
+                          :show-source="showCodeSource"
+                          :workspace-id="workspaceId"
+                          @confirm="handleRevisionConfirm"
+                        />
+                        <Form.FormItem
+                          :description="$t('值会通过变量 {0} 传给流水线', ['BKMS_IMAGE_TAG'])"
+                          :label="$t('版本号（镜像 Tag）')"
+                          property="tag"
+                          :required="isBuildFieldRequired"
+                        >
+                          <Input
+                            v-model.trim="formData.tag"
+                            class="w-[400px]"
+                            clearable
+                            :placeholder="`${$t('请输入，例如')}v1.0.0-alpha.1`"
+                          />
+                          <p
+                            v-if="recommendTag"
+                            class="bkms-text-secondary"
+                          >
+                            {{ $t('推荐版本号') }}：{{ recommendTag }}
+                          </p>
+                        </Form.FormItem>
+                      </Form>
+                      <div class="flex justify-end mt-[10px]">
+                        <Button
+                          :loading="isLoading"
+                          size="small"
+                          theme="primary"
+                          @click="handleExecuteSource"
+                        >
+                          {{ $t('确认') }}
+                        </Button>
+                        <Button
+                          class="ml-[8px]"
+                          size="small"
+                          @click="showPopConfirm = false"
+                        >
+                          {{ $t('取消') }}
+                        </Button>
+                      </div>
+                    </div>
+                  </template>
+                </Popover>
+                <Input
+                  v-model.trim="searchValue"
+                  class="w-[400px]"
+                  clearable
+                  :placeholder="
+                    createPlaceholder({
+                      labels: ['制品', '触发人'],
+                    })
+                  "
+                  type="search"
+                  @focus="showPopConfirm = false"
                 />
               </div>
             </template>
-          </TableColumn>
-          <TableColumn
-            field="sourceMaterial"
-            :label="$t('源材料')"
-            show-overflow="tooltip"
-            :width="200"
+          </FlexRow>
+          <Table
+            auto-resize
+            class="mt-[16px] w-full build-table"
+            :data="buildList"
+            :pagination="count > 0 ? pagination : null"
+            :row-config="{
+              isHover: true,
+              isCurrent: true,
+            }"
+            :settings="settings"
+            :show-settings="true"
+            :sort-config="sortConfig"
+            sync-resize
+            :tooltip-config="tooltipConfig"
+            @page-limit-change="pageSizeChange"
+            @page-value-change="pageChange"
+            @setting-change="handleSettingChange"
           >
-            <template #default="{ row }">
-              <div
-                v-if="row.sourceMaterial"
-                class="flex items-center"
+            <template #empty>
+              <TableException
+                :type="curExceptionType"
+                @clear="handleClearFilters"
+                @refresh="fetchBuildList"
               >
-                <span class="bkms-icon bkms-icon-branchs mr-[5px]"></span>
-                <span>{{ row.sourceMaterial.revision }}</span>
-                <span class="bkms-icon bkms-icon-commit mx-[5px] text-[18px]"></span>
-                <Button
-                  :disabled="!row.sourceMaterial.commitID"
-                  text
-                  theme="primary"
-                  @click.stop="handleToCommit(row.sourceMaterial.commitUrl)"
+              </TableException>
+            </template>
+            <TableColumn
+              field="buildNum"
+              fixed="left"
+              :label="$t('构建号')"
+              show-overflow="tooltip"
+              :width="100"
+            >
+              <template #default="{ row }">
+                <div
+                  class="cursor-pointer flex items-center"
+                  @click.stop="handleOpenBuildLog(row)"
                 >
-                  {{ row.sourceMaterial.commitID.slice(0, 8) }}
-                </Button>
-              </div>
-              <span v-else>--</span>
-            </template>
-          </TableColumn>
-          <TableColumn
-            field="creator"
-            :label="$t('触发人')"
-            show-overflow="tooltip"
-            :width="120"
-          >
-            <template #default="{ row }">
-              <span class="text-[12px]">{{ row?.creator || '--' }}</span>
-            </template>
-          </TableColumn>
-          <TableColumn
-            field="createAt"
-            :label="$t('构建开始时间')"
-            show-overflow="tooltip"
-            sortable
-            :width="180"
-          >
-          </TableColumn>
-          <TableColumn
-            field="updatedAt"
-            :label="$t('构建结束时间')"
-            show-overflow="tooltip"
-            sortable
-            :width="180"
-          >
-          </TableColumn>
-          <TableColumn
-            field="constructionTime"
-            :label="$t('构建耗时')"
-            show-overflow="tooltip"
-            sortable
-            :width="120"
-          >
-            <template #default="{ row }">
-              {{ row?.constructionTime || '--' }}
-            </template>
-          </TableColumn>
-          <TableColumn
-            field="products"
-            :label="$t('制品')"
-            :min-width="200"
-            show-overflow="tooltip"
-          >
-            <template #default="{ row }">
-              <HoverCopy
-                :copy-value="row?.products"
-                :text="row?.products"
-              />
-            </template>
-          </TableColumn>
-        </Table>
+                  <span
+                    v-if="row.buildNum"
+                    :class="[getColor(row.status)]"
+                  >
+                    {{ `#${row.buildNum}` }}
+                  </span>
+                  <span v-else>--</span>
+                  <StatusIcon
+                    v-if="isRunning(row.status)"
+                    class="ml-[6px]"
+                    hide-text
+                    pending
+                  />
+                </div>
+              </template>
+            </TableColumn>
+            <TableColumn
+              field="sourceMaterial"
+              :label="$t('源材料')"
+              show-overflow="tooltip"
+              :width="200"
+            >
+              <template #default="{ row }">
+                <div
+                  v-if="row.sourceMaterial"
+                  class="flex min-w-0 max-w-full items-center"
+                >
+                  <!-- 与蓝盾一致：分支 / Tag / CommitID 都用分支图标标修订，短哈希另用 commit 图标 -->
+                  <span class="bkms-icon bkms-icon-branchs mr-[5px] shrink-0"></span>
+                  <span class="truncate">{{ row.sourceMaterial.revision }}</span>
+                  <span class="bkms-icon bkms-icon-commit mx-[5px] shrink-0 text-[18px]"></span>
+                  <Button
+                    class="shrink-0"
+                    :disabled="!row.sourceMaterial.commitID"
+                    text
+                    theme="primary"
+                    @click.stop="handleToCommit(row.sourceMaterial.commitUrl)"
+                  >
+                    {{ row.sourceMaterial.commitID.slice(0, 8) }}
+                  </Button>
+                </div>
+                <span v-else>--</span>
+              </template>
+            </TableColumn>
+            <TableColumn
+              field="creator"
+              :label="$t('触发人')"
+              show-overflow="tooltip"
+              :width="120"
+            >
+              <template #default="{ row }">
+                <UserDisplay
+                  class="text-[12px]"
+                  :value="row?.creator"
+                />
+              </template>
+            </TableColumn>
+            <TableColumn
+              field="createAt"
+              :label="$t('构建开始时间')"
+              show-overflow="tooltip"
+              sortable
+              :width="180"
+            >
+            </TableColumn>
+            <TableColumn
+              field="updatedAt"
+              :label="$t('构建结束时间')"
+              show-overflow="tooltip"
+              sortable
+              :width="180"
+            >
+            </TableColumn>
+            <TableColumn
+              field="constructionTime"
+              :label="$t('构建耗时')"
+              show-overflow="tooltip"
+              sortable
+              :width="120"
+            >
+              <template #default="{ row }">
+                {{ row?.constructionTime || '--' }}
+              </template>
+            </TableColumn>
+            <TableColumn
+              field="products"
+              :label="$t('制品')"
+              :min-width="200"
+              show-overflow="tooltip"
+            >
+              <template #default="{ row }">
+                <HoverCopy
+                  :copy-value="row?.products"
+                  :text="row?.products"
+                />
+              </template>
+            </TableColumn>
+          </Table>
+        </div>
       </Skeleton>
     </div>
 
@@ -299,7 +307,8 @@
       v-model:builder-data="builderData"
       v-model:is-show="showBuilderSideslider"
       :app-name="appDetailStore.appDetail?.name"
-      :language="appDetailStore.appDetail?.appModelSpec?.trpcSpec?.language"
+      :language="appDetailStore.appDetail?.language"
+      :saving="savingBuilderConfig"
       :type="builderType"
       @confirm="handleUpdateBuildConfig(builderData)"
     />
@@ -313,15 +322,15 @@
 <script lang="ts" setup>
   import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 
-  import { Table, TableColumn } from '@blueking/table';
+  import { type ISettings, Table, TableColumn } from '@blueking/table';
   import { useDebounce } from '@vueuse/core';
   import { Button, Form, Input, Message, Popover } from 'bkui-vue';
   import { cloneDeep } from 'lodash-es';
-  import { ISettings } from 'node_modules/@blueking/table/typings/components/setting-column/Index.vue';
   import { useI18n } from 'vue-i18n';
   import { type BuildConfigOutputObj } from '~/@types/v1/app';
   import { type BuildRecordOutputObj, type UpdateBuildConfigRequest } from '~/@types/v1/builds';
   import { BuildsService } from '~/api/modules/v1';
+  import { type RevisionType, revisionRequestFields, sourceMaterialText } from '~/components/code-revision/revision';
   import Layout from '~/components/skeleton/skeleton-layout';
   import { isHelmLikeAppType } from '~/composables/app-type';
   import { useAppRepoRefSelect } from '~/composables/use-app-repo-ref-select';
@@ -385,16 +394,17 @@
       commitID: string;
       commitUrl: string;
       revision: string;
+      revisionType?: string;
     };
     status: string;
     updatedAt: string;
   };
   type statusType = 'FAILED' | 'RUNNING' | 'SUCCEED' | 'UNKNOWN';
   const statusColor: Record<statusType, string> = {
-    RUNNING: 'text-[#3d86ff]',
-    SUCCEED: 'text-[#30b061]',
-    FAILED: 'text-[#ec4343]',
-    UNKNOWN: 'text-[#ffb848]',
+    RUNNING: 'text-bkms-brand-3',
+    SUCCEED: 'text-bkms-success-2',
+    FAILED: 'text-bkms-danger-2',
+    UNKNOWN: 'text-bkms-warning-alt',
   };
   const failedStatus = ['failed', 'pollingBroken'];
 
@@ -409,6 +419,7 @@
       operator: record.operator || fallback.operator || '',
       pipelineID: record.pipelineID || fallback.pipelineID || '',
       revision: record.revision || fallback.revision || '',
+      revisionType: record.revisionType || fallback.revisionType,
       status: record.status ? normalizeBuildStatus(record.status) : fallback.status || 'warning',
     };
   }
@@ -439,7 +450,7 @@
         return undefined;
       }
       // 返回自定义 tooltip 内容：版本号 + commitID 前 8 位
-      return `${row.sourceMaterial.revision} ${row.sourceMaterial.commitID.slice(0, 8)}`;
+      return sourceMaterialText(row.sourceMaterial);
     },
   };
 
@@ -479,21 +490,19 @@
 
   // 执行操作相关的表单数据
   const isBuildFieldRequired = computed(() => appDetailStore.appDetail?.buildConfig?.pipelineBuildConfig === null);
+  // 自定义蓝盾流水线不展示代码来源，表单保持原来的代码分支
+  const showCodeSource = computed(() => appDetailStore.appDetail?.buildConfig?.sourceType !== 'pipeline');
+  const defaultRevision = ref('');
   const formData = ref<{
-    branch: string;
+    revision: string;
+    revisionType: RevisionType;
     tag: string;
   }>({
-    branch: '',
+    revision: '',
+    revisionType: 'branch',
     tag: '',
   });
   const rules = {
-    branch: [
-      {
-        validator: (value: string) => value.length,
-        message: t('分支不能为空'),
-        trigger: ['blur', 'change'],
-      },
-    ],
     tag: [
       {
         validator: (value: string) => value.length,
@@ -523,18 +532,21 @@
   // 推荐版本号（模板展示用）
   const recommendTag = ref('');
   // 获取推荐版本号
-  const { getDefaultBranch, fetchRecommendTag } = useRecommendTag(() => formData.value.branch, {
-    manualFetchOnly: computed(() => !repoAlias.value),
-    onRecommend: tag => {
-      if (!showPopConfirm.value) return;
-      formData.value.tag = tag;
-      recommendTag.value = tag;
+  const { getDefaultBranch, fetchRecommendTag } = useRecommendTag(
+    () => ({ revisionType: formData.value.revisionType, revision: formData.value.revision }),
+    {
+      manualFetchOnly: computed(() => !repoAlias.value),
+      onRecommend: tag => {
+        if (!showPopConfirm.value) return;
+        formData.value.tag = tag;
+        recommendTag.value = tag;
+      },
     },
-  });
+  );
 
-  /** 分支确认后拉取推荐 Tag（Select 选中 / Input change 防抖后 / prepare 回填） */
-  function handleBranchSelect(branch: string) {
-    if (branch) fetchRecommendTag(branch);
+  /** 来源或修订确认后重算推荐版本号，包括用户改过的版本号 */
+  function handleRevisionConfirm() {
+    fetchRecommendTag();
   }
 
   // 打开：复位表单并回填默认分支；关闭：收起分支下拉
@@ -543,12 +555,13 @@
       resetBranchSelect();
       return;
     }
-    formData.value = { branch: '', tag: '' };
+    defaultRevision.value = getDefaultBranch();
+    formData.value = { revision: '', revisionType: 'branch', tag: '' };
     recommendTag.value = '';
-    await prepareBranchAfterMount(getDefaultBranch());
+    await prepareBranchAfterMount(defaultRevision.value);
     // 流水线模式无 repoAlias，prepare 不会触发 branch-commit，需主动拉取推荐版本号
     if (!repoAlias.value) {
-      await fetchRecommendTag('');
+      await fetchRecommendTag();
     }
     executeFormRef.value?.clearValidate?.();
   });
@@ -583,6 +596,7 @@
       sourceMaterial: item.extras?.BK_CI_GIT_REPO_URL
         ? {
             revision: item.revision || '',
+            revisionType: item.revisionType || 'branch',
             commitID: item.commitID || '',
             commitUrl: `${item.extras.BK_CI_GIT_REPO_URL.replace(/\.git$/, '')}/commit/${item.extras?.BK_CI_GIT_REPO_HEAD_COMMIT_ID}`,
           }
@@ -610,8 +624,8 @@
     const result = await BuildsService.createBuild(
       {
         appID: appDetailStore.appID,
-        branch: formData.value.branch,
         imageTag: formData.value.tag,
+        ...revisionRequestFields(showCodeSource.value, formData.value.revisionType, formData.value.revision),
       },
       { interceptorErr: false },
     )
@@ -768,6 +782,7 @@
   const showBuilderSideslider = ref(false);
   const builderData = ref<BuildConfigOutputObj>({} as BuildConfigOutputObj);
   const builderType = ref<'codeRepository' | 'pipeline'>('codeRepository');
+  const savingBuilderConfig = ref(false);
 
   /**
    * 格式化构建配置为 API 请求参数
@@ -826,10 +841,13 @@
    * @param value 构建配置数据
    */
   async function handleUpdateBuildConfig(value: BuildConfigOutputObj) {
+    if (savingBuilderConfig.value) return;
+    savingBuilderConfig.value = true;
     const params = formatUpdateBuildConfig(value);
     const result = await BuildsService.updateBuildConfig(params, { validateCode: false })
       .then(() => true)
       .catch(() => false);
+    savingBuilderConfig.value = false;
 
     if (result) {
       Message({
@@ -849,10 +867,12 @@
   .action-tab-wrapper {
     overflow-y: auto !important;
   }
+
   :deep(.build-table) {
     ::-webkit-scrollbar {
       height: 8px !important;
     }
+
     .vxe-cell--sort {
       height: 20px;
       padding: 0 3px;

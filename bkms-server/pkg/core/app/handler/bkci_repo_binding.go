@@ -19,40 +19,75 @@
 package handler
 
 import (
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/bkintegrations/bkci"
+	"github.com/pkg/errors"
+
 	build "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/image"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/coderepo"
+	coderepoapierrs "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/coderepo/apierrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/sourcectl"
 )
 
-func collectBKCIRepositoriesForCreateApp(
+// collectRepositoriesForCreateApp 创建应用时要保存的代码库
+func collectRepositoriesForCreateApp(
+	workspaceID string,
 	appType string,
 	helmSpec *bkmsapp.HelmSpec,
 	buildConfig *build.Config,
-) []bkci.RepositoryInitSpec {
-	var repos []bkci.RepositoryInitSpec
+) []coderepo.SaveSpec {
+	var repos []coderepo.SaveSpec
 
 	if buildConfig != nil && buildConfig.SourceType == build.SourceTypeCodeRepository && buildConfig.CodeRepo != nil {
-		repos = append(repos, bkci.RepositoryInitSpec{
-			URL:   buildConfig.CodeRepo.RepoURL,
-			Alias: buildConfig.CodeRepo.RepoAlias,
+		repos = append(repos, coderepo.SaveSpec{
+			WorkspaceID: workspaceID,
+			Provider:    string(buildConfig.CodeRepo.Type),
+			URL:         buildConfig.CodeRepo.RepoURL,
+			Alias:       buildConfig.CodeRepo.RepoAlias,
+			Username:    buildConfig.CodeRepo.Username,
+			Password:    buildConfig.CodeRepo.Password,
 		})
 	}
 
-	if bkmsapp.IsHelmBasedType(appType) && helmSpec != nil {
-		repos = append(repos, helmSourceRepositoriesToBind(helmSpec.HelmSource)...)
+	if appruntime.IsHelmBasedType(appType) && helmSpec != nil {
+		repos = append(repos, helmSourceRepositoriesToSave(workspaceID, helmSpec.HelmSource)...)
 	}
 
 	return repos
 }
 
-func helmSourceRepositoriesToBind(helmSource *bkmsapp.HelmSource) []bkci.RepositoryInitSpec {
+// helmSourceRepositoriesToSave Helm Git 来源要保存的代码库
+func helmSourceRepositoriesToSave(workspaceID string, helmSource *bkmsapp.HelmSource) []coderepo.SaveSpec {
 	if helmSource == nil ||
 		helmSource.RepoType != bkmsapp.HelmSourceRepoTypeGit ||
 		helmSource.GitRepoConfig == nil {
 		return nil
 	}
-	return []bkci.RepositoryInitSpec{{
-		URL:   helmSource.GitRepoConfig.RepoURL,
-		Alias: helmSource.GitRepoConfig.RepoAlias,
+	return []coderepo.SaveSpec{{
+		WorkspaceID: workspaceID,
+		Provider:    string(helmSource.GitRepoConfig.Type),
+		URL:         helmSource.GitRepoConfig.RepoURL,
+		Alias:       helmSource.GitRepoConfig.RepoAlias,
+		Username:    helmSource.GitRepoConfig.Username,
+		Password:    helmSource.GitRepoConfig.Password,
 	}}
+}
+
+// resolveHelmGitRepo 确定 Helm Git 来源的代码源与别名
+func resolveHelmGitRepo(helmSource *bkmsapp.HelmSource) error {
+	if helmSource == nil || helmSource.RepoType != bkmsapp.HelmSourceRepoTypeGit || helmSource.GitRepoConfig == nil {
+		return nil
+	}
+	gitRepo := helmSource.GitRepoConfig
+	provider, err := sourcectl.Resolve(string(gitRepo.Type))
+	if err != nil {
+		return bkerrs.Match(errors.Wrap(err, "resolve source provider of helm git repository"), coderepoapierrs.Rules)
+	}
+	alias, err := coderepo.ResolveAlias(provider, gitRepo.RepoURL, gitRepo.RepoAlias)
+	if err != nil {
+		return bkerrs.Match(errors.Wrap(err, "resolve alias of helm git repository"), coderepoapierrs.Rules)
+	}
+	gitRepo.Type, gitRepo.RepoAlias = bkmsapp.GitRepoType(provider.Name), alias
+	return nil
 }

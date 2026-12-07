@@ -19,32 +19,33 @@
 package appcfg
 
 import (
-	"context"
 	"slices"
 	"time"
 
-	"github.com/pkg/errors"
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	log "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/logging"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/cloudapi/bscp"
 )
 
 // AppConfigFileDef 配置文件的逻辑身份，存储在 app_config_file_defs 集合。
 // 一条 def 对应一或多条 AppConfigFile（默认实例 + 环境实例）。
 type AppConfigFileDef struct {
-	ID         bson.ObjectID `bson:"_id,omitempty"`
-	AppID      string        `bson:"appID"`
-	Name       string        `bson:"name"`
-	ConfigKind ConfigKind    `bson:"configKind"`
+	ID bson.ObjectID `bson:"_id,omitempty"`
+	// TenantID 所属租户，由 store 层自动写入
+	TenantID   string     `json:"-" bson:"tenantID"`
+	AppID      string     `bson:"appID"`
+	Name       string     `bson:"name"`
+	ConfigKind ConfigKind `bson:"configKind"`
 	// MountDir 容器内挂载目录（如 /usr/local/trpc/bin）。
 	// 容器内完整路径 = filepath.Join(MountDir, Name)。
 	MountDir string `bson:"mountDir,omitempty"`
 	// EnvConfigMode 环境配置模式（统一配置 / 按环境独立配置）。
-	EnvConfigMode EnvConfigMode `bson:"envConfigMode"`
-	Creator       string        `bson:"creator"`
-	CreatedAt     time.Time     `bson:"createdAt"`
+	EnvConfigMode EnvConfigMode `bson:",inline"`
+	// EnableEnvVarRender 是否启用环境变量渲染（编译期 ${{ env.KEY }} 替换 + 运行时占位符替换）。
+	// framework 始终为 true 且不可修改；plain 默认为 false，可通过 def 更新接口修改。
+	EnableEnvVarRender bool      `bson:"enableEnvVarRender"`
+	Creator            string    `bson:"creator"`
+	CreatedAt          time.Time `bson:"createdAt"`
 }
 
 // AppConfigFile 应用配置文件，如 Helm values 文件、tRPC 配置文件等。
@@ -61,6 +62,8 @@ type AppConfigFileDef struct {
 //   - tRPC/TAF：EnvName 为空表示默认配置，非空表示环境配置；同一 appID + envName 最多一条记录
 type AppConfigFile struct {
 	ID bson.ObjectID `bson:"_id,omitempty"`
+	// TenantID 所属租户，由 store 层自动写入
+	TenantID string `json:"-" bson:"tenantID"`
 	// DefID 关联的 AppConfigFileDef 记录 ID。
 	DefID bson.ObjectID `bson:"defID,omitempty"`
 	// AppID 所属应用 ID。
@@ -86,7 +89,9 @@ type AppConfigFile struct {
 
 // AppConfigFileVersion 配置文件的不可变版本记录。
 type AppConfigFileVersion struct {
-	ID              bson.ObjectID `bson:"_id,omitempty"`
+	ID bson.ObjectID `bson:"_id,omitempty"`
+	// TenantID 所属租户，由 store 层自动写入
+	TenantID        string        `json:"-" bson:"tenantID"`
 	AppConfigFileID bson.ObjectID `bson:"appConfigFileID"`
 	// DefID 关联的 AppConfigFileDef 记录 ID。
 	DefID bson.ObjectID `bson:"defID,omitempty"`
@@ -123,6 +128,11 @@ type EnvConfigMode struct {
 	// MountedEnvNames 表示当前文件的挂载环境范围：
 	// nil = 对所有环境生效；非 nil 空切片 = 不挂载到任何环境；非空 = 仅对列出的环境生效。
 	MountedEnvNames []string `bson:"mountedEnvNames"`
+	// EnvContentStrategy 框架文件的环境内容策略。
+	// overlay：环境内容是补丁，部署时与默认配置合并。
+	// overwrite：环境内容是完整配置，之后修改默认配置不影响已单独配置的环境。
+	// 仅 framework 定义写入该字段。新建时会写入初始值，后续创建环境实例/展示内容均读取该持久化字段。
+	EnvContentStrategy EnvContentStrategy `bson:"envContentStrategy,omitempty"`
 }
 
 // ContainsEnv 判断指定环境名是否在 MountedEnvNames 列表中。
@@ -178,44 +188,6 @@ type BSCPConfig struct {
 	ConfigID string `bson:"configID"`
 }
 
-// FetchContent 获取 BSCP 配置对应的配置内容。
-func (c *BSCPConfig) FetchContent(ctx context.Context) (string, error) {
-	if c == nil {
-		return "", errors.New("bscp config cannot be nil")
-	}
-
-	// 1. 初始化客户端
-	client, err := bscp.New(auth.MustGetUser(ctx))
-	if err != nil {
-		return "", errors.Wrap(err, "initial bscp client")
-	}
-
-	// 2. 获取服务下的版本列表
-	versions, err := client.ListServiceVersions(ctx, c.BizID, c.ServiceID)
-	if err != nil {
-		return "", errors.Wrap(err, "list bscp service versions")
-	}
-
-	// 3. 找到最新的全量发布的已上线版本
-	ver := versions.LatestFullyReleased()
-	if ver == nil {
-		return "", errors.New("no fully released version")
-	}
-
-	// 4. 获取服务版本下的配置 & 提取配置内容
-	cfg, err := client.GetServiceConfig(ctx, c.BizID, c.ServiceID, ver.ID, c.ConfigID)
-	if err != nil {
-		return "", errors.Wrap(err, "get bscp service config")
-	}
-
-	content, err := cfg.Content(ctx)
-	if err != nil {
-		return "", errors.Wrap(err, "get bscp config content")
-	}
-
-	return content, nil
-}
-
 // initializeContentFields 根据文件类型和内容来源初始化 Content / OverlayContent 字段。
 // refs: design_notes/multiple_values.md
 func (acf *AppConfigFile) initializeContentFields(
@@ -240,16 +212,6 @@ func (acf *AppConfigFile) initializeContentFields(
 	if fileType == AppConfigFileTypeOverlay && contentSourceType == ContentSourceTypeLocal {
 		acf.OverlayContent = &emptyStr
 	}
-}
-
-// AppValuesConfig 应用的 values 文件配置，当前包含默认 values 文件 ID，后续可扩展更多字段。
-type AppValuesConfig struct {
-	// ID 唯一标识。
-	ID bson.ObjectID `bson:"_id,omitempty"`
-	// AppID 所属应用 ID。
-	AppID string `bson:"appID"`
-	// DefaultAppConfigFileID 默认配置文件 ID。
-	DefaultAppConfigFileID *bson.ObjectID `bson:"defaultAppConfigFileID,omitempty"`
 }
 
 // AppConfigFileWithDef 配置文件记录 + def 信息的组合视图，供 service/handler 层使用。
@@ -280,5 +242,8 @@ func applyStaticDefFields(def *AppConfigFileDef, update FileDefUpdate) {
 	}
 	if update.MountDir != nil {
 		def.MountDir = *update.MountDir
+	}
+	if update.EnableEnvVarRender != nil {
+		def.EnableEnvVarRender = *update.EnableEnvVarRender
 	}
 }

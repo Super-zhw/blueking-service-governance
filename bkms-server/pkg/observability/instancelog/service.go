@@ -30,11 +30,13 @@ import (
 	"github.com/TencentBlueKing/gopkg/mapx"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime"
 	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
 	appmodeldeploy "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/appmodel"
 	k8sclient "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/kubernetes/client"
@@ -77,17 +79,21 @@ type LogEntry struct {
 // 包括：获取集群环境信息、创建 PodClient、确定容器名称
 func NewLogManager(
 	ctx context.Context,
-	deployRecordStore appmodeldeploy.RecordStore,
+	db *mongo.Database,
 	app *bkmsapp.Application,
 	env *envmodel.Environment,
 	trafficLaneName string,
 	instanceID string,
 ) (*LogManager, error) {
-	podClient := k8sclient.NewPodClient(cluster.NewConfig(env.Cluster.ClusterID))
+	clusterCfg, err := cluster.NewConfigForWorkspace(ctx, env.WorkspaceID, env.Cluster.ClusterID)
+	if err != nil {
+		return nil, errors.Wrap(err, "build cluster config")
+	}
+	podClient := k8sclient.NewPodClient(clusterCfg)
 	namespace := env.Cluster.Namespace
 	containerName := defaults.WorkloadMainContainerName
-	if bkmsapp.IsAppModelType(app.Type) {
-		record, err := deployRecordStore.GetLatest(ctx, app.ID, env.Name, trafficLaneName)
+	if appruntime.IsAppModelType(app.Type) {
+		record, err := appmodeldeploy.GetLatestRecord(ctx, db, app.ID, env.Name, trafficLaneName)
 		if err != nil {
 			return nil, errors.Wrapf(err, "get latest deploy record for app %s", app.ID)
 		}

@@ -24,7 +24,10 @@
     :width="960"
     @closed="handleClose"
   >
-    <div class="py-[16px] px-[24px]">
+    <div
+      class="py-[16px] px-[24px]"
+      :inert="saving"
+    >
       <Form
         ref="formRef"
         form-type="vertical"
@@ -38,6 +41,7 @@
         >
           <Button.ButtonGroup class="flex items-center w-[420px]">
             <Button
+              v-if="!frontendFeatures.sourceProvidersUnavailable"
               class="flex-1"
               :selected="currentBuilderType === 'codeRepository'"
               @click="toggleBuilderType('codeRepository')"
@@ -51,18 +55,16 @@
             >
           </Button.ButtonGroup>
         </Form.FormItem>
-        <div v-if="currentBuilderType === 'codeRepository'">
-          <Form.FormItem
-            :label="$t('代码库')"
-            property="repoBuildConfig.repoURL"
-            required
-          >
-            <GitSelector
-              v-model="builderData!.repoBuildConfig!.repoURL"
-              :workspace="spaceStore.currentSpace"
-              @change="handleProjectChange"
-            />
-          </Form.FormItem>
+        <div v-if="currentBuilderType === 'codeRepository' && !frontendFeatures.sourceProvidersUnavailable">
+          <GitRepositoryForm
+            v-if="builderData.repoBuildConfig"
+            ref="gitRepositoryRef"
+            :baseline="initialGitRepository"
+            :config="builderData.repoBuildConfig"
+            is-edit-mode
+            :workspace="spaceStore.currentSpace"
+            @change="handleProjectChange"
+          />
           <Form.FormItem
             class="flex-none"
             :label="$t('默认分支')"
@@ -98,15 +100,16 @@
             </Form.FormItem>
           </template>
           <!-- 平台通用构建 -->
-          <template v-else-if="builderData!.repoBuildConfig!.imageBuildMode === 'platform'">
+          <template v-else-if="platformBuildSupported && builderData!.repoBuildConfig!.imageBuildMode === 'platform'">
             <Form.FormItem
+              v-if="requiresBuilderImage"
               :label="$t('构建镜像')"
               required
             >
               <div v-bkloading="{ loading: repoInfoLoading, size: 'small' }">
                 <ImageModeSelect
                   v-model="builderData!.repoBuildConfig!.platformBuildConfig!.builderImage"
-                  :language="props.language"
+                  :language="effectiveLanguage"
                   :repo-info="workspaceRepoInfo"
                   :repo-info-loading="repoInfoLoading"
                   type="builder"
@@ -122,8 +125,10 @@
               <div v-bkloading="{ loading: repoInfoLoading, size: 'small' }">
                 <ImageModeSelect
                   v-model="builderData!.repoBuildConfig!.platformBuildConfig!.runnerImage"
-                  :language="props.language"
-                  :peer-image-value="builderData!.repoBuildConfig!.platformBuildConfig!.builderImage"
+                  :language="effectiveLanguage"
+                  :peer-image-value="
+                    requiresBuilderImage ? builderData!.repoBuildConfig!.platformBuildConfig!.builderImage : ''
+                  "
                   :repo-info="workspaceRepoInfo"
                   :repo-info-loading="repoInfoLoading"
                   type="runner"
@@ -132,13 +137,25 @@
                 />
               </div>
             </Form.FormItem>
+            <Form.FormItem
+              :label="$t('产物目录')"
+              property="repoBuildConfig.platformBuildConfig.artifactDir"
+            >
+              <Input
+                v-model="builderData!.repoBuildConfig!.platformBuildConfig!.artifactDir"
+                clearable
+                :placeholder="artifactDirPlaceholder"
+                @blur="handleArtifactDirBlur"
+                @clear="handleArtifactDirClear"
+              />
+            </Form.FormItem>
             <!-- 高级命令 -->
             <Form.FormItem
               class="!block"
               :label="$t('高级命令')"
             >
               <ToggleCard
-                class="bg-[#fff] rounded-[2px] border-[1px] border-[#e5e5e5]"
+                class="bkms-bg-card rounded-bkms-card border-[1px] bkms-line-light"
                 content-class="p-[16px]"
                 :model-value="false"
                 type="normal"
@@ -149,20 +166,24 @@
                 </template>
                 <div class="mb-[24px] last:mb-0">
                   <div class="flex items-center gap-[8px] mb-[8px]">
-                    <span class="text-[14px] text-[#313238]">{{ $t('编译前置命令') }}</span>
-                    <Tag theme="info">{{ $t('builder 阶段') }}</Tag>
+                    <span class="text-[14px] bkms-text-title">{{ $t('编译前置命令') }}</span>
+                    <Tag :theme="requiresBuilderImage ? 'info' : 'success'">{{
+                      requiresBuilderImage ? $t('builder 阶段') : $t('runner 阶段')
+                    }}</Tag>
                   </div>
                   <Input
                     v-model="preBuildText"
-                    :placeholder="$t('在 go build 之前执行，如代码生成、安装工具等')"
+                    :placeholder="preBuildPlaceholder"
                     :rows="4"
                     type="textarea"
                   />
                 </div>
                 <div class="mb-[24px] last:mb-0">
                   <div class="flex items-center gap-[8px] mb-[8px]">
-                    <span class="text-[14px] text-[#313238]">{{ $t('编译命令') }}</span>
-                    <Tag theme="info">{{ $t('builder 阶段') }}</Tag>
+                    <span class="text-[14px] bkms-text-title">{{ $t('编译命令') }}</span>
+                    <Tag :theme="requiresBuilderImage ? 'info' : 'success'">{{
+                      requiresBuilderImage ? $t('builder 阶段') : $t('runner 阶段')
+                    }}</Tag>
                   </div>
                   <Input
                     v-model="buildText"
@@ -173,11 +194,15 @@
                   <BuildOutputHint
                     :app-name="props.appName"
                     class="mt-[16px]"
+                    :requires-builder-image="requiresBuilderImage"
                   />
                 </div>
-                <div class="mb-[24px] last:mb-0">
+                <div
+                  v-if="requiresBuilderImage"
+                  class="mb-[24px] last:mb-0"
+                >
                   <div class="flex items-center gap-[8px] mb-[8px]">
-                    <span class="text-[14px] text-[#313238]">{{ $t('打包额外文件') }}</span>
+                    <span class="text-[14px] bkms-text-title">{{ $t('打包额外文件') }}</span>
                     <Tag theme="success">{{ $t('runner 阶段') }}</Tag>
                   </div>
                   <Input
@@ -186,7 +211,7 @@
                     :rows="4"
                     type="textarea"
                   />
-                  <p class="mt-[4px] leading-[20px] text-[#c4c6cc]">
+                  <p class="mt-[4px] leading-[20px] text-bkms-navy-5">
                     {{
                       $t(
                         '文件会按相对路径打包到运行镜像的 /app 目录，例如 data/privatekey.pem 打包后为 /app/data/privatekey.pem。',
@@ -196,7 +221,7 @@
                 </div>
                 <div class="mb-[24px] last:mb-0">
                   <div class="flex items-center gap-[8px] mb-[8px]">
-                    <span class="text-[14px] text-[#313238]">{{ $t('运行环境命令') }}</span>
+                    <span class="text-[14px] bkms-text-title">{{ $t('运行环境命令') }}</span>
                     <Tag theme="success">{{ $t('runner 阶段') }}</Tag>
                   </div>
                   <Input
@@ -208,16 +233,16 @@
                 </div>
                 <div class="mb-[24px] last:mb-0">
                   <div class="flex items-center gap-[8px] mb-[8px]">
-                    <span class="text-[14px] text-[#313238]">{{ $t('镜像入口命令') }}</span>
+                    <span class="text-[14px] bkms-text-title">{{ $t('镜像入口命令') }}</span>
                     <Tag theme="success">{{ $t('runner 阶段') }}</Tag>
                   </div>
                   <Input
                     v-model.trim="builderData!.repoBuildConfig!.platformBuildConfig!.commands!.start"
-                    :placeholder="$t('留空则使用平台默认：运行编译产物二进制')"
+                    :placeholder="startPlaceholder"
                     :rows="4"
                     type="textarea"
                   />
-                  <p class="mt-[4px] leading-[20px] text-[#c4c6cc]">
+                  <p class="mt-[4px] leading-[20px] text-bkms-navy-5">
                     {{ $t('写入镜像的默认启动方式（ENTRYPOINT），构建时固化到镜像中。部署时可被「运行命令」覆盖') }}
                   </p>
                 </div>
@@ -251,7 +276,7 @@
               :workspace="spaceStore.currentSpace"
               @update:model-value="getParamsData"
             />
-            <div class="text-[12px] text-[#979ba5]">
+            <div class="text-[12px] bkms-text-secondary">
               {{ $t('需要保证流水线会将构建的镜像推送到当前空间的镜像仓库下') }}
               <Button
                 text
@@ -270,7 +295,7 @@
           >
             <div
               v-bkloading="{ loading: paramsLoading }"
-              class="bg-[#F5F7FA] px-[24px] pt-[16px]"
+              class="bkms-bg-page rounded-bkms-card px-[24px] pt-[16px]"
             >
               <PipelineParamsForm
                 ref="pipelineParamsRef"
@@ -278,13 +303,13 @@
               />
             </div>
           </Form.FormItem>
-          <Exception
+          <BkmsException
             v-else
             :description="builderData.pipelineBuildConfig?.pipelineID ? $t('流水线无参数配置') : $t('请先选择流水线')"
             scene="part"
             type="empty"
           >
-          </Exception>
+          </BkmsException>
           <!-- 流水线-推荐版本号 -->
           <TagConfigForm
             v-model="tagConfig"
@@ -298,6 +323,12 @@
       <div class="flex items-center">
         <Button
           class="min-w-[88px]"
+          :disabled="
+            currentBuilderType === 'codeRepository' &&
+            builderData.repoBuildConfig?.imageBuildMode === 'platform' &&
+            !platformBuildSupported
+          "
+          :loading="validating || saving"
           theme="primary"
           @click="handleSave"
         >
@@ -317,30 +348,43 @@
 <script lang="ts" setup>
   import { computed, nextTick, ref, watch } from 'vue';
 
-  import { Button, Exception, Form, Input, Sideslider, Tag } from 'bkui-vue';
+  import { Button, Form, Input, Sideslider, Tag } from 'bkui-vue';
   import { Share } from 'bkui-vue/lib/icon';
   import { cloneDeep } from 'lodash-es';
   import { useI18n } from 'vue-i18n';
   import { BuildConfigOutputObj, TagConfigOutputObj } from '~/@types/v1/app';
-  import { BkCIOAuthGitProjectOutput, BkCIPipelineVariableOutput } from '~/@types/v1/bkintegrations-bkci';
+  import { BkCIPipelineVariableOutput } from '~/@types/v1/bkintegrations-bkci';
   import { BkintegrationsBkciService } from '~/api/modules/v1';
   import { WorkspaceService } from '~/api/modules/v1/workspace';
   import { DOC_LINKS } from '~/common/const';
   import CardRadio, { type CardRadioOption } from '~/components/card-radio.vue';
   import TagConfigForm from '~/components/tag-config-form.vue';
   import ToggleCard from '~/components/toggle-card.vue';
+  import { isPlatformBuilderImageRequired, isRuntimeModSupported } from '~/composables/use-app-runtime';
+  import { type GitRepositoryConfig, serializeGitRepository } from '~/composables/use-git-repository-credentials';
   import useLeaveConfirm from '~/composables/use-leave-confirm';
+  import {
+    createArtifactDirRules,
+    createPlatformBuildConfig,
+    getBuildCommandPlaceholder,
+    getDefaultArtifactDir,
+    getPreBuildCommandPlaceholder,
+    getStartCommandPlaceholder,
+  } from '~/composables/use-platform-build';
   import BuildOutputHint from '~/pages/application/components/build-output-hint.vue';
+  import GitRepositoryForm from '~/pages/application/components/git-repository-form.vue';
   import GoBuildArgs from '~/pages/application/components/go-build-args.vue';
   import ImageModeSelect from '~/pages/application/components/image-mode-select.vue';
   import PipelineParamsForm from '~/pages/application/components/pipeline-params-form.vue';
+  import { useAppDetail } from '~/stores/app-detail';
+  import { useFrontendFeaturesStore } from '~/stores/frontend-features';
   import { useSpaceStore } from '~/stores/space';
 
   // BuildConfigOutputObj 已包含 tagConfig 字段，使用 Partial 使其可选
   // 同时使 repoBuildConfig 和 pipelineBuildConfig 可以为 null
   type BuilderData = Omit<BuildConfigOutputObj, 'pipelineBuildConfig' | 'repoBuildConfig' | 'tagConfig'> & {
     pipelineBuildConfig?: BuildConfigOutputObj['pipelineBuildConfig'] | null;
-    repoBuildConfig?: BuildConfigOutputObj['repoBuildConfig'] | null;
+    repoBuildConfig?: (GitRepositoryConfig & NonNullable<BuildConfigOutputObj['repoBuildConfig']>) | null;
     tagConfig?: null | TagConfigOutputObj;
   };
 
@@ -348,6 +392,7 @@
   interface IProps {
     appName?: string;
     language?: string;
+    saving?: boolean;
     type: BuilderType;
   }
 
@@ -356,6 +401,11 @@
   const props = defineProps<IProps>();
   const emit = defineEmits(['confirm']);
   const spaceStore = useSpaceStore();
+  const appDetailStore = useAppDetail();
+  const frontendFeatures = useFrontendFeaturesStore();
+  const platformBuildSupported = computed(() => isRuntimeModSupported(appDetailStore.runtime, 'platformBuild'));
+  const requiresBuilderImage = computed(() => isPlatformBuilderImageRequired(appDetailStore.runtime));
+  const effectiveLanguage = computed(() => props.language || appDetailStore.runtime?.language || '');
 
   /** 空间镜像仓库信息（供 ImageModeSelect 复用，避免 builder/runner 两个实例重复请求 getWorkspace） */
   const workspaceRepoInfo = ref<null | { password: string; repositoryAddress: string; username: string }>(null);
@@ -365,9 +415,12 @@
   const { confirmBox, forceCleanDirtyTag } = useLeaveConfirm(builderData);
   /** 当前选中的来源 */
   const currentBuilderType = ref();
+  const gitRepositoryRef = ref<InstanceType<typeof GitRepositoryForm> | null>(null);
+  const initialGitRepository = ref<GitRepositoryConfig>();
+  const validating = ref(false);
 
   /** 缓存各来源的表单数据，切换时不丢失已填写内容 */
-  const repoBuildConfigCache = ref<BuildConfigOutputObj['repoBuildConfig'] | null>(null);
+  const repoBuildConfigCache = ref<BuilderData['repoBuildConfig']>(null);
   const pipelineBuildConfigCache = ref<BuildConfigOutputObj['pipelineBuildConfig'] | null>(null);
   const tagConfigCache = ref<Record<BuilderType, null | TagConfigOutputObj>>({
     codeRepository: null,
@@ -377,7 +430,7 @@
   const pipelineParamsCache_list = ref<BkCIPipelineVariableOutput[]>([]);
 
   const DEFAULT_REPO_CONFIG: BuildConfigOutputObj['repoBuildConfig'] = {
-    type: 'TGit',
+    type: '',
     defaultBranch: '',
     repoAlias: '',
     repoURL: '',
@@ -385,17 +438,7 @@
     dockerfile: '',
     dockerBuildArgs: {},
     imageBuildMode: 'repositoryDockerfile',
-    platformBuildConfig: {
-      builderImage: '',
-      runnerImage: '',
-      extraFiles: [],
-      commands: {
-        build: [],
-        preBuild: [],
-        runtimeEnv: [],
-        start: '',
-      },
-    },
+    platformBuildConfig: createPlatformBuildConfig(),
   };
   const DEFAULT_PIPELINE_CONFIG: BuildConfigOutputObj['pipelineBuildConfig'] = {
     pipelineID: '',
@@ -403,9 +446,10 @@
   };
 
   const { t } = useI18n();
-  const buildPlaceholder = computed(
-    () => `${t('留空则使用平台默认：')}\ngo build -o /out/${props.appName || '{{ appName }}'} .`,
-  );
+  const artifactDirPlaceholder = computed(() => getDefaultArtifactDir(effectiveLanguage.value));
+  const preBuildPlaceholder = computed(() => getPreBuildCommandPlaceholder(t, requiresBuilderImage.value));
+  const buildPlaceholder = computed(() => getBuildCommandPlaceholder(t, effectiveLanguage.value, props.appName));
+  const startPlaceholder = computed(() => getStartCommandPlaceholder(t, requiresBuilderImage.value));
   const extraFilesPlaceholder = computed(
     () => `${t('每行一个，可填写文件路径或目录，相对构建目录，例如：')}\ndata/privatekey.pem\ncerts/`,
   );
@@ -420,14 +464,17 @@
         validator: (value: string) => !value || !value.startsWith('/'),
       },
     ],
+    'repoBuildConfig.platformBuildConfig.artifactDir': createArtifactDirRules(t),
   });
 
-  // ========== 构建方式选项 ==========
-  const buildTypeOptions = ref<CardRadioOption[]>([
+  // 能力不支持时禁用选项并保留已有配置，避免打开侧栏就改写表单。
+  const buildTypeOptions = computed<CardRadioOption[]>(() => [
     {
       value: 'platform',
       label: t('平台通用构建'),
       description: t('无需编写和维护 Dockerfile，平台按标准框架自动完成构建。可按需在「高级命令」补充构建步骤。'),
+      disabled: !platformBuildSupported.value,
+      disabledTip: t('当前应用不支持平台通用构建'),
     },
     {
       value: 'repositoryDockerfile',
@@ -448,17 +495,7 @@
       if (newVal === 'platform') {
         builderData.value.repoBuildConfig.dockerfile = '';
       } else if (newVal === 'repositoryDockerfile') {
-        builderData.value.repoBuildConfig.platformBuildConfig = {
-          builderImage: '',
-          runnerImage: '',
-          extraFiles: [],
-          commands: {
-            build: [],
-            preBuild: [],
-            runtimeEnv: [],
-            start: '',
-          },
-        };
+        builderData.value.repoBuildConfig.platformBuildConfig = createPlatformBuildConfig();
       }
     },
   );
@@ -523,6 +560,7 @@
   /** 缓存当前来源的表单数据 */
   const cacheCurrentTypeData = (type: BuilderType) => {
     if (type === 'codeRepository') {
+      if (builderData.value.repoBuildConfig) delete builderData.value.repoBuildConfig.password;
       repoBuildConfigCache.value = cloneDeep(builderData.value.repoBuildConfig);
     } else {
       pipelineBuildConfigCache.value = cloneDeep(builderData.value.pipelineBuildConfig);
@@ -571,10 +609,9 @@
     tagConfig.value = existingTagConfig || null;
   };
 
-  /** 切换代码库：同步别名并清空旧默认分支，避免新仓库仍显示无效分支 */
-  const handleProjectChange = (data: BkCIOAuthGitProjectOutput) => {
+  /** 切换代码库时清空旧默认分支。 */
+  const handleProjectChange = () => {
     if (!builderData.value?.repoBuildConfig) return;
-    builderData.value.repoBuildConfig.repoAlias = data?.alias || '';
     builderData.value.repoBuildConfig.defaultBranch = '';
   };
   /** 流水线动态表单字段 */
@@ -635,52 +672,86 @@
 
   const formRef = ref();
   const pipelineParamsRef = ref();
+  function handleArtifactDirBlur() {
+    const platformCfg = builderData.value?.repoBuildConfig?.platformBuildConfig;
+    if (platformCfg?.artifactDir) {
+      platformCfg.artifactDir = platformCfg.artifactDir.trim();
+    }
+  }
+
+  function handleArtifactDirClear() {
+    formRef.value?.clearValidate?.('repoBuildConfig.platformBuildConfig.artifactDir');
+  }
+
   /** 保存编辑 */
   const handleSave = async () => {
-    // 表单校验，主要用于 源码仓库
-    const formValid = await formRef.value.validate().catch(() => false);
-    if (!formValid) return;
+    if (validating.value || props.saving) return;
+    if (
+      currentBuilderType.value === 'codeRepository' &&
+      builderData.value.repoBuildConfig?.imageBuildMode === 'platform' &&
+      !platformBuildSupported.value
+    )
+      return;
+    validating.value = true;
+    try {
+      handleArtifactDirBlur();
+      const formValid = await formRef.value.validate().catch(() => false);
+      if (!formValid || !isShow.value) return;
+      if (currentBuilderType.value === 'codeRepository' && !(await gitRepositoryRef.value?.ensureReady())) return;
+      if (!isShow.value) return;
 
-    if (currentBuilderType.value === 'pipeline') {
-      // 获取并验证流水线参数
-      let params = {};
-      if (pipelineParamsRef.value) {
-        const { valid, data } = await pipelineParamsRef.value.save();
-        if (!valid) return;
-        params = data;
+      if (currentBuilderType.value === 'pipeline') {
+        // 获取并验证流水线参数
+        let params = {};
+        if (pipelineParamsRef.value) {
+          const { valid, data } = await pipelineParamsRef.value.save();
+          if (!valid) return;
+          params = data;
+        }
+        forceCleanDirtyTag(() => {
+          builderData.value.sourceType = 'pipeline';
+          if (builderData.value.pipelineBuildConfig) builderData.value.pipelineBuildConfig.params = params;
+          builderData.value.repoBuildConfig = null;
+          saveTagConfig();
+          emit('confirm');
+        });
+      } else {
+        forceCleanDirtyTag(() => {
+          builderData.value.sourceType = 'codeRepository';
+          builderData.value.pipelineBuildConfig = null;
+          // 根据构建方式清理不相关字段
+          const repo = serializeGitRepository(
+            builderData.value.repoBuildConfig!,
+            frontendFeatures.sourceProviders,
+            gitRepositoryRef.value?.username,
+          );
+          if (repo.imageBuildMode === 'platform') {
+            // platform 模式下清空 dockerfile；单阶段模板清空构建镜像与打包额外文件
+            repo.dockerfile = '';
+            if (!requiresBuilderImage.value && repo.platformBuildConfig) {
+              repo.platformBuildConfig.builderImage = '';
+              repo.platformBuildConfig.extraFiles = [];
+            }
+          } else {
+            repo.platformBuildConfig = undefined;
+          }
+          builderData.value.repoBuildConfig = repo;
+          saveTagConfig();
+          emit('confirm');
+        });
       }
-
-      forceCleanDirtyTag(() => {
-        builderData.value.sourceType = 'pipeline';
-        if (builderData.value.pipelineBuildConfig) {
-          builderData.value.pipelineBuildConfig.params = params;
-        }
-        // 保存时清除非当前来源的配置
-        builderData.value.repoBuildConfig = null;
-        saveTagConfig();
-        emit('confirm');
-      });
-    } else {
-      forceCleanDirtyTag(() => {
-        builderData.value.sourceType = 'codeRepository';
-        // 保存时清除非当前来源的配置
-        builderData.value.pipelineBuildConfig = null;
-        // 根据构建方式清理不相关字段
-        if (builderData.value.repoBuildConfig?.imageBuildMode === 'platform') {
-          // platform 模式下清空 dockerfile
-          builderData.value.repoBuildConfig.dockerfile = '';
-        } else {
-          // repositoryDockerfile 模式下移除 platformBuildConfig
-          builderData.value.repoBuildConfig!.platformBuildConfig = undefined;
-        }
-        saveTagConfig();
-        emit('confirm');
-      });
+      await nextTick();
+    } finally {
+      validating.value = false;
     }
   };
 
   /** 初始化侧栏数据 */
   const init = async () => {
+    initialGitRepository.value =
+      props.type === 'codeRepository' && builderData.value.repoBuildConfig?.repoURL
+        ? cloneDeep(builderData.value.repoBuildConfig)
+        : undefined;
     // 回显来源
     currentBuilderType.value = props.type;
 
@@ -714,17 +785,7 @@
       // 初始化 platformBuildConfig
       if (!builderData.value?.repoBuildConfig?.platformBuildConfig) {
         if (builderData.value.repoBuildConfig) {
-          builderData.value.repoBuildConfig.platformBuildConfig = {
-            builderImage: '',
-            runnerImage: '',
-            extraFiles: [],
-            commands: {
-              build: [],
-              preBuild: [],
-              runtimeEnv: [],
-              start: '',
-            },
-          };
+          builderData.value.repoBuildConfig.platformBuildConfig = createPlatformBuildConfig();
         }
       }
       if (
@@ -760,7 +821,8 @@
       workspaceRepoInfo.value = {
         repositoryAddress: registry.registry,
         username: registry.username ?? '',
-        password: registry.password ?? '',
+        // 详情接口不再返回密码，推送指引会在用户查看/复制时按需请求
+        password: '',
       };
       // dirty 清理改由 ImageModeSelect 初始化完成事件（init-complete）统一处理：
       // 回填 emit 发生在 repoInfoLoading 结束后，晚于此处的 nextTick 竞争时机
@@ -773,6 +835,7 @@
   }
 
   function handleBeforeClose() {
+    if (validating.value || props.saving) return false;
     return confirmBox();
   }
 
@@ -793,6 +856,10 @@
   watch(isShow, val => {
     if (val) {
       init();
+    } else {
+      if (builderData.value.repoBuildConfig) delete builderData.value.repoBuildConfig.password;
+      repoBuildConfigCache.value = null;
+      gitRepositoryRef.value?.invalidate();
     }
     forceCleanDirtyTag();
   });

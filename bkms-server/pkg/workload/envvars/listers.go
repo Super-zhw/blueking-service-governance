@@ -22,26 +22,31 @@ import (
 	"context"
 
 	"github.com/pkg/errors"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	corev1 "k8s.io/api/core/v1"
 
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime"
 	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appmodel"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/workload/defaults"
 	envvartypes "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/envvars/types"
 )
 
 // ListBuiltinVars returns built-in env variables available in the given environment.
 // If app is not nil, app-related built-in variables are appended at the end.
+// If am is not nil, workload resource limit variables are appended after them.
 func ListBuiltinVars(
 	ctx context.Context,
-	store ScopedEnvVarStore,
+	db *mongo.Database,
 	environment envmodel.Environment,
 	app *bkmsapp.Application,
+	am *appmodel.AppModel,
 ) (envvartypes.EnvVariableList, error) {
 	envVars := make(envvartypes.EnvVariableList, 0)
 	envVars = append(envVars, getEnvBuiltinVars(environment)...)
 
-	scopedVars, err := ListBuiltinScoped(ctx, store, environment)
+	scopedVars, err := ListBuiltinScoped(ctx, db, environment)
 	if err != nil {
 		return nil, errors.Wrap(err, "list built-in scoped env vars")
 	}
@@ -59,6 +64,9 @@ func ListBuiltinVars(
 
 	if app != nil {
 		envVars = append(envVars, getAppBuiltinVars(*app)...)
+	}
+	if am != nil {
+		envVars = append(envVars, resourceLimitBuiltinVars(am.Workload.Resources)...)
 	}
 	return envVars, nil
 }
@@ -136,8 +144,8 @@ func getAppBuiltinVars(app bkmsapp.Application) envvartypes.EnvVariableList {
 		IsBuiltin:   true,
 	})
 
-	// NOTE: 目前只有 trpc 和 taf 应用需要注入容器名称变量
-	if app.Type == bkmsapp.AppTypeTRPC || app.Type == bkmsapp.AppTypeTAF {
+	// AppModel 管理的应用由平台渲染容器，容器名固定，需要注入；Helm 应用的容器由 chart 决定
+	if appruntime.IsAppModelType(app.Type) {
 		envVars = append(envVars, envvartypes.EnvVariableObj{
 			Key:         EnvVarNameContainerName,
 			Value:       defaults.WorkloadMainContainerName,
@@ -150,10 +158,10 @@ func getAppBuiltinVars(app bkmsapp.Application) envvartypes.EnvVariableList {
 
 // ListBuiltinScoped returns built-in scoped env vars matched by the given environment.
 func ListBuiltinScoped(
-	ctx context.Context, store ScopedEnvVarStore, environment envmodel.Environment,
+	ctx context.Context, db *mongo.Database, environment envmodel.Environment,
 ) ([]ScopedEnvVar, error) {
-	matchedVars, err := store.List(
-		ctx,
+	matchedVars, err := List(
+		ctx, db,
 		environment.WorkspaceID,
 		WithScopes(
 			envvartypes.ScopeWorkspace,

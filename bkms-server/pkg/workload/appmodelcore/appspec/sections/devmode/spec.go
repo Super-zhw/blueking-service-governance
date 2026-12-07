@@ -23,20 +23,19 @@ import (
 	"github.com/samber/lo"
 	"go.mongodb.org/mongo-driver/v2/bson"
 
-	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
-	componentdevmode "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/component/devmode"
+	devmodecap "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime/capability/devmode"
 )
 
 // allowedWorkPaths 允许的 WorkPath 值（根据应用类型不同）
 var allowedWorkPaths = []string{
-	componentdevmode.TrpcWorkPath,
-	componentdevmode.TafWorkPath,
+	devmodecap.TrpcWorkPath,
+	devmodecap.TafWorkPath,
 }
 
 // allowedMountPaths 允许的 MountPath 值（根据应用类型不同）
 var allowedMountPaths = []string{
-	componentdevmode.TrpcMountPath,
-	componentdevmode.TafMountPath,
+	devmodecap.TrpcMountPath,
+	devmodecap.TafMountPath,
 }
 
 // Spec stores dev mode settings.
@@ -49,17 +48,13 @@ type Spec struct {
 	MountPath *string `bson:"mountPath,omitempty"`
 }
 
-// SetPathsByAppType 根据应用类型设置 WorkPath 和 MountPath。
-// 不同类型的应用使用不同的开发模式路径，此方法统一处理路径赋值逻辑。
-func (s *Spec) SetPathsByAppType(appType string) {
-	switch appType {
-	case bkmsapp.AppTypeTAF:
-		s.WorkPath = lo.ToPtr(componentdevmode.TafWorkPath)
-		s.MountPath = lo.ToPtr(componentdevmode.TafMountPath)
-	case bkmsapp.AppTypeTRPC:
-		s.WorkPath = lo.ToPtr(componentdevmode.TrpcWorkPath)
-		s.MountPath = lo.ToPtr(componentdevmode.TrpcMountPath)
+// SetPaths 按能力声明的路径设置 WorkPath 和 MountPath。
+func (s *Spec) SetPaths(workPath, mountPath string) {
+	if workPath == "" || mountPath == "" {
+		return
 	}
+	s.WorkPath = lo.ToPtr(workPath)
+	s.MountPath = lo.ToPtr(mountPath)
 }
 
 // Clone deep-copies the section.

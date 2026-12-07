@@ -20,6 +20,7 @@ package user
 
 import (
 	"github.com/gin-gonic/gin"
+	"github.com/pkg/errors"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
@@ -39,7 +40,7 @@ func New(registry *storereg.Registry) *Handler {
 }
 
 func (h *Handler) platAdminService() *admin.Service {
-	return admin.NewService(h.registry.PlatAdminStore)
+	return admin.NewService(h.registry.DB)
 }
 
 // RoleInfo is the JSON representation of current user's platform role.
@@ -73,10 +74,7 @@ func (h *Handler) GetRole(c *gin.Context) {
 
 	roleCode, ok, err := h.platAdminService().GetRole(ctx, username)
 	if err != nil {
-		bkerrs.AbortWithErr(
-			c,
-			bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "check platform administrator status"),
-		)
+		bkerrs.AbortInternal(c, errors.Wrap(err, "check platform administrator status"))
 		return
 	}
 

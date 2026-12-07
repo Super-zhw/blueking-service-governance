@@ -17,208 +17,196 @@
 -->
 
 <template>
-  <div class="h-full px-[24px] py-[20px]">
-    <Skeleton
-      :loading="isLoading"
-      theme="gray"
+  <div class="flex flex-col h-full overflow-hidden">
+    <div
+      ref="wrapperRef"
+      class="min-h-0 flex-1 overflow-hidden p-[16px]"
     >
-      <template #loading>
-        <div class="flex mb-[16px]">
-          <Layout.shape
-            class="mr-[16px]"
-            :width="300"
-          />
-          <Layout.shape :width="400" />
-        </div>
-        <Layout.table />
-      </template>
-      <FlexRow
-        average
-        class="mb-[16px]"
-        lclass="flex"
+      <div
+        class="flex min-h-0 max-h-full flex-col overflow-hidden rounded-bkms-card bkms-bg-card p-[16px] shadow-[0_2px_4px_0_var(--bkms-shadow-card)]"
       >
-        <template #left>
-          <DatePicker
-            v-model="dateRange"
-            class="w-[300px] mr-[16px]"
-            :placeholder="$t('请选择操作时间范围')"
-            type="daterange"
-            @change="handleListRecord"
-          />
-          <SearchSelect
-            v-model="searchValue"
-            class="w-[520px] bg-[#fff] relative z-[100]"
-            :data="searchSelectData"
-            :placeholder="
-              createPlaceholder({
-                type: 'searchSelect',
-                labels: ['操作人', '操作类型', '操作结果'],
-              })
-            "
-            unique-select
-            value-behavior="need-key"
-          >
-          </SearchSelect>
-        </template>
-      </FlexRow>
-      <Loading :loading="isLoading">
-        <Table
-          :data="list"
-          :filter-config="{ remote: true }"
-          :max-height="maxHeight"
-          :pagination="pagination"
-          :row-config="{
-            isHover: true,
-            isCurrent: true,
-          }"
-          :row-height="40"
-          :virtual-y-config="{ enabled: true, gt: 0 }"
-          @filter-change="handleFilterChange"
-          @page-limit-change="handlePageLimitChange"
-          @page-value-change="handlePageValueChange"
+        <Skeleton
+          :loading="isLoading"
+          theme="gray"
         >
-          <template #empty>
-            <TableException
-              :type="curExceptionType"
-              @clear="
-                () => {
-                  searchValue = [];
-                  dateRange = ['', ''];
-                }
-              "
-              @refresh="handleListRecord"
-            />
-          </template>
-          <TableColumn
-            field="resourceType"
-            :filters="filterOptions.resourceType"
-            label="资源类型"
-            width="150"
-          >
-            <template #default="{ row }">
-              <span>{{ row.resourceTypeDisplayName }}</span>
-            </template>
-          </TableColumn>
-          <TableColumn
-            field="operationType"
-            :filters="filterOptions.operationType"
-            :label="$t('操作类型')"
-            width="120"
-          >
-            <template #default="{ row }">
-              <span>
-                {{ row.operationTypeDisplayName }}
-              </span>
-            </template>
-          </TableColumn>
-          <TableColumn
-            field="attributeDisplayName"
-            :label="$t('资源属性')"
-            width="150"
-          >
-            <template #default="{ row }">
-              {{ row.attributeDisplayName || '--' }}
-            </template>
-          </TableColumn>
-          <TableColumn
-            field="resourceID"
-            :label="$t('资源 ID')"
-            min-width="150"
-          >
-          </TableColumn>
-          <TableColumn
-            field="accessType"
-            :label="$t('环境')"
-            width="150"
-          >
-            <template #default="{ row }">
-              {{ envNameMapping?.[row?.group?.envName] || '--' }}
-            </template>
-          </TableColumn>
-          <TableColumn
-            field="result"
-            :filters="filterOptions.result"
-            :label="$t('操作结果')"
-            width="120"
-          >
-            <template #default="{ row }">
-              <span>{{ getResultDisplayName(row.result) }}</span>
-            </template>
-          </TableColumn>
-          <TableColumn
-            field="username"
-            :label="$t('操作人')"
-            width="150"
-          >
-          </TableColumn>
-          <TableColumn
-            field="createdAt"
-            :label="$t('操作时间')"
-            width="200"
-          >
-            <template #default="{ row }">
-              {{ row.createdAt ? formatTimeByTimezone(row.createdAt) : '' }}
-            </template>
-          </TableColumn>
-          <TableColumn
-            fixed="right"
-            :label="$t('操作')"
-            :show-overflow="false"
-            :width="150"
-          >
-            <template #default="{ row }">
-              <Button
-                text
-                theme="primary"
-                @click.stop="handleShowLog(row)"
-              >
-                {{ $t('查看详情') }}
-              </Button>
-            </template>
-          </TableColumn>
-        </Table>
-      </Loading>
-    </Skeleton>
-    <!-- 操作详情 -->
-    <Sideslider
-      v-model:is-show="isShow"
-      class="record-detail"
-      :title="$t('操作详情')"
-      :width="960"
-    >
-      <template #default>
-        <!-- 代码编辑器 -->
-        <MsEditor
-          class="w-[100%] !h-[calc(100vh-52px)] p-[20px]"
-          is-diff
-          :model-value="curRow?.yamlAfter"
-          :options="{
-            enableSplitViewResizing: false,
-            lineNumbersMinChars: 2,
-          }"
-          :original="curRow?.yamlBefore"
-          readonly
-        >
-          <template #title>
-            <div class="grid grid-cols-2 gap-[18px] text-[12px] text-center leading-[22px]">
-              <div class="w-[52px] h-[22px] bg-[#1E3567] rounded-[2px]">
-                {{ $t('操作前') }}
-              </div>
-              <div class="w-[52px] h-[22px] bg-[#144628] rounded-[2px] text-[#3FC362]">
-                {{ $t('操作后') }}
-              </div>
+          <template #loading>
+            <div class="flex mb-[16px]">
+              <Layout.shape
+                class="mr-[16px]"
+                :width="300"
+              />
+              <Layout.shape :width="400" />
             </div>
+            <Layout.table />
           </template>
-        </MsEditor>
-      </template>
-    </Sideslider>
+          <div
+            ref="headerRef"
+            class="mb-[16px] shrink-0"
+          >
+            <FlexRow
+              average
+              lclass="flex"
+            >
+              <template #left>
+                <DatePicker
+                  v-model="dateRange"
+                  class="w-[300px] mr-[16px]"
+                  :placeholder="$t('请选择操作时间范围')"
+                  type="daterange"
+                  @change="handleListRecord"
+                />
+                <SearchSelect
+                  v-model="searchValue"
+                  class="w-[520px] bkms-bg-card relative z-[100]"
+                  v-bind="searchSelectBind"
+                  :data="searchSelectData"
+                  :placeholder="
+                    createPlaceholder({
+                      type: 'searchSelect',
+                      labels: ['操作人', '操作类型', '操作结果'],
+                    })
+                  "
+                  unique-select
+                  value-behavior="need-key"
+                >
+                </SearchSelect>
+              </template>
+            </FlexRow>
+          </div>
+          <Table
+            v-bkloading="{ loading: isLoading, zIndex: 8 }"
+            :data="list"
+            :filter-config="{ remote: true }"
+            :max-height="tableMaxHeight"
+            :pagination="pagination.count > 0 ? pagination : undefined"
+            :row-config="{
+              isHover: true,
+              isCurrent: true,
+            }"
+            :row-height="40"
+            :virtual-y-config="{ enabled: true, gt: 0 }"
+            @filter-change="handleFilterChange"
+            @page-limit-change="handlePageLimitChange"
+            @page-value-change="handlePageValueChange"
+          >
+            <template #empty>
+              <TableException
+                :type="curExceptionType"
+                @clear="
+                  () => {
+                    searchValue = [];
+                    dateRange = ['', ''];
+                  }
+                "
+                @refresh="handleListRecord"
+              />
+            </template>
+            <TableColumn
+              field="resourceType"
+              :filters="filterOptions.resourceType"
+              label="资源类型"
+              width="150"
+            >
+              <template #default="{ row }">
+                <span>{{ row.resourceTypeDisplayName }}</span>
+              </template>
+            </TableColumn>
+            <TableColumn
+              field="operationType"
+              :filters="filterOptions.operationType"
+              :label="$t('操作类型')"
+              width="120"
+            >
+              <template #default="{ row }">
+                <span>
+                  {{ row.operationTypeDisplayName }}
+                </span>
+              </template>
+            </TableColumn>
+            <TableColumn
+              field="attributeDisplayName"
+              :label="$t('资源属性')"
+              width="150"
+            >
+              <template #default="{ row }">
+                {{ row.attributeDisplayName || '--' }}
+              </template>
+            </TableColumn>
+            <TableColumn
+              field="resourceID"
+              :label="$t('资源 ID')"
+              min-width="150"
+            >
+            </TableColumn>
+            <TableColumn
+              field="accessType"
+              :label="$t('环境')"
+              width="150"
+            >
+              <template #default="{ row }">
+                {{ getOperationEnvDisplayName(row?.group) }}
+              </template>
+            </TableColumn>
+            <TableColumn
+              field="result"
+              :filters="filterOptions.result"
+              :label="$t('操作结果')"
+              width="120"
+            >
+              <template #default="{ row }">
+                <span>{{ getResultDisplayName(row.result) }}</span>
+              </template>
+            </TableColumn>
+            <TableColumn
+              field="username"
+              :label="$t('操作人')"
+              width="150"
+            >
+              <template #default="{ row }">
+                <UserDisplay :value="row.username" />
+              </template>
+            </TableColumn>
+            <TableColumn
+              field="createdAt"
+              :label="$t('操作时间')"
+              width="200"
+            >
+              <template #default="{ row }">
+                {{ row.createdAt ? formatTimeByTimezone(row.createdAt) : '' }}
+              </template>
+            </TableColumn>
+            <TableColumn
+              fixed="right"
+              :label="$t('操作')"
+              :show-overflow="false"
+              :width="150"
+            >
+              <template #default="{ row }">
+                <Button
+                  text
+                  theme="primary"
+                  @click.stop="handleShowLog(row)"
+                >
+                  {{ $t('查看详情') }}
+                </Button>
+              </template>
+            </TableColumn>
+          </Table>
+        </Skeleton>
+      </div>
+    </div>
+    <OperationDetailSideslider
+      v-model:is-show="isShow"
+      :record="curRow"
+      :result-display-name="getResultDisplayName(curRow?.result || '')"
+    />
   </div>
 </template>
 <script lang="ts" setup>
   import { computed, ComputedRef, ref, watch } from 'vue';
 
   import { Table, TableColumn } from '@blueking/table';
-  import { Button, DatePicker, Loading, SearchSelect, Sideslider } from 'bkui-vue';
+  import { Button, DatePicker, SearchSelect } from 'bkui-vue';
   import { useI18n } from 'vue-i18n';
   import {
     ListOperationRecordsRequest,
@@ -226,37 +214,43 @@
     OperationRecordOutputObj,
   } from '~/@types/v1/operation-audit';
   import { OperationAuditService } from '~/api/modules/v1';
-  import { convertToYaml, formatTimeByTimezone, mapKeys } from '~/common/util';
-  import MsEditor from '~/components/monaco-editor/ms-editor.vue';
+  import { formatTimeByTimezone, mapKeys } from '~/common/util';
   import Layout from '~/components/skeleton/skeleton-layout';
-  import useEnvManager from '~/composables/use-env-manager';
+  import { useElementHeight } from '~/composables/use-element-height';
+  import { getOperationEnvDisplayName } from '~/composables/use-operation-audit';
   import useSearchFilter from '~/composables/use-search-filter';
   import { useSearchPlaceholder } from '~/composables/use-search-placeholder';
   import useTableEmpty from '~/composables/use-table-empty';
-  import useDynamicsHeight from '~/composables/use-table-height';
+  import useUserSearch from '~/composables/use-user-search';
   import { useAppDetail } from '~/stores/app-detail';
   import { useSpaceStore } from '~/stores/space';
+
+  import OperationDetailSideslider from './operation-detail-sideslider.vue';
 
   import type { DatePickerValueType } from 'bkui-vue/lib/date-picker/interface';
   import type { ICommonItem, ISearchItem, ISearchValue } from 'bkui-vue/lib/search-select/utils';
 
-  // 扩展类型，添加 YAML 格式数据
-  interface ExtendedOperationRecord extends OperationRecordOutputObj {
-    yamlAfter?: string;
-    yamlBefore?: string;
-  }
-
   // 引入国际化
   const { t } = useI18n();
   const { createPlaceholder } = useSearchPlaceholder();
-  const { envNameMapping, generateEnvNameMapping, handleGetEnvList } = useEnvManager();
   const spaceStore = useSpaceStore();
   const appDetailStore = useAppDetail();
-  const { maxHeight } = useDynamicsHeight(96, ['.header-right', '.container-header']);
+
+  // 多租户环境下操作人支持远程人员搜索（配置装饰与 hooks 由 composable 统一提供）
+  const { decorateSearchData, searchSelectBind } = useUserSearch();
 
   const operationFilters = ref<OperationRecordFilterOptionsOutputObj>();
   // 部署列表
   const isLoading = ref(false);
+  const wrapperRef = ref<HTMLElement>();
+  const { height: wrapperHeight } = useElementHeight(wrapperRef);
+  const availableHeight = computed(() => Math.max(wrapperHeight.value - 64, 0));
+  const headerRef = ref<HTMLElement>();
+  const { height: headerHeight } = useElementHeight(headerRef, {
+    watchSource: isLoading,
+    defaultHeight: 40,
+  });
+  const tableMaxHeight = computed(() => Math.max(availableHeight.value - headerHeight.value - 16, 0));
   const list = ref<OperationRecordOutputObj[]>([]);
   const pagination = ref({
     count: 0,
@@ -264,44 +258,43 @@
     current: 1,
     remote: true,
   });
-  const curRow = ref<ExtendedOperationRecord>();
+  const curRow = ref<OperationRecordOutputObj>();
   // 日期范围
   const dateRange = ref<DatePickerValueType>(['', '']);
   // 操作详情
   const isShow = ref(false);
   // 搜索条件值
   const searchValue = ref<ISearchValue[]>([]);
-  // 搜索条件配置
-  const searchSelectData: ComputedRef<ISearchItem[]> = computed(() => [
-    {
-      name: t('操作人'),
-      id: 'username',
-    },
-    {
-      name: t('资源类型'),
-      id: 'resourceType',
-      children: mapKeys(operationFilters.value?.resourceTypes || [], {
-        name: 'displayName',
-        id: 'value',
-      }) as unknown as ICommonItem[],
-    },
-    {
-      name: t('操作类型'),
-      id: 'operationType',
-      children: mapKeys(operationFilters.value?.operationTypes || [], {
-        name: 'displayName',
-        id: 'value',
-      }) as unknown as ICommonItem[],
-    },
-    {
-      name: t('操作结果'),
-      id: 'result',
-      children: mapKeys(operationFilters.value?.operationResults || [], {
-        name: 'displayName',
-        id: 'value',
-      }) as unknown as ICommonItem[],
-    },
-  ]);
+  // 搜索条件配置（操作人项的远程/本地行为由 decorateSearchData 按多租户标记）
+  const searchSelectData: ComputedRef<ISearchItem[]> = computed(() =>
+    decorateSearchData([
+      { name: t('操作人'), id: 'username' },
+      {
+        name: t('资源类型'),
+        id: 'resourceType',
+        children: mapKeys(operationFilters.value?.resourceTypes || [], {
+          name: 'displayName',
+          id: 'value',
+        }) as unknown as ICommonItem[],
+      },
+      {
+        name: t('操作类型'),
+        id: 'operationType',
+        children: mapKeys(operationFilters.value?.operationTypes || [], {
+          name: 'displayName',
+          id: 'value',
+        }) as unknown as ICommonItem[],
+      },
+      {
+        name: t('操作结果'),
+        id: 'result',
+        children: mapKeys(operationFilters.value?.operationResults || [], {
+          name: 'displayName',
+          id: 'value',
+        }) as unknown as ICommonItem[],
+      },
+    ]),
+  );
 
   const { filterOptions, handleFilterChange } = useSearchFilter(searchSelectData, searchValue, [
     'resourceType',
@@ -313,12 +306,6 @@
   const { setTypeToError, clearErrorType, curExceptionType } = useTableEmpty({
     filters: [searchValue, dateRange],
   });
-
-  /** 生成环境名称映射关系 */
-  async function GenerateEnvNameMapping() {
-    await handleGetEnvList();
-    generateEnvNameMapping();
-  }
 
   function getResultDisplayName(result: string): string {
     const displayName = operationFilters.value?.operationResults?.find(item => item.value === result)?.displayName;
@@ -376,11 +363,7 @@
 
   // 查看操作详情
   function handleShowLog(row: OperationRecordOutputObj) {
-    curRow.value = {
-      ...row,
-      yamlBefore: convertToYaml(row.data?.before || ''),
-      yamlAfter: convertToYaml(row.data?.after || ''),
-    };
+    curRow.value = row;
     isShow.value = true;
   }
 
@@ -388,7 +371,15 @@
     operationFilters.value = await OperationAuditService.listOperationRecordFilterOptions();
   }
 
-  watch(searchValue, handleListRecord, { deep: true });
+  watch(
+    searchValue,
+    () => {
+      // 筛选条件变化后重置分页到第一页（覆盖新增/删除/清空场景）
+      pagination.value.current = 1;
+      handleListRecord();
+    },
+    { deep: true },
+  );
 
   watch(
     () => appDetailStore.appID,
@@ -396,7 +387,6 @@
       if (val) {
         handleListRecord();
         initFilterOptions();
-        GenerateEnvNameMapping();
       }
     },
     { immediate: true },

@@ -33,6 +33,12 @@ bkms-cli app instance list --app myapp --env test -o 'jq=[.[] | select(.status =
 
 # 查看特定实例的北极星信息
 bkms-cli app instance list --app myapp --env test -o 'jq=[.[] | select(.id=="pod1") | .polarisInfos]'
+
+# 按 Pod IP 精确查找实例（可重复传入，多值取 OR）
+bkms-cli app instance list --app myapp --env test --pod-ip 10.0.0.1 --pod-ip 10.0.0.2
+
+# 查找运行在指定节点上的实例
+bkms-cli app instance list --app myapp --env test --node-ip 192.168.0.1
 ```
 
 ### 参数说明
@@ -41,6 +47,8 @@ bkms-cli app instance list --app myapp --env test -o 'jq=[.[] | select(.id=="pod
 |------|------|------|
 | `--app` | 是 | 应用 ID |
 | `--env` | 是 | 环境名称 |
+| `--pod-ip` | 否 | 按 Pod IP 精确过滤，可重复或逗号分隔 |
+| `--node-ip` | 否 | 按 Node IP 精确过滤，可重复或逗号分隔；与 `--pod-ip` 同时传时取 OR |
 | `-o, --output` | 否 | 输出格式：json / yaml / table / jq=\<expr\> |
 
 ## polaris
@@ -133,7 +141,7 @@ bkms-cli app deploy create --app myapp --env prod -f deploy.yaml
 
 ## list-admin-cmds
 
-查询应用实例上可用的管理命令列表。仅支持 trpc 应用。
+查询应用实例上可用的管理命令列表。仅支持 tRPC 框架的应用（trpc，或 framework=trpc 的 bkmsApp）。
 
 ```bash
 # 查询 pod1 上可用的管理命令
@@ -155,7 +163,7 @@ bkms-cli app instance list-admin-cmds --app myapp --env test --instance-ids pod1
 
 ## exec-admin-cmd
 
-在应用实例上执行管理命令。根据应用类型自动路由：
+在应用实例上执行管理命令。根据应用框架（framework）自动路由，blank 框架不支持管理命令：
 - **trpc**：需要 `--method`、`--url`；可选 `--params`、`--body`
 - **taf**：需要 `--command`（如 `taf.viewversion`、`taf.setloglevel DEBUG`）
 

@@ -34,9 +34,11 @@ import (
 	storereg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/taskqtask/alertstrategysync"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/taskqtask/appmodeldeploypoll"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/taskqtask/bkcibuildnodesync"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/taskqtask/buildpoll"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/taskqtask/chartbuildpoll"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/taskqtask/depsvcredis"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/taskqtask/devmoderestart"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/taskqtask/example"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/taskqtask/helmdeploypoll"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/taskqtask/polarisapply"
@@ -52,6 +54,8 @@ import (
 func Setup(mux *asynq.ServeMux) error {
 	// 构建状态轮询
 	mux.Handle(buildpoll.Task.Name(), buildpoll.Task.Handler())
+	// 构建产物镜像 digest 记录
+	mux.Handle(buildpoll.ImageDigestTask.Name(), buildpoll.ImageDigestTask.Handler())
 	// Helm Chart 构建状态轮询
 	mux.Handle(chartbuildpoll.Task.Name(), chartbuildpoll.Task.Handler())
 	// AppModel 部署状态轮询
@@ -61,7 +65,7 @@ func Setup(mux *asynq.ServeMux) error {
 	// Workspace 初始化
 	mux.Handle(workspace.Initialization.Name(), workspace.Initialization.Handler())
 	// Redis 生命周期 tasks
-	if err := depsvcredis.Init(storereg.G().DepSvcInstStore); err != nil {
+	if err := depsvcredis.Init(storereg.G().DB); err != nil {
 		return errors.Wrap(err, "init depsvcredis")
 	}
 	mux.Handle(depsvcredis.CreateTask.Name(), depsvcredis.CreateTask.Handler())
@@ -74,6 +78,10 @@ func Setup(mux *asynq.ServeMux) error {
 	// 告警策略同步/清理 tasks
 	mux.Handle(alertstrategysync.SyncTask.Name(), alertstrategysync.SyncTask.Handler())
 	mux.Handle(alertstrategysync.CleanupTask.Name(), alertstrategysync.CleanupTask.Handler())
+	// 工作空间蓝盾构建机绑定变更后的内置流水线同步
+	mux.Handle(bkcibuildnodesync.Task.Name(), bkcibuildnodesync.Task.Handler())
+	// 开发模式进程重启
+	mux.Handle(devmoderestart.Task.Name(), devmoderestart.Task.Handler())
 	// 示例任务
 	mux.Handle(example.ExampleTask.Name(), example.ExampleTask.Handler())
 	return nil

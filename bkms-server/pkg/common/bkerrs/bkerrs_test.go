@@ -110,36 +110,71 @@ var _ = Describe("Error", func() {
 		)
 	})
 
-	Describe("WrapBSCPNotFullyReleased", func() {
-		It("should wrap not fully released error with detail code", func() {
-			err := bkerrs.WrapBSCPNotFullyReleased(
-				bkerrs.New(bkerrs.ErrCodeNotFound, "no fully released version"),
-				"biz-1",
-				"service-1",
-			)
+	Describe("WrapTrpcAdminPrecheckFailed", func() {
+		It("should wrap as invalid request with the precheck detail code", func() {
+			cause := errors.New("admin server IP is not configured")
+			err := bkerrs.WrapTrpcAdminPrecheckFailed(cause, "app-1", "stag")
 
 			var bkErr *bkerrs.Error
 			Expect(errors.As(err, &bkErr)).To(BeTrue())
-			Expect(bkErr.Code()).To(Equal(bkerrs.ErrCodeNotFound))
+			Expect(errors.Is(err, cause)).To(BeTrue())
+			Expect(bkErr.Code()).To(Equal(bkerrs.ErrCodeInvalidRequest))
+			Expect(bkErr.Code().AsHTTPStatusCode()).To(Equal(400))
 			details := bkErr.Details()
 			Expect(details).To(HaveLen(1))
-			Expect((&details).AsMaps()[0]["code"]).To(Equal(bkerrs.ErrDetailCodeNotFullyReleased))
+			detail := details.AsMaps()[0]
+			Expect(detail["code"]).To(Equal(bkerrs.ErrDetailCodeTrpcAdminPrecheckFailed))
+			Expect(detail["module"]).To(Equal("trpc.admin"))
+			Expect(detail["message"]).To(ContainSubstring("appID: app-1, env: stag"))
 		})
 	})
 
-	Describe("WrapBSCPNoPermission", func() {
-		It("should wrap BSCP permission error with detail code", func() {
-			err := bkerrs.WrapBSCPNoPermission(
-				errors.New("bscp forbidden"),
-				"list bscp service configs",
+	Describe("WrapScopedEnvVarKeyConflict", func() {
+		It("should wrap key conflicts with the scope and key in details", func() {
+			cause := errors.New("duplicate key")
+			err := bkerrs.WrapScopedEnvVarKeyConflict(cause, "workspace-a", "env", "feature-a", "APP_NAME")
+
+			var bkErr *bkerrs.Error
+			Expect(errors.As(err, &bkErr)).To(BeTrue())
+			Expect(errors.Is(err, cause)).To(BeTrue())
+			Expect(bkErr.Code()).To(Equal(bkerrs.ErrCodeAlreadyExists))
+			details := bkErr.Details()
+			Expect(details).To(HaveLen(1))
+			detail := details.AsMaps()[0]
+			Expect(detail["code"]).To(Equal(bkerrs.ErrDetailCodeScopedEnvVarKeyConflict))
+			Expect(detail["system"]).To(Equal("bkms"))
+			Expect(detail["module"]).To(Equal("envvars"))
+			Expect(detail["extras"]).To(Equal(map[string]string{
+				"workspaceID": "workspace-a",
+				"scopeType":   "env",
+				"scopeValue":  "feature-a",
+				"key":         "APP_NAME",
+			}))
+		})
+	})
+
+	Describe("WrapAppConfigFileMountIdentityConflict", func() {
+		It("should expose the mount identity detail code and extras", func() {
+			err := bkerrs.WrapAppConfigFileMountIdentityConflict(
+				errors.New("duplicate key"),
+				"app-1",
+				"app.conf",
+				"/etc/app",
 			)
 
 			var bkErr *bkerrs.Error
 			Expect(errors.As(err, &bkErr)).To(BeTrue())
-			Expect(bkErr.Code()).To(Equal(bkerrs.ErrCodeNoPermission))
+			Expect(bkErr.Code()).To(Equal(bkerrs.ErrCodeAlreadyExists))
 			details := bkErr.Details()
 			Expect(details).To(HaveLen(1))
-			Expect((&details).AsMaps()[0]["code"]).To(Equal(bkerrs.ErrDetailCodeBSCPNoPermission))
+			detail := (&details).AsMaps()[0]
+			Expect(detail["code"]).To(Equal(bkerrs.ErrDetailCodeAppConfigFileMountIdentityConflict))
+			Expect(detail["module"]).To(Equal("app-config-file"))
+			Expect(detail["extras"]).To(Equal(map[string]string{
+				"appID":    "app-1",
+				"name":     "app.conf",
+				"mountDir": "/etc/app",
+			}))
 		})
 	})
 

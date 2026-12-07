@@ -21,15 +21,19 @@ package bkci
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/bytedance/mockey"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/config"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/testutil"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
+	cloudbkci "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/cloudapi/bkci"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/cloudapi/tof"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/database"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/tenant"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 )
 
 const (
@@ -55,68 +59,77 @@ func mockProject() *Project {
 	}
 }
 
-func setupManagerTestStores() (*ProjectStoreMongo, *PipelineStoreMongo, *DBPipelineTemplateStore) {
-	Expect(testutil.CleanupCollection(projectCollName)).To(Succeed())
-	Expect(testutil.CleanupCollection(pipelineCollName)).To(Succeed())
-	Expect(testutil.CleanupCollection(pipelineTemplateCollName)).To(Succeed())
+func setupManagerTestStores() (*ProjectStore, *PipelineStore, *PipelineTemplateStore) {
+	Expect(testutil.CleanupMetaColl(ProjectMeta)).To(Succeed())
+	Expect(testutil.CleanupMetaColl(PipelineMeta)).To(Succeed())
+	Expect(testutil.CleanupMetaColl(PipelineTemplateMeta)).To(Succeed())
+	Expect(testutil.CleanupMetaColl(BuildNodeBindingMeta)).To(Succeed())
 
-	projectStore, err := NewProjectStoreMongo(database.Client(), database.Name())
-	Expect(err).NotTo(HaveOccurred())
-	pipelineStore, err := NewPipelineStoreMongo(database.Client(), database.Name())
-	Expect(err).NotTo(HaveOccurred())
-	templateStore, err := NewDBPipelineTemplateStore(database.Client(), database.Name())
-	Expect(err).NotTo(HaveOccurred())
-
-	return projectStore, pipelineStore, templateStore
+	return testutil.NewStore(GinkgoT(), ProjectMeta),
+		testutil.NewStore(GinkgoT(), PipelineMeta),
+		testutil.NewStore(GinkgoT(), PipelineTemplateMeta)
 }
 
-func createManagerTestPipeline(ctx context.Context, store *PipelineStoreMongo, templateVersion string) *Pipeline {
-	pipeline := &Pipeline{
-		ID:              "p-builtin-pipeline-id",
-		Type:            string(PipelineTypeDockerfile),
-		WorkspaceID:     managerTestWorkspaceID,
-		ProjectCode:     managerTestProjectCode,
-		Name:            "old pipeline",
-		Description:     "old description",
-		TemplateVersion: templateVersion,
-		Creator:         "test-user",
+func makeVMBuildStages(publicBuildType, script string) []map[string]any {
+	return []map[string]any{{
+		"id": "stage-build",
+		"containers": []any{map[string]any{
+			"@type":        "vmBuild",
+			"classType":    "vmBuild",
+			"dispatchType": map[string]any{"buildType": publicBuildType, "imageCode": "bkci"},
+			"elements":     []any{map[string]any{"@type": "linuxScript", "script": script}},
+		}},
+	}}
+}
+
+func extractVMBuildDispatch(stages []map[string]any) map[string]any {
+	GinkgoHelper()
+	for _, stage := range stages {
+		containers, ok := stage["containers"].([]any)
+		if !ok {
+			continue
+		}
+		for _, item := range containers {
+			container, ok := item.(map[string]any)
+			if ok && isVMBuildContainer(container) {
+				dispatch, ok := container["dispatchType"].(map[string]any)
+				Expect(ok).To(BeTrue())
+				return dispatch
+			}
+		}
 	}
-	Expect(store.Create(ctx, pipeline)).To(Succeed())
-	return pipeline
+	Fail("vmBuild dispatchType not found in stages")
+	return nil
 }
 
-func createManagerTestTemplate(ctx context.Context, store *DBPipelineTemplateStore, version string) *PipelineTemplate {
+func createManagerTestTemplate(
+	ctx context.Context, tmplStore *PipelineTemplateStore, pipelineType PipelineType, version, publicBuildType string,
+) *PipelineTemplate {
 	tmpl := &PipelineTemplate{
-		ID:          "0348a1df-44de-29b2-1c94-2d42841c009d",
-		Type:        string(PipelineTypeDockerfile),
+		ID:          "0348a1df-44de-29b2-1c94-2d42841c009d-" + string(pipelineType),
+		Type:        string(pipelineType),
 		Version:     version,
 		Name:        "updated pipeline",
 		Description: "updated description",
-		Stages: []map[string]any{
-			{
-				"id":   "stage-1",
-				"name": "stage-1",
-			},
-		},
+		Stages:      makeVMBuildStages(publicBuildType, "step-"+version),
 	}
-	Expect(store.Upsert(ctx, tmpl)).To(Succeed())
+	_, err := tmplStore.Upsert(ctx, tmpl, ByType(tmpl.Type))
+	Expect(err).NotTo(HaveOccurred())
 	return tmpl
 }
 
 var _ = Describe("NewProjectManager", func() {
 	It("should create valid ProjectManager instance", func() {
 		workspaceID := "test-workspace"
-		manager := NewProjectManager(workspaceID)
+		manager := NewProjectManager(testutil.NewDB(GinkgoT()), workspaceID)
 		Expect(manager).NotTo(BeNil())
 		Expect(manager.workspaceID).To(Equal(workspaceID))
 	})
 })
 
-var _ = Describe("genDefaultProjectCode", func() {
+var _ = Describe("DefaultProjectCode", func() {
 	It("should return code in format 'bkms-{workspaceID}'", func() {
-		manager := NewProjectManager("test-workspace")
-		code := manager.genDefaultProjectCode("test-workspace")
-		Expect(code).To(Equal("bkms-test-workspace"))
+		Expect(DefaultProjectCode("test-workspace")).To(Equal("bkms-test-workspace"))
 	})
 })
 
@@ -124,24 +137,28 @@ var _ = Describe("ProjectManager Initialize", func() {
 	var (
 		ctx          context.Context
 		manager      *ProjectManager
-		projectStore *ProjectStoreMongo
+		projectStore *ProjectStore
+		// 多租户模式（测试可通过环境变量开启）下入库的是带租户前缀的蓝盾项目 Code
+		expectedCode string
 	)
 
 	BeforeEach(func() {
-		ctx = context.Background()
-		manager = NewProjectManager(managerTestWorkspaceID)
+		ctx = testutil.NewDefaultTenantContext()
+		manager = NewProjectManager(testutil.NewDB(GinkgoT()), managerTestWorkspaceID)
 		projectStore, _, _ = setupManagerTestStores()
+		expectedCode = addBKCIProjectTenantPrefix(ctx, managerTestProjectCode)
 	})
 
 	Context("Success Scenarios", func() {
 		It("should return existing project when workspace already has it", func() {
 			existingProj := mockProject()
+			existingProj.Code = expectedCode
 			Expect(projectStore.Create(ctx, existingProj)).To(Succeed())
 
 			proj, err := manager.Initialize(ctx, managerTestProjectCode, "test-obs-id", "test-obs-name")
 
 			Expect(err).NotTo(HaveOccurred())
-			Expect(proj.Code).To(Equal(managerTestProjectCode))
+			Expect(proj.Code).To(Equal(expectedCode))
 		})
 
 		It("should create new project successfully", func() {
@@ -159,12 +176,12 @@ var _ = Describe("ProjectManager Initialize", func() {
 				proj, err := manager.Initialize(ctx, managerTestProjectCode, "test-obs-id", "test-obs-name")
 
 				Expect(err).NotTo(HaveOccurred())
-				Expect(proj.Code).To(Equal(managerTestProjectCode))
+				Expect(proj.Code).To(Equal(expectedCode))
 				Expect(proj.WorkspaceID).To(Equal(managerTestWorkspaceID))
 
-				stored, err := projectStore.GetByWorkspace(ctx, managerTestWorkspaceID)
+				stored, err := projectStore.Get(ctx, ByWorkspace(managerTestWorkspaceID))
 				Expect(err).NotTo(HaveOccurred())
-				Expect(stored.Code).To(Equal(managerTestProjectCode))
+				Expect(stored.Code).To(Equal(expectedCode))
 			})
 		})
 
@@ -176,12 +193,45 @@ var _ = Describe("ProjectManager Initialize", func() {
 				proj, err := manager.Initialize(ctx, "", "test-obs-id", "test-obs-name")
 
 				Expect(err).NotTo(HaveOccurred())
-				Expect(proj.Code).To(Equal("bkms-test-workspace"))
+				Expect(proj.Code).To(Equal(addBKCIProjectTenantPrefix(ctx, "bkms-test-workspace")))
+			})
+		})
+
+		// stub 客户端的 GetProject 总是成功，Initialize 走不到创建分支，因此直接测 createBKCIProject
+		It("should create bkci project with empty organization when tof is not registered", func() {
+			mockey.PatchConvey("test", GinkgoT(), func() {
+				mockey.Mock(auth.MustGetUser).Return(mockUser()).Build()
+				var createdOrg *tof.Organization
+				mockey.Mock((*cloudbkci.StubApiClient).CreateProject).To(
+					func(_ *cloudbkci.StubApiClient, _ context.Context, _, _, _ string, org *tof.Organization) error {
+						createdOrg = org
+						return nil
+					},
+				).Build()
+
+				proj, err := manager.createBKCIProject(ctx, expectedCode, "", "")
+
+				Expect(err).NotTo(HaveOccurred())
+				Expect(proj.Code).To(Equal(expectedCode))
+				Expect(createdOrg).To(BeNil())
 			})
 		})
 	})
 
 	Context("Error Scenarios", func() {
+		It("should fail creating bkci project when querying user organization fails", func() {
+			mockey.PatchConvey("test", GinkgoT(), func() {
+				mockey.Mock(auth.MustGetUser).Return(mockUser()).Build()
+				mockey.Mock(tof.GetUserOrganization).Return(nil, errors.New("tof api not found")).Build()
+
+				proj, err := manager.createBKCIProject(ctx, expectedCode, "", "")
+
+				Expect(err).To(HaveOccurred())
+				Expect(err.Error()).To(ContainSubstring("organization"))
+				Expect(proj).To(BeNil())
+			})
+		})
+
 		It("should fail when workspace has different project", func() {
 			existingProj := mockProject()
 			existingProj.Code = "another-project"
@@ -189,13 +239,14 @@ var _ = Describe("ProjectManager Initialize", func() {
 
 			proj, err := manager.Initialize(ctx, managerTestProjectCode, "test-obs-id", "test-obs-name")
 
-			Expect(err).To(HaveOccurred())
+			Expect(err).To(MatchError(ErrWorkspaceAlreadyHasProject))
 			Expect(err.Error()).To(ContainSubstring("already has project"))
 			Expect(proj).To(BeNil())
 		})
 
 		It("should fail when project code used by another workspace", func() {
 			existingProj := mockProject()
+			existingProj.Code = expectedCode
 			existingProj.WorkspaceID = "another-workspace"
 			Expect(projectStore.Create(ctx, existingProj)).To(Succeed())
 
@@ -204,6 +255,73 @@ var _ = Describe("ProjectManager Initialize", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(errors.Is(err, ErrProjectCodeAlreadyUsed)).To(BeTrue())
 			Expect(proj).To(BeNil())
+		})
+
+		// 测的是：蓝盾项目 Code 全局唯一，其他租户已绑定的项目也算占用，在写库前就以
+		// ErrProjectCodeAlreadyUsed 拒绝（而不是撞唯一索引），且报错里不暴露对方的工作空间
+		It("should fail when project code used by a workspace of another tenant", func() {
+			existingProj := mockProject()
+			existingProj.Code = expectedCode
+			existingProj.WorkspaceID = "another-tenant-workspace"
+			Expect(projectStore.Create(ctx, existingProj, store.TenantOf("another-tenant"))).To(Succeed())
+
+			proj, err := manager.Initialize(ctx, managerTestProjectCode, "test-obs-id", "test-obs-name")
+
+			Expect(errors.Is(err, ErrProjectCodeAlreadyUsed)).To(BeTrue())
+			Expect(err.Error()).NotTo(ContainSubstring("another-tenant-workspace"))
+			Expect(proj).To(BeNil())
+		})
+	})
+})
+
+var _ = Describe("bkci project code tenant prefix", func() {
+	var ctx context.Context
+
+	setMultiTenantMode := func(enabled bool) {
+		origin := config.G.Tenant.EnableMultiTenantMode
+		config.G.Tenant.EnableMultiTenantMode = enabled
+		DeferCleanup(func() { config.G.Tenant.EnableMultiTenantMode = origin })
+	}
+
+	BeforeEach(func() {
+		ctx = tenant.WithTenantID(context.Background(), "system")
+	})
+
+	It("adds tenant prefix in multi-tenant mode", func() {
+		setMultiTenantMode(true)
+		Expect(addBKCIProjectTenantPrefix(ctx, "bkms-nicole-1")).To(Equal("system.bkms-nicole-1"))
+		Expect(trimBKCIProjectTenantPrefix(ctx, "system.bkms-nicole-1")).To(Equal("bkms-nicole-1"))
+	})
+
+	It("keeps code that already has tenant prefix", func() {
+		setMultiTenantMode(true)
+		Expect(addBKCIProjectTenantPrefix(ctx, "system.bkms-nicole-1")).To(Equal("system.bkms-nicole-1"))
+	})
+
+	It("keeps code unchanged in single-tenant mode", func() {
+		setMultiTenantMode(false)
+		Expect(addBKCIProjectTenantPrefix(ctx, "bkms-nicole-1")).To(Equal("bkms-nicole-1"))
+		Expect(trimBKCIProjectTenantPrefix(ctx, "bkms-nicole-1")).To(Equal("bkms-nicole-1"))
+	})
+
+	It("creates bkci project with code without tenant prefix", func() {
+		setMultiTenantMode(true)
+		mockey.PatchConvey("test", GinkgoT(), func() {
+			mockey.Mock(auth.MustGetUser).Return(mockUser()).Build()
+			var createdName string
+			mockey.Mock((*cloudbkci.StubApiClient).CreateProject).To(
+				func(_ *cloudbkci.StubApiClient, _ context.Context, code, _, _ string, _ *tof.Organization) error {
+					createdName = code
+					return nil
+				},
+			).Build()
+			manager := NewProjectManager(testutil.NewDB(GinkgoT()), managerTestWorkspaceID)
+
+			proj, err := manager.createBKCIProject(ctx, "system.bkms-nicole-1", "", "")
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(createdName).To(Equal("bkms-nicole-1"))
+			Expect(proj.Code).To(Equal("system.bkms-nicole-1"))
 		})
 	})
 })
@@ -229,17 +347,35 @@ var _ = Describe("PipelineManager Initialize", func() {
 	var (
 		ctx           context.Context
 		manager       *PipelineManager
-		pipelineStore *PipelineStoreMongo
-		templateStore *DBPipelineTemplateStore
+		projectStore  *ProjectStore
+		pipelineStore *PipelineStore
+		templateStore *PipelineTemplateStore
+		bindingStore  *BuildNodeBindingStore
 	)
 
 	BeforeEach(func() {
-		ctx = context.Background()
-		manager = NewPipelineManager(managerTestWorkspaceID)
-		_, pipelineStore, templateStore = setupManagerTestStores()
+		ctx = testutil.NewDefaultTenantContext()
+		manager = NewPipelineManager(testutil.NewDB(GinkgoT()), managerTestWorkspaceID)
+		projectStore, pipelineStore, templateStore = setupManagerTestStores()
+		bindingStore = testutil.NewStore(GinkgoT(), BuildNodeBindingMeta)
 	})
 
-	It("should return custom pipeline directly without template version check", func() {
+	seedBinding := func(agentHashID string) {
+		GinkgoHelper()
+		Expect(bindingStore.Create(ctx, &BuildNodeBinding{
+			WorkspaceID: managerTestWorkspaceID,
+			ProjectCode: managerTestProjectCode,
+			NodeHashID:  "node-" + agentHashID,
+			AgentHashID: agentHashID,
+			DisplayName: "agent-" + agentHashID,
+			IP:          "127.0.0.10",
+			OSName:      "linux",
+			Updater:     "test-user",
+		})).To(Succeed())
+	}
+
+	It("should return custom pipeline directly without template version or build node check", func() {
+		seedBinding("agent-a")
 		pipeline := &Pipeline{
 			ID:          "p-custom-pipeline-id",
 			Type:        "p-custom-pipeline-id",
@@ -254,29 +390,193 @@ var _ = Describe("PipelineManager Initialize", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.ID).To(Equal(pipeline.ID))
 		Expect(result.Type).To(Equal(pipeline.Type))
+		Expect(result.AppliedBuildAgentHashID).To(BeEmpty())
 	})
 
-	It("should update builtin pipeline when template version changed", func() {
-		mockey.PatchConvey("test", GinkgoT(), func() {
-			mockey.Mock(auth.MustGetUser).Return(mockUser()).Build()
-			createManagerTestPipeline(ctx, pipelineStore, "1.0.0")
-			createManagerTestTemplate(ctx, templateStore, "1.1.0")
+	It("creates and updates builtin pipelines according to template version and build node binding", func() {
+		Expect(projectStore.Create(ctx, mockProject())).To(Succeed())
+		createManagerTestTemplate(ctx, templateStore, PipelineTypeHelmGitBuild, "1.0.0", "PUBLIC_BUILD")
+		createManagerTestTemplate(ctx, templateStore, PipelineTypeDockerfile, "1.0.0", "PUBLIC_BUILD")
 
-			result, err := manager.Initialize(ctx, string(PipelineTypeDockerfile))
+		mockey.PatchConvey("builtin lifecycle", GinkgoT(), func() {
+			user := mockUser()
+			mockey.Mock(auth.MustGetUser).Return(user).Build()
+			mockey.Mock(cloudbkci.New).Return(cloudbkci.NewStub(user), nil).Build()
 
+			var (
+				seq            int
+				updateCalls    int
+				updateErr      error
+				capturedStages []map[string]any
+			)
+			mockey.Mock((*cloudbkci.StubApiClient).CreatePipeline).To(
+				func(_ *cloudbkci.StubApiClient, _ context.Context, proj, _, _ string, stages []map[string]any) (string, error) {
+					seq++
+					capturedStages = stages
+					return fmt.Sprintf("p-created-%s-%d", proj, seq), nil
+				},
+			).
+				Build()
+			mockey.Mock((*cloudbkci.StubApiClient).UpdatePipeline).To(
+				func(_ *cloudbkci.StubApiClient, _ context.Context, _, _, _, _ string, stages []map[string]any) error {
+					updateCalls++
+					capturedStages = stages
+					return updateErr
+				},
+			).Build()
+
+			// 1. 未绑定时新建保留模板自带的默认调度段
+			helmPipe, err := manager.Initialize(ctx, string(PipelineTypeHelmGitBuild))
 			Expect(err).NotTo(HaveOccurred())
-			Expect(result.TemplateVersion).To(Equal("1.1.0"))
-			Expect(result.Name).To(Equal("updated pipeline"))
-			Expect(result.Description).To(Equal("updated description"))
+			Expect(helmPipe.AppliedBuildAgentHashID).To(BeEmpty())
+			Expect(extractVMBuildDispatch(capturedStages)).To(HaveKeyWithValue("buildType", "PUBLIC_BUILD"))
 
-			stored, err := pipelineStore.GetByWorkspaceAndType(
-				ctx,
-				managerTestWorkspaceID,
-				string(PipelineTypeDockerfile),
+			// 2. 绑定后新建写入 THIRD_PARTY_AGENT_ID；版本与绑定均未变时再次 Initialize 不调蓝盾
+			seedBinding("xmnvakgm")
+			dockerPipe, err := manager.Initialize(ctx, string(PipelineTypeDockerfile))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(dockerPipe.AppliedBuildAgentHashID).To(Equal("xmnvakgm"))
+			Expect(extractVMBuildDispatch(capturedStages)).To(Equal(map[string]any{
+				"buildType": "THIRD_PARTY_AGENT_ID",
+				"agentType": "ID",
+				"isEnv":     false,
+				"isSingle":  true,
+				"value":     "xmnvakgm",
+			}))
+			_, err = manager.Initialize(ctx, string(PipelineTypeDockerfile))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(updateCalls).To(Equal(0))
+
+			// 3. 模板版本升高时采用新模板步骤，同时保留已绑定的构建机
+			createManagerTestTemplate(ctx, templateStore, PipelineTypeDockerfile, "1.1.0", "PUBLIC_BUILD")
+			res, err := manager.Initialize(ctx, string(PipelineTypeDockerfile))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(updateCalls).To(Equal(1))
+			Expect(res.TemplateVersion).To(Equal("1.1.0"))
+			Expect(res.AppliedBuildAgentHashID).To(Equal("xmnvakgm"))
+			Expect(extractVMBuildDispatch(capturedStages)).To(HaveKeyWithValue("value", "xmnvakgm"))
+
+			// 4. 解除绑定后回退为模板默认的 PUBLIC_BUILD，并清空本地已应用构建机
+			_, err = bindingStore.DeleteMany(ctx, ByWorkspace(managerTestWorkspaceID))
+			Expect(err).NotTo(HaveOccurred())
+			res, err = manager.Initialize(ctx, string(PipelineTypeDockerfile))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(updateCalls).To(Equal(2))
+			Expect(res.AppliedBuildAgentHashID).To(BeEmpty())
+			Expect(extractVMBuildDispatch(capturedStages)).To(HaveKeyWithValue("buildType", "PUBLIC_BUILD"))
+
+			// 5. 蓝盾更新失败时本地模板版本和已应用构建机都不前进
+			seedBinding("agent-next")
+			createManagerTestTemplate(ctx, templateStore, PipelineTypeDockerfile, "1.2.0", "PUBLIC_BUILD")
+			updateErr = errors.New("bkci 500")
+			_, err = manager.Initialize(ctx, string(PipelineTypeDockerfile))
+			Expect(err).To(MatchError(ContainSubstring("bkci 500")))
+
+			stored, err := pipelineStore.Get(
+				ctx, ByWorkspaceAndType(managerTestWorkspaceID, string(PipelineTypeDockerfile)),
 			)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(stored.TemplateVersion).To(Equal("1.1.0"))
-			Expect(stored.Name).To(Equal("updated pipeline"))
+			Expect(stored.AppliedBuildAgentHashID).To(BeEmpty())
+		})
+	})
+
+	It("SyncBuildAgent overwrites mismatched builtin pipelines and skips custom and 404", func() {
+		prevConfig := config.G
+		config.G = &config.Config{
+			HTTPServer: config.HTTPServerConfig{PublicBaseURL: "https://bkms.example.com"},
+		}
+		DeferCleanup(func() { config.G = prevConfig })
+
+		createManagerTestTemplate(ctx, templateStore, PipelineTypeDockerfile, "1.0.0", "DOCKER")
+		createManagerTestTemplate(ctx, templateStore, PipelineTypeHelmGitBuild, "1.0.0", "PUBLIC_BUILD")
+		_, err := templateStore.Upsert(ctx, &PipelineTemplate{
+			ID:      "0348a1df-44de-29b2-1c94-2d42841c009d-build-trigger",
+			Type:    string(PipelineTypeBuildTrigger),
+			Version: "1.0.0",
+			Name:    "[bkms] 自动构建触发（[[ .appID ]]）",
+			Stages:  makeVMBuildStages("DOCKER", "curl [[ .callbackURL ]] token=[[ .credentialID ]]"),
+		}, ByType(string(PipelineTypeBuildTrigger)))
+		Expect(err).NotTo(HaveOccurred())
+
+		for _, p := range []*Pipeline{
+			{
+				ID: "p-docker", Type: string(PipelineTypeDockerfile),
+				WorkspaceID: managerTestWorkspaceID, ProjectCode: managerTestProjectCode, TemplateVersion: "1.0.0",
+			},
+			{
+				ID: "p-helm", Type: string(PipelineTypeHelmGitBuild),
+				WorkspaceID: managerTestWorkspaceID, ProjectCode: managerTestProjectCode, TemplateVersion: "1.0.0",
+			},
+			{
+				ID: "p-bt", Type: string(BuildTriggerPipelineType("demo-app")),
+				WorkspaceID: managerTestWorkspaceID, ProjectCode: managerTestProjectCode, TemplateVersion: "1.0.0",
+			},
+			{
+				ID: "p-bt-deleted", Type: string(BuildTriggerPipelineType("deleted-app")),
+				WorkspaceID: managerTestWorkspaceID, ProjectCode: managerTestProjectCode, TemplateVersion: "1.0.0",
+			},
+			{
+				ID: "p-custom", Type: "p-custom",
+				WorkspaceID: managerTestWorkspaceID, ProjectCode: managerTestProjectCode,
+			},
+		} {
+			Expect(pipelineStore.Create(ctx, p)).To(Succeed())
+		}
+
+		mockey.PatchConvey("sync build agent", GinkgoT(), func() {
+			user := mockUser()
+			mockey.Mock(auth.MustGetUser).Return(user).Build()
+			mockey.Mock(cloudbkci.New).Return(cloudbkci.NewStub(user), nil).Build()
+
+			failDockerOnce := true
+			updatedByID := map[string]map[string]any{}
+			var capturedBTName string
+
+			mockey.Mock((*cloudbkci.StubApiClient).UpdatePipeline).To(
+				func(
+					_ *cloudbkci.StubApiClient, _ context.Context, _, pipelineID, name, _ string, stages []map[string]any,
+				) error {
+					if pipelineID == "p-bt-deleted" {
+						return cloudbkci.ObjectNotFound
+					}
+					if pipelineID == "p-docker" && failDockerOnce {
+						failDockerOnce = false
+						return errors.New("bkci timeout")
+					}
+					if pipelineID == "p-bt" {
+						capturedBTName = name
+					}
+					updatedByID[pipelineID] = extractVMBuildDispatch(stages)
+					return nil
+				},
+			).Build()
+
+			seedBinding("stub-agent-1")
+
+			// 单条失败不阻塞其余流水线，远端 404 跳过，自定义流水线不动
+			Expect(manager.SyncBuildAgent(ctx)).To(MatchError(ContainSubstring("bkci timeout")))
+			Expect(updatedByID).To(HaveKey("p-helm"))
+			Expect(updatedByID).To(HaveKey("p-bt"))
+			Expect(updatedByID).NotTo(HaveKey("p-bt-deleted"))
+			Expect(updatedByID).NotTo(HaveKey("p-custom"))
+			Expect(capturedBTName).To(Equal("[bkms] 自动构建触发（demo-app）"))
+
+			// 重试仅补齐失败项；构建机一致时不因模板升版误触发更新
+			createManagerTestTemplate(ctx, templateStore, PipelineTypeHelmGitBuild, "2.0.0", "PUBLIC_BUILD")
+			updatedByID = map[string]map[string]any{}
+			Expect(manager.SyncBuildAgent(ctx)).To(Succeed())
+			Expect(updatedByID).To(HaveLen(1))
+			Expect(updatedByID["p-docker"]).To(HaveKeyWithValue("value", "stub-agent-1"))
+
+			// 解绑后回退各自模板默认调度段
+			_, err := bindingStore.DeleteMany(ctx, ByWorkspace(managerTestWorkspaceID))
+			Expect(err).NotTo(HaveOccurred())
+			updatedByID = map[string]map[string]any{}
+			Expect(manager.SyncBuildAgent(ctx)).To(Succeed())
+			Expect(updatedByID["p-docker"]).To(HaveKeyWithValue("buildType", "DOCKER"))
+			Expect(updatedByID["p-helm"]).To(HaveKeyWithValue("buildType", "PUBLIC_BUILD"))
+			Expect(updatedByID["p-bt"]).To(HaveKeyWithValue("buildType", "DOCKER"))
 		})
 	})
 })

@@ -23,6 +23,7 @@ import artifact from '~/pages/application/detail/artifact/index.vue';
 import orchestrate from '~/pages/application/detail/base-info/helm/app-orchestrate.vue';
 import helmInfo from '~/pages/application/detail/base-info/helm/helm-info.vue';
 import trpcInfo from '~/pages/application/detail/base-info/trpc/index.vue';
+import businessConfig from '~/pages/application/detail/business-config/index.vue';
 import dashboard from '~/pages/application/detail/dashboard.vue';
 import trpcDeploy from '~/pages/application/detail/deploy/deploy.vue';
 import helmDeploy from '~/pages/application/detail/helm-deploy/index.vue';
@@ -42,6 +43,16 @@ import type { AppType } from '~/composables/app-type';
  * 应用导航类型
  */
 export type AppNavigationType = AppType;
+
+const businessConfigMenu: NavigationItem = {
+  key: 'businessConfig',
+  name: i18n.global.t('业务配置'),
+  icon: 'business-config',
+  component: businessConfig,
+  meta: {
+    layout: 'empty',
+  },
+};
 
 /**
  * TRPC 应用导航配置
@@ -137,6 +148,9 @@ export const TRPC_NAVIGATION: NavigationItem[] = [
         name: i18n.global.t('北极星'),
         icon: 'polaris',
         component: polaris,
+        meta: {
+          class: 'h-full min-h-full',
+        },
       },
       {
         // tRPC / TAF：网络访问页仅含 HostPort 端口映射
@@ -154,6 +168,7 @@ export const TRPC_NAVIGATION: NavigationItem[] = [
         icon: 'component-configuration',
         component: modulesConfig,
       },
+      businessConfigMenu,
       {
         key: 'appConfig',
         name: i18n.global.t('应用配置'),
@@ -181,6 +196,9 @@ export const TRPC_NAVIGATION: NavigationItem[] = [
         name: i18n.global.t('操作记录'),
         icon: 'historical-tasks',
         component: operationHistory,
+        meta: {
+          class: 'h-full min-h-full',
+        },
       },
     ],
   },
@@ -260,6 +278,7 @@ export const HELM_NAVIGATION: NavigationItem[] = [
           layout: 'empty',
         },
       },
+      businessConfigMenu,
       {
         key: 'info',
         name: i18n.global.t('基本信息'),
@@ -278,6 +297,9 @@ export const HELM_NAVIGATION: NavigationItem[] = [
         name: i18n.global.t('操作记录'),
         icon: 'historical-tasks',
         component: operationHistory,
+        meta: {
+          class: 'h-full min-h-full',
+        },
       },
     ],
   },
@@ -287,6 +309,7 @@ export const HELM_NAVIGATION: NavigationItem[] = [
  * 应用导航配置映射
  */
 export const appNavigationConfig: Record<AppNavigationType, NavigationItem[]> = {
+  bkmsApp: TRPC_NAVIGATION,
   taf: TRPC_NAVIGATION,
   trpc: TRPC_NAVIGATION,
   helm: HELM_NAVIGATION,

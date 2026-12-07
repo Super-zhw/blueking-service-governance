@@ -34,6 +34,7 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/config"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/constant"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/version"
 )
 
@@ -42,6 +43,8 @@ const (
 	DefaultListAppConfigFileVersionsPageSize = 100
 	// DefaultListAppInstancesPageSize 获取应用实例列表时的每页默认数量。
 	DefaultListAppInstancesPageSize = 100
+	// writeRequestTimeout 非幂等写请求（如提交异步重启）的超时时间
+	writeRequestTimeout = 30 * time.Second
 )
 
 // 接口兼容性断言
@@ -54,6 +57,8 @@ var ErrTokenExpiredOrInvalid = errors.New("access token expired or invalid")
 type SvcBasedClient struct {
 	cli     *resty.Client
 	authCli *resty.Client
+	// noRetryCli 用于非幂等写请求：不自动重试，避免请求被重复提交
+	noRetryCli *resty.Client
 }
 
 // New 新建 SvcBasedClient 实例
@@ -96,7 +101,17 @@ func New() Client {
 		SetTimeout(10*time.Second).
 		SetHeader("User-Agent", version.UserAgent())
 
-	return &SvcBasedClient{cli: bizCli, authCli: authCli}
+	noRetryCli := resty.New().
+		SetTransport(transport).
+		SetBaseURL(config.G.BkmsBaseURL).
+		SetTimeout(writeRequestTimeout).
+		SetHeaders(map[string]string{
+			"Content-Type":  "application/json",
+			"Authorization": fmt.Sprintf("Bearer %s", config.G.AccessToken),
+			"User-Agent":    version.UserAgent(),
+		})
+
+	return &SvcBasedClient{cli: bizCli, authCli: authCli, noRetryCli: noRetryCli}
 }
 
 // ValidateAccessToken 通过 AccessToken 获取用户名信息
@@ -205,32 +220,70 @@ func (c *SvcBasedClient) ReportDevModePublish(
 	return nil
 }
 
+// RestartDevModeProcesses 开发模式进程重启（异步接口，受理后立即返回；不自动重试）
+func (c *SvcBasedClient) RestartDevModeProcesses(
+	ctx context.Context,
+	appID string,
+	opts DevModeRestartOptions,
+) (*DevModeRestartData, error) {
+	path := fmt.Sprintf("/bkms/v1/bkms-server/devmode/%s/restart", url.PathEscape(appID))
+
+	var respData DevModeRestartRespData
+	resp, err := c.noRetryCli.R().SetContext(ctx).SetBody(opts).SetResult(&respData).Post(path)
+	if err != nil {
+		return nil, errors.Wrap(err, "restart devmode processes request failed")
+	}
+	if resp.StatusCode() != http.StatusOK && resp.StatusCode() != http.StatusAccepted {
+		return nil, formatAPIError(resp, "restart devmode processes")
+	}
+	if respData.Data == nil {
+		return nil, errors.New("restart devmode processes returned empty data")
+	}
+
+	return respData.Data, nil
+}
+
 // ListDevModePublishRecords 获取开发模式发布记录列表
 func (c *SvcBasedClient) ListDevModePublishRecords(
 	ctx context.Context,
-	appID, envName, keyword string,
-) ([]DevModePublishRecord, error) {
-	path := fmt.Sprintf(
-		"/bkms/v1/bkms-server/devmode/%s/envs/%s/publish-records",
-		url.PathEscape(appID),
-		url.PathEscape(envName),
-	)
-	queryParams := map[string]string{
-		"keyword":  keyword,
-		"page":     "1",
-		"pageSize": "100",
+	appID string, query DevModePublishRecordsQuery,
+) ([]DevModePublishRecord, int64, error) {
+	path := fmt.Sprintf("/bkms/v1/bkms-server/devmode/%s/publish-records", url.PathEscape(appID))
+	// 切片参数使用重复 query 参数（?statuses=pending&statuses=running）
+	params := url.Values{}
+	params.Set("keyword", query.Keyword)
+	params.Set("page", strconv.FormatInt(query.Page, 10))
+	params.Set("pageSize", strconv.FormatInt(query.PageSize, 10))
+	for key, values := range map[string][]string{
+		"envNames":  query.EnvNames,
+		"envTypes":  query.EnvTypes,
+		"recordIDs": query.RecordIDs,
+		"statuses":  query.Statuses,
+	} {
+		for _, value := range values {
+			params.Add(key, value)
+		}
 	}
 
 	var respData DevModePublishRecordsResp
-	resp, err := c.cli.R().SetContext(ctx).SetQueryParams(queryParams).SetResult(&respData).Get(path)
+	resp, err := c.cli.R().SetContext(ctx).SetQueryParamsFromValues(params).SetResult(&respData).Get(path)
 	if err != nil {
-		return nil, err
+		return nil, 0, errors.Wrap(err, "list devmode publish records request failed")
 	}
 	if resp.StatusCode() != http.StatusOK {
-		return nil, formatAPIError(resp, "list devmode publish records")
+		return nil, 0, formatAPIError(resp, "list devmode publish records")
 	}
 
-	return respData.Data.Results, nil
+	return respData.Data.Results, parseRecordCount(respData.Data.Count), nil
+}
+
+// parseRecordCount 解析记录总数（服务端以字符串返回大整数）
+func parseRecordCount(raw string) int64 {
+	count, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return count
 }
 
 // ListWorkspaces 获取工作空间列表
@@ -310,6 +363,21 @@ func (c *SvcBasedClient) GetEnv(ctx context.Context, envID string) (*Env, error)
 		return nil, formatAPIError(resp, "get env")
 	}
 
+	return &respData.Data, nil
+}
+
+// GetEnvByName 按工作空间和环境名称查询环境，支持特性环境。
+func (c *SvcBasedClient) GetEnvByName(ctx context.Context, workspaceID, envName string) (*Env, error) {
+	var respData GetEnvRespData
+	path := fmt.Sprintf("/bkms/v1/bkms-server/workspaces/%s/envs/%s",
+		url.PathEscape(workspaceID), url.PathEscape(envName))
+	resp, err := c.cli.R().SetContext(ctx).SetResult(&respData).Get(path)
+	if err != nil {
+		return nil, errors.Wrap(err, "get env by name")
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return nil, formatAPIError(resp, "get env by name")
+	}
 	return &respData.Data, nil
 }
 
@@ -529,9 +597,35 @@ func (c *SvcBasedClient) CreateApp(ctx context.Context, workspaceID string, body
 	return &respData.Data, nil
 }
 
+// CreateBKMSApp 创建平台托管应用
+func (c *SvcBasedClient) CreateBKMSApp(ctx context.Context, workspaceID string, body any) (*AppMinimal, error) {
+	path := fmt.Sprintf("/bkms/v1/bkms-server/workspaces/%s/bkmsapps", url.PathEscape(workspaceID))
+
+	var respData CreateAppRespData
+	resp, err := c.cli.R().SetContext(ctx).SetBody(body).SetResult(&respData).Post(path)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode() != http.StatusOK && resp.StatusCode() != http.StatusCreated {
+		return nil, formatAPIError(resp, "create app")
+	}
+
+	return &respData.Data, nil
+}
+
 // CreateAppBuild 执行应用构建
 func (c *SvcBasedClient) CreateAppBuild(ctx context.Context, appID string, opts BuildOptions) error {
-	body := map[string]any{"branch": opts.Branch, "imageTag": opts.ImageTag}
+	body := map[string]any{
+		"imageTag": opts.ImageTag,
+	}
+	// --branch 保持旧请求体，只传 branch。prompt 里已有脚本继续用 --branch，
+	// 服务端在 revision 为空时按这个字段检出。Tag / Commit 走新字段，不能再写进 branch
+	if opts.RevisionType == "" || opts.RevisionType == "branch" {
+		body["branch"] = opts.Revision
+	} else {
+		body["revisionType"] = opts.RevisionType
+		body["revision"] = opts.Revision
+	}
 	path := fmt.Sprintf("/bkms/v1/bkms-server/apps/%s/builds", url.PathEscape(appID))
 
 	resp, err := c.cli.R().SetContext(ctx).SetBody(body).Post(path)
@@ -564,6 +658,41 @@ func (c *SvcBasedClient) ListAppImages(ctx context.Context, appID, keyword strin
 	}
 
 	return respData.Data.Results, nil
+}
+
+// RefreshAppImages 手动刷新应用镜像快照（从镜像仓库同步最新 tag 列表）
+func (c *SvcBasedClient) RefreshAppImages(ctx context.Context, appID string) (*RefreshAppImagesResult, error) {
+	path := fmt.Sprintf("/bkms/v1/bkms-server/apps/%s/images/refresh", url.PathEscape(appID))
+
+	var respData RefreshAppImagesResp
+	resp, err := c.cli.R().SetContext(ctx).SetResult(&respData).Post(path)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return nil, formatAPIError(resp, "refresh app images")
+	}
+
+	return &respData.Data, nil
+}
+
+// PromoteAppImage 晋级应用镜像 tag（晋级后才允许部署到生产环境）
+func (c *SvcBasedClient) PromoteAppImage(ctx context.Context, appID, tag string) error {
+	path := fmt.Sprintf(
+		"/bkms/v1/bkms-server/apps/%s/images/%s/promote",
+		url.PathEscape(appID),
+		url.PathEscape(tag),
+	)
+
+	resp, err := c.cli.R().SetContext(ctx).Patch(path)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return formatAPIError(resp, "promote app image %s", tag)
+	}
+
+	return nil
 }
 
 // ListAppConfigFiles 获取应用配置文件列表
@@ -608,6 +737,40 @@ func (c *SvcBasedClient) GetAppConfigFileDetails(
 	}
 
 	return &details, nil
+}
+
+// CreateAppConfigFile 创建应用配置文件
+func (c *SvcBasedClient) CreateAppConfigFile(
+	ctx context.Context,
+	appID string,
+	opts CreateAppConfigFileOptions,
+) (*AppConfigFile, error) {
+	path := fmt.Sprintf("/bkms/v1/bkms-server/apps/%s/app-config-files", url.PathEscape(appID))
+	body := map[string]any{
+		"name":                opts.Name,
+		"type":                opts.Type,
+		"baseAppConfigFileID": opts.BaseAppConfigFileID,
+		"contentSourceType":   opts.ContentSourceType,
+		"envName":             opts.EnvName,
+		"fileFormat":          opts.FileFormat,
+		"description":         opts.Description,
+	}
+
+	var respData struct {
+		Item *AppConfigFile `json:"item"`
+	}
+	resp, err := c.cli.R().SetContext(ctx).SetBody(body).SetResult(&respData).Post(path)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return nil, errors.Errorf("create app config file failed: [%d] -> %s", resp.StatusCode(), resp.Body())
+	}
+	if respData.Item == nil {
+		return nil, errors.New("create app config file returned empty item")
+	}
+
+	return respData.Item, nil
 }
 
 // ListAppConfigFileVersions 获取应用配置文件历史版本列表
@@ -871,40 +1034,13 @@ func (c *SvcBasedClient) ListHelmDeployRecords(
 	return respData.Data.Results, nil
 }
 
-// CreateAppTrpcDeploy 执行 Trpc 应用部署
-func (c *SvcBasedClient) CreateAppTrpcDeploy(
-	ctx context.Context,
-	appID, envName string,
-	opts AppModelDeployOptions,
-) error {
-	path := fmt.Sprintf(
-		"/bkms/v1/bkms-server/apps/%s/envs/%s/trpc-deploys",
-		url.PathEscape(appID),
-		url.PathEscape(envName),
-	)
-	body := map[string]any{
-		"imageTag":        opts.ImageTag,
-		"replicas":        opts.Replicas,
-		"trafficLaneName": opts.TrafficLaneName,
-	}
-
-	resp, err := c.cli.R().SetContext(ctx).SetBody(body).Post(path)
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode() != http.StatusOK {
-		return formatAPIError(resp, "create app trpc deploy")
-	}
-
-	return nil
-}
-
-// ListTrpcDeployRecords 获取最近的应用 Trpc 部署记录
-func (c *SvcBasedClient) ListTrpcDeployRecords(
+// ListBKMSAppDeployRecords 获取 bkmsApp 应用部署记录列表（因 cli 场景，默认只提供前 10 条）
+// 旧 trpc / taf 应用同样走这个接口。
+func (c *SvcBasedClient) ListBKMSAppDeployRecords(
 	ctx context.Context, appID, envName, keyword, trafficLaneName string,
 ) ([]AppModelDeployRecord, error) {
 	path := fmt.Sprintf(
-		"/bkms/v1/bkms-server/apps/%s/envs/%s/trpc-deploys",
+		"/bkms/v1/bkms-server/apps/%s/envs/%s/bkmsapp-deploys",
 		url.PathEscape(appID),
 		url.PathEscape(envName),
 	)
@@ -921,10 +1057,68 @@ func (c *SvcBasedClient) ListTrpcDeployRecords(
 		return nil, err
 	}
 	if resp.StatusCode() != http.StatusOK {
-		return nil, formatAPIError(resp, "list trpc deploy records")
+		return nil, formatAPIError(resp, "list app model deploy records")
 	}
 
 	return respData.Data.Results, nil
+}
+
+// CreateBKMSAppDeploy 部署 bkmsApp 应用
+func (c *SvcBasedClient) CreateBKMSAppDeploy(
+	ctx context.Context, appID, envName string, opts AppModelDeployOptions,
+) error {
+	path := fmt.Sprintf(
+		"/bkms/v1/bkms-server/apps/%s/envs/%s/bkmsapp-deploys",
+		url.PathEscape(appID),
+		url.PathEscape(envName),
+	)
+	body := map[string]any{
+		"imageTag":        opts.ImageTag,
+		"replicas":        opts.Replicas,
+		"trafficLaneName": opts.TrafficLaneName,
+	}
+
+	resp, err := c.cli.R().SetContext(ctx).SetBody(body).Post(path)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return formatAPIError(resp, "create app model deploy")
+	}
+
+	return nil
+}
+
+// DeleteBKMSAppDeploy 删除 bkmsApp 应用部署
+func (c *SvcBasedClient) DeleteBKMSAppDeploy(ctx context.Context, appID, envName string) error {
+	path := fmt.Sprintf(
+		"/bkms/v1/bkms-server/apps/%s/envs/%s/bkmsapp-deploys",
+		url.PathEscape(appID),
+		url.PathEscape(envName),
+	)
+
+	resp, err := c.cli.R().SetContext(ctx).Delete(path)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode() != http.StatusOK && resp.StatusCode() != http.StatusNoContent {
+		return formatAPIError(resp, "delete app model deploy")
+	}
+
+	return nil
+}
+
+// PreCheckBKMSAppDeploy bkmsApp 应用部署前检查
+func (c *SvcBasedClient) PreCheckBKMSAppDeploy(
+	ctx context.Context,
+	appID, envName string,
+) (*DeployPrecheckResult, error) {
+	path := fmt.Sprintf(
+		"/bkms/v1/bkms-server/apps/%s/envs/%s/bkmsapp-deploys/precheck",
+		url.PathEscape(appID),
+		url.PathEscape(envName),
+	)
+	return c.preCheckDeploy(ctx, path, "precheck app model deploy")
 }
 
 // DeleteHelmDeploy 删除 Helm 部署
@@ -1020,11 +1214,16 @@ func (c *SvcBasedClient) ListAppInstances(
 		pageSize = DefaultListAppInstancesPageSize
 	}
 
+	// podIP / nodeIP 以重复参数传递，后端按多值 OR 过滤
+	query := url.Values{
+		"page":     {strconv.Itoa(page)},
+		"pageSize": {strconv.Itoa(pageSize)},
+		"podIP":    opts.PodIPs,
+		"nodeIP":   opts.NodeIPs,
+	}
+
 	var respData ListAppInstancesRespData
-	resp, err := c.cli.R().SetContext(ctx).SetQueryParams(map[string]string{
-		"page":     strconv.Itoa(page),
-		"pageSize": strconv.Itoa(pageSize),
-	}).SetResult(&respData).Get(path)
+	resp, err := c.cli.R().SetContext(ctx).SetQueryParamsFromValues(query).SetResult(&respData).Get(path)
 	if err != nil {
 		return nil, err
 	}
@@ -1147,105 +1346,6 @@ func (c *SvcBasedClient) ExecuteTafAdminCmd(
 	return respData.Data.Results, nil
 }
 
-// CreateAppTafDeploy 执行 TAF 应用部署
-func (c *SvcBasedClient) CreateAppTafDeploy(
-	ctx context.Context, appID, envName string, opts AppModelDeployOptions,
-) error {
-	path := fmt.Sprintf(
-		"/bkms/v1/bkms-server/apps/%s/envs/%s/taf-deploys",
-		url.PathEscape(appID),
-		url.PathEscape(envName),
-	)
-	body := map[string]any{
-		"imageTag":        opts.ImageTag,
-		"replicas":        opts.Replicas,
-		"trafficLaneName": opts.TrafficLaneName,
-	}
-
-	resp, err := c.cli.R().SetContext(ctx).SetBody(body).Post(path)
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode() != http.StatusOK {
-		return formatAPIError(resp, "create app taf deploy")
-	}
-
-	return nil
-}
-
-// ListTafDeployRecords 获取最近的应用 TAF 部署记录（因 cli 场景，默认只提供前 10 条）
-func (c *SvcBasedClient) ListTafDeployRecords(
-	ctx context.Context, appID, envName, keyword, trafficLaneName string,
-) ([]AppModelDeployRecord, error) {
-	path := fmt.Sprintf(
-		"/bkms/v1/bkms-server/apps/%s/envs/%s/taf-deploys",
-		url.PathEscape(appID),
-		url.PathEscape(envName),
-	)
-	queryParams := map[string]string{
-		"keyword":         keyword,
-		"trafficLaneName": trafficLaneName,
-		"page":            "1",
-		"pageSize":        "10",
-	}
-
-	var respData AppModelDeployRecordsResp
-	resp, err := c.cli.R().SetContext(ctx).SetQueryParams(queryParams).SetResult(&respData).Get(path)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode() != http.StatusOK {
-		return nil, formatAPIError(resp, "list taf deploy records")
-	}
-
-	return respData.Data.Results, nil
-}
-
-// DeleteTrpcDeploy 删除 Trpc 部署
-func (c *SvcBasedClient) DeleteTrpcDeploy(ctx context.Context, appID, envName string) error {
-	path := fmt.Sprintf(
-		"/bkms/v1/bkms-server/apps/%s/envs/%s/trpc-deploys",
-		url.PathEscape(appID),
-		url.PathEscape(envName),
-	)
-
-	resp, err := c.cli.R().SetContext(ctx).Delete(path)
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode() != http.StatusOK && resp.StatusCode() != http.StatusNoContent {
-		return formatAPIError(resp, "delete trpc deploy")
-	}
-
-	return nil
-}
-
-// PreCheckTrpcDeploy 部署前检查 Trpc 应用
-func (c *SvcBasedClient) PreCheckTrpcDeploy(
-	ctx context.Context,
-	appID, envName string,
-) (*DeployPrecheckResult, error) {
-	path := fmt.Sprintf(
-		"/bkms/v1/bkms-server/apps/%s/envs/%s/trpc-deploys/precheck",
-		url.PathEscape(appID),
-		url.PathEscape(envName),
-	)
-	return c.preCheckDeploy(ctx, path, "precheck trpc deploy")
-}
-
-// PreCheckTafDeploy 部署前检查 TAF 应用
-func (c *SvcBasedClient) PreCheckTafDeploy(
-	ctx context.Context,
-	appID, envName string,
-) (*DeployPrecheckResult, error) {
-	path := fmt.Sprintf(
-		"/bkms/v1/bkms-server/apps/%s/envs/%s/taf-deploys/precheck",
-		url.PathEscape(appID),
-		url.PathEscape(envName),
-	)
-	return c.preCheckDeploy(ctx, path, "precheck taf deploy")
-}
-
 func (c *SvcBasedClient) preCheckDeploy(ctx context.Context, path, op string) (*DeployPrecheckResult, error) {
 	var respData DeployPrecheckResult
 	resp, err := c.cli.R().SetContext(ctx).SetResult(&respData).Get(path)
@@ -1257,25 +1357,6 @@ func (c *SvcBasedClient) preCheckDeploy(ctx context.Context, path, op string) (*
 	}
 	respData.Normalize()
 	return &respData, nil
-}
-
-// DeleteTafDeploy 删除 TAF 部署
-func (c *SvcBasedClient) DeleteTafDeploy(ctx context.Context, appID, envName string) error {
-	path := fmt.Sprintf(
-		"/bkms/v1/bkms-server/apps/%s/envs/%s/taf-deploys",
-		url.PathEscape(appID),
-		url.PathEscape(envName),
-	)
-
-	resp, err := c.cli.R().SetContext(ctx).Delete(path)
-	if err != nil {
-		return err
-	}
-	if resp.StatusCode() != http.StatusOK && resp.StatusCode() != http.StatusNoContent {
-		return formatAPIError(resp, "delete taf deploy")
-	}
-
-	return nil
 }
 
 // --- AppSpec method implementations ---
@@ -1419,12 +1500,15 @@ func (c *SvcBasedClient) DeleteAppSpecEnvSection(
 }
 
 // UpdateAppStartCommand updates the app start command via the appropriate API based on app type.
+// bkmsApp 应用使用 startup-config（请求体平铺），旧 trpc / taf 应用继续使用各自的 spec 接口。
 func (c *SvcBasedClient) UpdateAppStartCommand(ctx context.Context, appID, appType string, body any) error {
 	var specPath string
 	switch appType {
-	case "trpc":
+	case constant.AppTypeBKMSApp:
+		specPath = "startup-config"
+	case constant.AppTypeTrpc:
 		specPath = "trpc-spec"
-	case "taf":
+	case constant.AppTypeTaf:
 		specPath = "taf-spec"
 	default:
 		return errors.Errorf("app type %q does not support start command configuration", appType)

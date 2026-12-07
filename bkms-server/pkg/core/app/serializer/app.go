@@ -22,6 +22,8 @@ package serializer
 import (
 	"time"
 
+	"github.com/samber/lo"
+
 	build "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/image"
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/overview"
@@ -137,6 +139,12 @@ type AppDetailOutputObj struct {
 	Type string `json:"type"`
 	// 应用显示名称
 	DisplayName string `json:"displayName"`
+	// 编程语言（兼容投影：优先 Application.Language，否则 TrpcSpec）
+	Language string `json:"language,omitempty"`
+	// 框架（兼容投影：优先 Application.Framework，否则由旧 type 推导）
+	Framework string `json:"framework,omitempty"`
+	// 可见标准环境名称；未配置时为空数组
+	VisibleEnvNames []string `json:"visibleEnvNames"`
 	// 创建人
 	Creator string `json:"creator"`
 	// 构建配置
@@ -148,24 +156,30 @@ type AppDetailOutputObj struct {
 }
 
 // FromModel fills output fields from app detail models.
+// fileName 和 filePath 来自 framework def。没有唯一的 framework def 时传空字符串。
+// todo 兼容：详情仍在 spec 返回这两个字段。调用方改读 def 后删除这两个参数。
 func (o *AppDetailOutputObj) FromModel(
 	app *bkmsapp.Application,
 	buildConfig *build.Config,
 	appModel *appmodel.AppModel,
 	components []ComponentOutputObj,
+	fileName, filePath string,
 ) *AppDetailOutputObj {
 	*o = AppDetailOutputObj{
-		ID:          app.ID,
-		WorkspaceID: app.WorkspaceID,
-		Name:        app.Name,
-		Type:        app.Type,
-		DisplayName: app.DisplayName,
-		Creator:     app.Creator,
-		BuildConfig: new(BuildConfigOutputObj).FromModel(buildConfig),
-		HelmSpec:    new(HelmSpecOutputObj).FromModel(app.HelmSpec),
+		ID:              app.ID,
+		WorkspaceID:     app.WorkspaceID,
+		Name:            app.Name,
+		Type:            app.Type,
+		DisplayName:     app.DisplayName,
+		Language:        app.DisplayLanguage(),
+		Framework:       app.DisplayFramework(),
+		VisibleEnvNames: lo.Ternary(app.VisibleEnvNames == nil, []string{}, app.VisibleEnvNames),
+		Creator:         app.Creator,
+		BuildConfig:     new(BuildConfigOutputObj).FromModel(buildConfig),
+		HelmSpec:        new(HelmSpecOutputObj).FromModel(app.HelmSpec),
 	}
 	if appModel != nil {
-		o.AppModelSpec = new(AppModelSpecOutputObj).FromModel(appModel, components)
+		o.AppModelSpec = new(AppModelSpecOutputObj).FromModel(appModel, components, fileName, filePath)
 	}
 	return o
 }
@@ -180,6 +194,8 @@ type AppModelSpecInput struct {
 	Command []string `json:"command"`
 	// 容器启动参数
 	Args []string `json:"args"`
+	// 容器启动脚本，以 /bin/sh 执行，与 command、args 互斥，不能为纯空白；开发模式下 tRPC 应用需在脚本中以绝对路径启动二进制
+	ShCommand string `json:"shCommand"`
 	// 容器环境变量，仅创建应用时生效；更新 tRPC/TAF Spec 时为兼容旧客户端接收但忽略
 	EnvVars []VariableInput `json:"envVars"`
 	// tRPC 框架配置
@@ -206,6 +222,8 @@ type AppModelSpecOutputObj struct {
 	Command []string `json:"command"`
 	// 容器启动参数
 	Args []string `json:"args"`
+	// 容器启动脚本，以 /bin/sh 执行
+	ShCommand string `json:"shCommand"`
 	// 容器环境变量
 	EnvVars []VariableOutputObj `json:"envVars"`
 	// 应用组件
@@ -214,6 +232,8 @@ type AppModelSpecOutputObj struct {
 	TrpcSpec *TrpcSpecOutputObj `json:"trpcSpec,omitempty"`
 	// TAF 框架配置
 	TafSpec *TafSpecOutputObj `json:"tafSpec,omitempty"`
+	// 框架扩展配置，仅 bkmsApp 应用返回
+	FrameworkConfig *map[string]any `json:"frameworkConfig,omitempty"`
 }
 
 // VariableOutputObj is the env var output.
@@ -247,16 +267,20 @@ type ComponentOutputObj struct {
 }
 
 // FromModel fills output fields from appmodel data.
+// fileName 和 filePath 来自 framework def，写入 trpcSpec 或 tafSpec。
+// todo 兼容：详情仍在 spec 返回这两个字段。调用方改读 def 后删除这两个参数。
 func (o *AppModelSpecOutputObj) FromModel(
 	am *appmodel.AppModel,
 	components []ComponentOutputObj,
+	fileName, filePath string,
 ) *AppModelSpecOutputObj {
 	if am == nil {
 		return nil
 	}
 	*o = AppModelSpecOutputObj{
-		Command: emptySliceIfNil(am.Workload.Command),
-		Args:    emptySliceIfNil(am.Workload.Args),
+		Command:   emptySliceIfNil(am.Workload.Command),
+		Args:      emptySliceIfNil(am.Workload.Args),
+		ShCommand: am.Workload.ShCommand,
 	}
 	o.Components = normalizeComponentOutputs(components)
 	o.EnvVars = make([]VariableOutputObj, 0, len(am.Workload.EnvVars))
@@ -272,20 +296,23 @@ func (o *AppModelSpecOutputObj) FromModel(
 			IsSensitive: v.IsSensitive,
 		})
 	}
-	if am.Workload.TrpcConfig.FileName != "" {
+	if am.Workload.Type == appmodel.WorkloadTypeTrpc || am.Workload.TrpcConfig.Language != "" {
 		o.TrpcSpec = &TrpcSpecOutputObj{
 			Language:    am.Workload.TrpcConfig.Language,
-			FileName:    am.Workload.TrpcConfig.FileName,
-			FilePath:    am.Workload.TrpcConfig.FilePath,
+			FileName:    fileName,
+			FilePath:    filePath,
 			FileContent: am.Workload.TrpcConfig.FileContent,
 		}
 	}
-	if am.Workload.TafConfig.FileName != "" {
+	if am.Workload.Type == appmodel.WorkloadTypeTaf {
 		o.TafSpec = &TafSpecOutputObj{
-			FileName:    am.Workload.TafConfig.FileName,
-			FilePath:    am.Workload.TafConfig.FilePath,
+			FileName:    fileName,
+			FilePath:    filePath,
 			FileContent: am.Workload.TafConfig.FileContent,
 		}
+	}
+	if cfg, ok := am.Workload.GetFrameworkConfig(); ok {
+		o.FrameworkConfig = &cfg
 	}
 	return o
 }
@@ -356,10 +383,14 @@ type AppInfoOutputObj struct {
 	CreatedAt time.Time `json:"createdAt"`
 	// 应用使用的编程语言
 	Language string `json:"language"`
+	// 应用框架（trpc/taf/blank）；Helm/Agones 为空
+	Framework string `json:"framework,omitempty"`
 	// 应用部署的环境列表
 	DeployedEnvs []*AppDeployedEnvOutputObj `json:"deployedEnvs"`
-	// 应用最近操作时间（当前调用者视角）
-	LastOperatedAt *time.Time `json:"lastOperatedAt,omitempty"`
+	// 应用最近一次成功写操作时间
+	LastOperatedAt time.Time `json:"lastOperatedAt,omitempty,omitzero"`
+	// 应用最近一次成功写操作的操作人
+	LastOperator string `json:"lastOperator,omitempty"`
 }
 
 // FromModel fills output fields from an Application model.
@@ -367,11 +398,8 @@ func (o *AppInfoOutputObj) FromModel(
 	app *bkmsapp.Application,
 	deployedEnvs []deploystatus.AppDeployStatus,
 	lastOperatedAt time.Time,
+	lastOperator string,
 ) *AppInfoOutputObj {
-	language := ""
-	if app.TrpcSpec != nil {
-		language = app.TrpcSpec.Language
-	}
 	o.ID = app.ID
 	o.WorkspaceID = app.WorkspaceID
 	o.Name = app.Name
@@ -379,14 +407,14 @@ func (o *AppInfoOutputObj) FromModel(
 	o.DisplayName = app.DisplayName
 	o.Creator = app.Creator
 	o.CreatedAt = app.CreatedAt
-	o.Language = language
+	o.Language = app.DisplayLanguage()
+	o.Framework = app.DisplayFramework()
 	o.DeployedEnvs = make([]*AppDeployedEnvOutputObj, 0, len(deployedEnvs))
 	for i := range deployedEnvs {
 		o.DeployedEnvs = append(o.DeployedEnvs, new(AppDeployedEnvOutputObj).FromModel(deployedEnvs[i]))
 	}
-	if !lastOperatedAt.IsZero() {
-		o.LastOperatedAt = &lastOperatedAt
-	}
+	o.LastOperatedAt = lastOperatedAt
+	o.LastOperator = lastOperator
 	return o
 }
 
@@ -398,6 +426,16 @@ func (o *AppInfoOutputObj) FromModel(
 type UpdateAppDisplayNameInput struct {
 	// 待更新的应用显示名
 	DisplayName string `json:"displayName" binding:"required"`
+}
+
+// -----------------------------------------------------------------------------
+// UpdateAppVisibleEnvs
+// -----------------------------------------------------------------------------
+
+// UpdateAppVisibleEnvsInput is the JSON body for replacing visible standard env names.
+type UpdateAppVisibleEnvsInput struct {
+	// 可见标准环境名称，必填；显式传空数组表示清空配置
+	VisibleEnvNames *[]string `json:"visibleEnvNames" binding:"required,unique,dive,uri_slug"`
 }
 
 // -----------------------------------------------------------------------------
@@ -467,7 +505,7 @@ type DeployOverviewInstancesObj struct {
 	Running int32 `json:"running"`
 	// 期望副本数（workload spec.replicas）
 	Expected int32 `json:"expected"`
-	// 存在但未 Ready 的 Pod 数
+	// 存在但未 Ready 的 Pod 数，不含被驱逐的 Pod
 	Abnormal int32 `json:"abnormal"`
 }
 

@@ -35,8 +35,11 @@ RUN_HELM_DEPLOY_API_TESTS=1 bru run --env-file ./environments/{YOUR_ENV_FILE}.br
 # 启用 Trpc / TAF AppModel 部署生命周期测试
 RUN_TRPC_DEPLOY_API_TESTS=1 RUN_TAF_DEPLOY_API_TESTS=1 bru run --env-file ./environments/{YOUR_ENV_FILE}.bru
 
+# 启用 bkmsApp 接口（tRPC / TAF / blank）部署生命周期测试
+RUN_BKMSAPP_DEPLOY_API_TESTS=1 bru run --env-file ./environments/{YOUR_ENV_FILE}.bru
+
 # 启用全部真实部署类 API 测试
-RUN_HELM_DEPLOY_API_TESTS=1 RUN_TRPC_DEPLOY_API_TESTS=1 RUN_TAF_DEPLOY_API_TESTS=1 \
+RUN_HELM_DEPLOY_API_TESTS=1 RUN_TRPC_DEPLOY_API_TESTS=1 RUN_TAF_DEPLOY_API_TESTS=1 RUN_BKMSAPP_DEPLOY_API_TESTS=1 \
   bru run --env-file ./environments/{YOUR_ENV_FILE}.bru
 ```
 
@@ -50,7 +53,7 @@ helm install bcs-gamedeployment-operator -n bcs-system bcs-gamedeployment-operat
 helm install bcs-hook-operator -n bcs-system bcs-hook-operator-1.31.0-alpha.27.tgz
 ```
 
-Helm / Trpc / TAF 部署生命周期测试都需要拉取工作负载镜像。启用 `RUN_HELM_DEPLOY_API_TESTS`、`RUN_TRPC_DEPLOY_API_TESTS` 或 `RUN_TAF_DEPLOY_API_TESTS` 中任一变量时，必须通过 `BKMS_APITEST_WORKLOAD_IMAGE` 提供一个目标集群节点可拉取的镜像仓库地址，**格式为不带 tag 的 `<registry>/<name>`**，例如 `example.com/bkms/apitest-workload`。
+Helm / Trpc / TAF 部署生命周期测试都需要拉取工作负载镜像。启用 `RUN_HELM_DEPLOY_API_TESTS`、`RUN_TRPC_DEPLOY_API_TESTS`、`RUN_TAF_DEPLOY_API_TESTS` 或 `RUN_BKMSAPP_DEPLOY_API_TESTS` 中任一变量时，必须通过 `BKMS_APITEST_WORKLOAD_IMAGE` 提供一个目标集群节点可拉取的镜像仓库地址，**格式为不带 tag 的 `<registry>/<name>`**，例如 `example.com/bkms/apitest-workload`。
 
 要求：
 
@@ -139,6 +142,26 @@ just down-podman
 ```
 
 `just up-podman` / `just up-podman-locbin` 会使用 `podman compose`，并将 `kubernetes.default` 映射为 `host.containers.internal` 以触达宿主机上的 K8s apiserver。
+
+#### 多租户模式
+
+```bash
+cd tests/
+
+just up-multi-tenant
+# 或使用本地二进制：just up-multi-tenant-locbin
+
+# 可选：指定运行全部用例的租户，默认 tenant-a
+# BKMS_API_TEST_TENANT_ID=tenant-x just up-multi-tenant
+```
+
+与 `just up` 的区别：
+
+- 服务端改用由 `configs/config.yaml` 生成的 `configs/config.multi-tenant.generated.yaml`，只打开 `tenant.enableMultiTenantMode` 与 `featureIntegrations.enableBkUserTenantVerify` 两个开关，生成文件不入库。
+- 全部用例以 `BKMS_API_TEST_TENANT_ID` 指定的普通租户运行（请求头带上用户所属租户与 `X-Bk-Tenant-Id`），用于发现隐含"平台租户就是请求租户"的问题。
+- 启用 `apis/tenancy` 跨租户隔离用例：租户 A 创建的数据，租户 B 看不到、改不了、删不掉。
+
+两种模式使用同一个 compose project，不能同时运行，切换前先 `just down`。
 
 #### CI 流水线脚本（参考）
 

@@ -17,7 +17,7 @@
  */
 
 import { Message } from 'bkui-vue';
-import { isObject, merge } from 'lodash-es';
+import { clone, isObject, merge } from 'lodash-es';
 import { objectToQueryParams } from '~/common/util';
 
 import { type Config, fetch, interceptors } from './interceptors';
@@ -46,6 +46,28 @@ type ResponseData = Record<string, unknown> & {
   traceId?: string;
 };
 
+/**
+ * 解析 409「命名空间已被占用」错误，将 extras 中的占用信息格式化为可读文案
+ * @returns 未命中错误码或信息不完整时返回 undefined
+ */
+function getOccupiedNamespaceError(status: number, res: ResponseData) {
+  if (status !== 409 || !Array.isArray(res.error?.details)) return;
+
+  const extras = res.error.details.find(item => item?.code === 'ENV_CLUSTER_NAMESPACE_OCCUPIED')?.extras;
+  if (!extras?.clusterID || !extras.namespace || !extras.occupiedByWorkspaceID || !extras.occupiedByEnvName) return;
+
+  const { clusterID, namespace, occupiedByWorkspaceID, occupiedByEnvName } = extras;
+  return {
+    overview: window.i18n.t('集群 {0} 的命名空间 {1} 已被工作空间 {2} 下的环境 {3} 占用', [
+      clusterID,
+      namespace,
+      occupiedByWorkspaceID,
+      occupiedByEnvName,
+    ]),
+    details: extras,
+  };
+}
+
 interceptors.response.use(
   async (response: Response, config: Config) => {
     // 流式响应和文件下载需要立即返回原始 Response，不能预先读取成功响应体。
@@ -68,9 +90,10 @@ interceptors.response.use(
       resolveRes = res.data;
     }
 
-    // Cookie 过期
+    // Cookie 过期。/simple_account/info 的 401 体里带登录地址，字段已改为 loginURL。
+    // is_signin=1 让已有 OA 登录态时不再弹登录页。退出登录不能带这个参数，否则清不掉登录态
     if (response.status === 401) {
-      window.location.href = `${window.BK_LOGIN_URL}?c_url=${window.location.href}`;
+      window.location.href = `${resolveLoginURL(res)}?is_signin=1&c_url=${window.location.href}`;
       return Promise.reject(new Error('Unauthorized'));
     }
 
@@ -127,6 +150,7 @@ interceptors.response.use(
 
     // 其他异常状态
     if (response.status < 200 || response.status >= 300) {
+      const occupiedNamespaceError = getOccupiedNamespaceError(response.status, res);
       config.interceptorErr &&
         Message({
           theme: 'error',
@@ -138,10 +162,13 @@ interceptors.response.use(
           ],
           message: {
             code: response.status,
-            overview: appendTraceId(res?.error?.message || window.i18n.t('请求异常'), traceId),
+            overview: appendTraceId(
+              occupiedNamespaceError?.overview || res?.error?.message || window.i18n.t('请求异常'),
+              traceId,
+            ),
             suggestion: '',
             type: 'json',
-            details: appendTraceIdToDetails(res?.error || {}, traceId),
+            details: appendTraceIdToDetails(occupiedNamespaceError?.details || res?.error || {}, traceId),
           },
         });
       // 关闭默认拦截时，调用方仍可从拒绝对象中取得 Trace ID。
@@ -280,8 +307,11 @@ export default class ConsoleFetch {
       },
       config || {},
     );
+    const queryParams = fetchConfig.queryParams;
+    delete fetchConfig.queryParams;
     let body: BodyInit | null | undefined;
-    const requestParams: RequestParams = isObject(params) ? (params as RequestParams) : {};
+    // 路径解析会删除路径参数，使用副本避免影响后续复用同一参数对象的请求。
+    const requestParams: RequestParams = isObject(params) ? clone(params as RequestParams) : {};
     const parseData = this.parseUrlAndParams(`${fetchConfig.prefix}${url}`, requestParams);
     // GET 和 DELETE 请求参数放URL，其余请求放在body里面
     if ((method === 'GET' || method === 'DELETE') && !fetchConfig.isBodyParam) {
@@ -302,6 +332,10 @@ export default class ConsoleFetch {
       fetchConfig.headers = multipartHeaders;
     } else {
       body = isObject(params) ? JSON.stringify(parseData.params || {}) : (params as BodyInit | null | undefined);
+    }
+    const query = objectToQueryParams(queryParams || {});
+    if (query) {
+      parseData.url += `${parseData.url.includes('?') ? '&' : '?'}${query}`;
     }
 
     const requestConfig: Partial<Config> = {
@@ -326,6 +360,11 @@ function appendFormDataValue(formData: FormData, key: string, value: unknown) {
     return;
   }
   formData.append(key, typeof value === 'object' ? JSON.stringify(value) : String(value));
+}
+
+function resolveLoginURL(res: ResponseData) {
+  const fromBody = [res.loginURL, res.login_url].find(value => typeof value === 'string' && value.trim());
+  return typeof fromBody === 'string' ? fromBody.trim() : window.BK_LOGIN_URL;
 }
 
 async function resultReduction(response: Response, config: Config): Promise<ResponseData> {

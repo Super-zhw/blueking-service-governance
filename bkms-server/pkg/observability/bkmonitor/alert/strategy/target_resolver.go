@@ -24,11 +24,16 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
+	"go.mongodb.org/mongo-driver/v2/bson"
 
 	log "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/logging"
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime"
 	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/resname"
 	k8skind "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/kubernetes/kind"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/topology"
 )
 
 var managedWorkloadKinds = map[string]struct{}{
@@ -51,7 +56,12 @@ func (s *Service) resolveEffectiveEnvs(ctx context.Context, strategy *AlertStrat
 	// 1. 按策略生效范围类型分别查询环境集合。
 	switch strategy.EffectiveScope.Type {
 	case EffectiveScopeAll:
-		allEnvs, err := s.envStore.ListAppEnvs(ctx, strategy.WorkspaceID, strategy.AppID)
+		allEnvs, err := s.envStore.List(
+			ctx,
+			envmodel.InWorkspace(strategy.WorkspaceID),
+			envmodel.AvailableToApp(strategy.AppID),
+			envmodel.NewestFirst(),
+		)
 		if err != nil {
 			return nil, errors.Wrap(err, "list envs")
 		}
@@ -61,22 +71,24 @@ func (s *Service) resolveEffectiveEnvs(ctx context.Context, strategy *AlertStrat
 		})
 		return allEnvs, nil
 	case EffectiveScopeEnvType:
-		envs, err := s.envStore.ListAppEnvsByTypes(
+		envs, err := s.envStore.List(
 			ctx,
-			strategy.WorkspaceID,
-			strategy.AppID,
-			strategy.EffectiveScope.EnvTypes,
+			envmodel.InWorkspace(strategy.WorkspaceID),
+			store.Where("type", bson.M{"$in": strategy.EffectiveScope.EnvTypes}),
+			envmodel.BoundToApp(strategy.AppID),
+			envmodel.NewestFirst(),
 		)
 		if err != nil {
 			return nil, errors.Wrap(err, "list envs by types")
 		}
 		return envs, nil
 	case EffectiveScopeSpecificEnvs:
-		envs, err := s.envStore.ListAppEnvsByIDs(
+		envs, err := s.envStore.List(
 			ctx,
-			strategy.WorkspaceID,
-			strategy.AppID,
-			strategy.EffectiveScope.EnvIDs,
+			envmodel.InWorkspace(strategy.WorkspaceID),
+			store.Where("_id", bson.M{"$in": strategy.EffectiveScope.EnvIDs}),
+			envmodel.BoundToApp(strategy.AppID),
+			envmodel.NewestFirst(),
 		)
 		if err != nil {
 			return nil, errors.Wrap(err, "list envs by ids")
@@ -181,7 +193,7 @@ func (s *Service) resolveStrategyWorkloads(
 		return nil, errors.New("app store is nil")
 	}
 	// 2. 优先读取应用信息；读取失败时直接返回错误，避免误同步到错误 workload。
-	app, err := s.appStore.GetApp(ctx, strategy.AppID)
+	app, err := s.appStore.Get(ctx, bkmsapp.ByID(strategy.AppID))
 	if err != nil || app == nil {
 		log.Errorf(
 			ctx,
@@ -199,7 +211,7 @@ func (s *Service) resolveStrategyWorkloads(
 		return nil, errors.New("app is nil")
 	}
 	// 3. Helm 应用优先从资源快照中解析真实受管 workload，解析不到时再回退到应用名。
-	if bkmsapp.IsHelmBasedType(app.Type) {
+	if appruntime.IsHelmBasedType(app.Type) {
 		if workloads := s.resolveHelmWorkloads(ctx, app.ID, env.Name, trafficLaneName); len(workloads) > 0 {
 			log.Infof(
 				ctx,
@@ -224,7 +236,7 @@ func (s *Service) resolveStrategyWorkloads(
 		return []string{app.Name}, nil
 	}
 	// 4. 非 Helm 应用沿用名称规则生成 workload 名称列表。
-	workloads := fallbackWorkloads(app.Name, trafficLaneName)
+	workloads := fallbackWorkloads(env, app.Name, trafficLaneName)
 	log.Infof(
 		ctx,
 		"resolved non-helm fallback workloads for alert strategy, strategyID=%s appID=%s env=%s lane=%s workloads=%v",
@@ -239,19 +251,8 @@ func (s *Service) resolveStrategyWorkloads(
 
 // resolveHelmWorkloads 从资源快照中提取当前 Helm 应用受管的 workload 名称列表。
 func (s *Service) resolveHelmWorkloads(ctx context.Context, appID, envName, trafficLaneName string) []string {
-	// 1. 没有快照存储时无法解析真实 workload，直接返回空让上层决定是否回退。
-	if s.snapshotStore == nil {
-		log.Warnf(
-			ctx,
-			"snapshot store is nil when resolving helm workloads, appID=%s env=%s lane=%s",
-			appID,
-			envName,
-			trafficLaneName,
-		)
-		return nil
-	}
-	// 2. 读取指定环境与泳道的资源快照，读取失败或快照缺失时返回空。
-	snapshot, err := s.snapshotStore.Get(ctx, appID, envName, trafficLaneName)
+	// 1. 读取指定环境与泳道的资源快照，读取失败或快照缺失时返回空，让上层决定是否回退。
+	snapshot, err := topology.FindSnapshot(ctx, s.snapshots, appID, envName, trafficLaneName)
 	if err != nil || snapshot == nil {
 		log.Warnf(
 			ctx,
@@ -264,7 +265,7 @@ func (s *Service) resolveHelmWorkloads(ctx context.Context, appID, envName, traf
 		)
 		return nil
 	}
-	// 3. 只保留受平台托管且属于工作负载类型的资源名称。
+	// 2. 只保留受平台托管且属于工作负载类型的资源名称。
 	workloads := make([]string, 0)
 	for _, resource := range snapshot.Resources {
 		if !resource.IsManaged {
@@ -275,7 +276,7 @@ func (s *Service) resolveHelmWorkloads(ctx context.Context, appID, envName, traf
 		}
 		workloads = append(workloads, resource.Name)
 	}
-	// 4. 对 workload 名称去重排序，保证下游同步结果稳定可复现。
+	// 3. 对 workload 名称去重排序，保证下游同步结果稳定可复现。
 	workloads = lo.Uniq(workloads)
 	sort.Strings(workloads)
 	log.Infof(
@@ -290,12 +291,7 @@ func (s *Service) resolveHelmWorkloads(ctx context.Context, appID, envName, traf
 	return workloads
 }
 
-// fallbackWorkloads 在无法解析真实 workload 时回退到基于应用名/泳道名的匹配规则。
-func fallbackWorkloads(appName, trafficLaneName string) []string {
-	// 1. 泳道场景下优先拼接泳道前缀，保持与实际工作负载命名约定一致。
-	if trafficLaneName != "" {
-		return []string{trafficLaneName + "-" + appName}
-	}
-	// 2. 非泳道场景直接使用应用名作为默认 workload 名称。
-	return []string{appName}
+// fallbackWorkloads 在无法解析真实 workload 时回退到与部署一致的命名规则。
+func fallbackWorkloads(env envmodel.Environment, appName, trafficLaneName string) []string {
+	return []string{resname.ForEnv(&env).WithTrafficLane(trafficLaneName).Build(appName)}
 }

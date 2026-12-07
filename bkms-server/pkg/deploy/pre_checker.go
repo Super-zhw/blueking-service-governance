@@ -22,13 +22,15 @@ import (
 	"context"
 
 	"github.com/pkg/errors"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 
-	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime"
 	bkmsenv "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env"
 	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
 	appmodeldeploy "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/appmodel"
 	helmdeploy "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/helm"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/trafficmanager"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/image/promotion"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/image/snapshot"
 )
@@ -48,9 +50,10 @@ type PreDeployCheckParams struct {
 
 // PreDeployChecker 部署前检查器
 type PreDeployChecker struct {
-	envStore       envmodel.EnvironmentStore
-	promotionStore promotion.PromotionStore
-	snapshotSvc    *snapshot.Service
+	envStore    *envmodel.EnvironmentStore
+	db          *mongo.Database
+	promotions  *promotion.Store
+	snapshotSvc *snapshot.Service
 }
 
 // NewPreDeployChecker 创建检查器，适用于 app model 应用 / Helm 应用等的部署前检查
@@ -58,14 +61,14 @@ type PreDeployChecker struct {
 //   - 检查基线泳道是否已部署
 //   - 检查部署到生产环境的镜像是否已晋级
 func NewPreDeployChecker(
-	envStore envmodel.EnvironmentStore,
-	promotionStore promotion.PromotionStore,
+	db *mongo.Database,
 	snapshotSvc *snapshot.Service,
 ) *PreDeployChecker {
 	return &PreDeployChecker{
-		envStore:       envStore,
-		promotionStore: promotionStore,
-		snapshotSvc:    snapshotSvc,
+		envStore:    store.Of(db, envmodel.EnvMeta),
+		db:          db,
+		promotions:  store.Of(db, promotion.Meta),
+		snapshotSvc: snapshotSvc,
 	}
 }
 
@@ -79,7 +82,27 @@ func (c *PreDeployChecker) Do(ctx context.Context, params *PreDeployCheckParams)
 	if err := c.checkIfImagePromoted(ctx, params); err != nil {
 		return errors.Wrapf(err, "check if image promoted")
 	}
+	// 检查应用类型是否支持部署到共用命名空间的环境
+	if err := c.checkSharedNamespaceSupported(ctx, params); err != nil {
+		return errors.Wrapf(err, "check shared namespace support")
+	}
 	// 通过所有检查
+	return nil
+}
+
+// checkSharedNamespaceSupported 共用命名空间的环境只支持 AppModel 应用：Helm Chart 内的资源名无法加 resourcePrefix 前缀，
+// 且 Helm 部署流程会同步、清理命名空间内的应用 Service，必须在下发任何资源前拒绝。
+func (c *PreDeployChecker) checkSharedNamespaceSupported(ctx context.Context, params *PreDeployCheckParams) error {
+	if params == nil || !appruntime.IsHelmBasedType(params.AppType) {
+		return nil
+	}
+	env, err := c.envStore.Get(ctx, envmodel.AppEnvByName(params.WorkspaceID, params.AppID, params.EnvName))
+	if err != nil {
+		return errors.Wrapf(err, "get env %s in workspace %s", params.EnvName, params.WorkspaceID)
+	}
+	if env.SharesNamespace() {
+		return errors.Wrapf(envmodel.ErrSharedNamespaceUnsupported, "helm app cannot deploy to env %s", env.Name)
+	}
 	return nil
 }
 
@@ -90,7 +113,7 @@ func (c *PreDeployChecker) checkIfImagePromoted(ctx context.Context, params *Pre
 	}
 
 	// 查询目标环境信息，获取环境类型
-	env, err := c.envStore.GetByName(ctx, params.WorkspaceID, params.AppID, params.EnvName)
+	env, err := c.envStore.Get(ctx, envmodel.AppEnvByName(params.WorkspaceID, params.AppID, params.EnvName))
 	if err != nil {
 		return errors.Wrapf(err, "get env %s in workspace %s", params.EnvName, params.WorkspaceID)
 	}
@@ -107,7 +130,7 @@ func (c *PreDeployChecker) checkIfImagePromoted(ctx context.Context, params *Pre
 	}
 
 	// 查询指定 tag 是否已晋级
-	exists, err := c.promotionStore.IsTagPromoted(ctx, params.AppID, repoInfo.RepoKey, params.ImageTag)
+	exists, err := c.promotions.Exists(ctx, promotion.ByTag(params.AppID, repoInfo.RepoKey, params.ImageTag))
 	if err != nil {
 		return errors.Wrapf(err, "check promotion exists for app %s tag %s", params.AppID, params.ImageTag)
 	}
@@ -142,11 +165,17 @@ func (c *PreDeployChecker) checkIfBaselineLaneDeployed(ctx context.Context, para
 		return nil
 	}
 
-	switch params.AppType {
-	case bkmsapp.AppTypeHelm, bkmsapp.AppTypeAgones:
-		return helmdeploy.CheckIfTrafficLaneDeployed(ctx, params.AppID, params.EnvName, baselineLane.LaneName)
-	case bkmsapp.AppTypeTRPC, bkmsapp.AppTypeTAF:
-		return appmodeldeploy.CheckIfTrafficLaneDeployed(ctx, params.AppID, params.EnvName, baselineLane.LaneName)
+	switch {
+	case appruntime.IsHelmBasedType(params.AppType):
+		return helmdeploy.CheckIfTrafficLaneDeployed(ctx, c.db, params.AppID, params.EnvName, baselineLane.LaneName)
+	case appruntime.IsAppModelType(params.AppType):
+		return appmodeldeploy.CheckIfTrafficLaneDeployed(
+			ctx,
+			c.db,
+			params.AppID,
+			params.EnvName,
+			baselineLane.LaneName,
+		)
 	default:
 		return errors.Errorf("pre deploy checker not support app type %s", params.AppType)
 	}

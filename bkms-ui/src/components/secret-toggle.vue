@@ -20,16 +20,19 @@
   <div class="flex items-center">
     <template v-if="!isShow">
       <div class="flex-1 font-mono tracking-wider">{{ placeholder }}</div>
-      <Eye
-        class="ml-[4px] cursor-pointer hover:text-[#3A84FF]"
-        :fill="iconFill"
-        @click="handleToggle"
-      />
+      <span v-bk-tooltips="{ content: disabledTip, disabled: !disabled }">
+        <Eye
+          class="ml-[4px]"
+          :class="disabled ? 'cursor-not-allowed opacity-40' : 'cursor-pointer hover:bkms-text-brand'"
+          :fill="iconFill"
+          @click="handleToggle"
+        />
+      </span>
     </template>
     <template v-else>
-      <span class="text-[#313238]">{{ value || emptyValuePlaceholder }}</span>
+      <span class="bkms-text-title">{{ value || emptyValuePlaceholder }}</span>
       <Unvisible
-        class="ml-[4px] cursor-pointer hover:text-[#3A84FF]"
+        class="ml-[4px] cursor-pointer hover:bkms-text-brand"
         :fill="iconFill"
         @click="handleToggle"
       />
@@ -43,6 +46,10 @@
   import { Eye, Unvisible } from 'bkui-vue/lib/icon';
 
   interface IProps {
+    /** 展开前执行的异步校验；返回 false 时保持掩码，用于凭据按需获取 */
+    beforeShow?: () => Promise<boolean>;
+    disabled?: boolean;
+    disabledTip?: string;
     emptyValuePlaceholder?: string;
     iconFill?: string;
     placeholder?: string;
@@ -51,25 +58,52 @@
   }
 
   const props = withDefaults(defineProps<IProps>(), {
+    disabled: false,
+    disabledTip: '',
     showValue: false,
     placeholder: '********',
     emptyValuePlaceholder: '--',
-    iconFill: '#979BA5',
+    /* 与操作图标规范色一致：Neutral/4，不用遗留 MagicBox 灰 */
+    iconFill: 'var(--bkms-neutral-4)',
   });
   const emit = defineEmits(['toggle']);
 
   const isShow = ref(false);
+  const isChecking = ref(false);
 
-  const handleToggle = () => {
-    const target = !isShow.value;
-    isShow.value = target;
-    emit('toggle', target);
+  const handleToggle = async () => {
+    if (props.disabled || isChecking.value) return;
+
+    if (isShow.value) {
+      isShow.value = false;
+      emit('toggle', false);
+      return;
+    }
+
+    if (props.beforeShow) {
+      isChecking.value = true;
+      try {
+        if (!(await props.beforeShow())) return;
+      } finally {
+        isChecking.value = false;
+      }
+    }
+
+    isShow.value = true;
+    emit('toggle', true);
   };
 
   watch(
     () => props.showValue,
     newVal => {
       isShow.value = newVal;
+    },
+  );
+
+  watch(
+    () => props.disabled,
+    disabled => {
+      if (disabled) isShow.value = false;
     },
   );
 </script>

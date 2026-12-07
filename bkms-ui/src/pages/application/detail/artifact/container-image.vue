@@ -62,7 +62,7 @@
           <div class="flex">
             <SearchSelect
               v-model="searchValue"
-              class="w-[400px] bg-[#fff] relative z-[100]"
+              class="w-[400px] bkms-bg-card relative z-[100]"
               :data="artifactSearchData"
               :placeholder="
                 createPlaceholder({
@@ -92,20 +92,25 @@
         </Button>
       </Alert>
       <Table
-        v-bkloading="{ loading: isLoading }"
+        ref="tableRef"
+        v-bkloading="{ loading: isLoading, zIndex: 8 }"
         auto-resize
         class="mt-[16px] w-full artifact-table"
         :data="artifactList"
         :expand-config="expandConfig"
-        :pagination="pagination"
+        :pagination="count > 0 ? pagination : undefined"
         :row-config="{
           isHover: true,
           isCurrent: true,
         }"
+        :settings="settings"
+        :show-settings="true"
         :sort-config="sortConfig"
         sync-resize
+        :tooltip-config="tooltipConfig"
         @page-limit-change="pageSizeChange"
         @page-value-change="pageChange"
+        @setting-change="handleSettingChange"
       >
         <template #empty>
           <TableException
@@ -132,28 +137,64 @@
           fixed="left"
           :label="t('镜像 Tag')"
           show-overflow="tooltip"
-          :width="160"
+          :width="200"
         >
           <template #default="{ row }">
-            {{ row.tag || '--' }}
-            <Tag
-              v-if="row.isPromoted"
-              v-bk-tooltips="{
-                content: getPromotedTooltipContent(row),
-                extCls: 'promoted-tag-tooltip',
-              }"
-              class="ml-[8px]"
-              theme="success"
+            <div class="flex min-w-0 items-center">
+              <span class="artifact-tag-text truncate">
+                {{ row.tag || '--' }}
+              </span>
+              <Tag
+                v-if="row.isPromoted"
+                v-bk-tooltips="{
+                  content: getPromotedTooltipContent(row),
+                  extCls: 'promoted-tag-tooltip',
+                }"
+                class="ml-[8px] shrink-0"
+                theme="success"
+                @mouseenter.stop="handlePromotedTagMouseEnter"
+              >
+                <div class="flex items-center gap-[4px] relative">
+                  <Done
+                    class="absolute left-[-7px]"
+                    :height="26"
+                    :width="26"
+                  ></Done>
+                  <span class="ml-[18px]">{{ $t('已晋级') }}</span>
+                </div>
+              </Tag>
+            </div>
+          </template>
+        </TableColumn>
+        <!-- 源材料：与构建管理一致，分支 / Tag 为纯文本，Commit 为链接 -->
+        <TableColumn
+          field="sourceMaterial"
+          :label="t('源材料')"
+          show-overflow="tooltip"
+          :width="200"
+        >
+          <template #default="{ row }: { row: AppImageOutputObj }">
+            <div
+              v-if="row.sourceMaterial"
+              class="flex min-w-0 max-w-full items-center"
             >
-              <div class="flex items-center gap-[4px] relative">
-                <Done
-                  class="absolute top-[-2px] left-[-7px]"
-                  :height="26"
-                  :width="26"
-                ></Done>
-                <span class="ml-[18px]">{{ $t('已晋级') }}</span>
-              </div>
-            </Tag>
+              <!-- 与蓝盾一致：分支 / Tag / CommitID 都用分支图标标修订，短哈希另用 commit 图标 -->
+              <span class="bkms-icon bkms-icon-branchs mr-[5px] shrink-0"></span>
+              <span class="truncate">{{ row.sourceMaterial.revision }}</span>
+              <template v-if="row.sourceMaterial.commitID">
+                <span class="bkms-icon bkms-icon-commit mx-[5px] shrink-0 text-[18px]"></span>
+                <Button
+                  class="shrink-0"
+                  :disabled="!row.sourceMaterial.commitURL"
+                  text
+                  theme="primary"
+                  @click.stop="handleToCommit(row.sourceMaterial.commitURL || '')"
+                >
+                  {{ row.sourceMaterial.commitID.slice(0, 8) }}
+                </Button>
+              </template>
+            </div>
+            <span v-else>--</span>
           </template>
         </TableColumn>
         <TableColumn
@@ -196,19 +237,19 @@
           :min-width="200"
         >
           <template #default="{ row }">
-            <div
+            <MoreTag
               v-if="row.deployedEnvs?.length"
-              class="flex flex-wrap gap-[4px]"
+              :data="groupDeployedEnvs(row.deployedEnvs, getEnvDisplayName)"
             >
-              <Tag
-                v-for="item in getDeployedEnvTags(row.deployedEnvs)"
-                :key="item.key"
-                v-bk-tooltips="{ content: getEnvTooltipContent(item.envNames) }"
-                :class="envTypeTagClassMap[item.key]"
-              >
-                {{ item.label }}（{{ item.count }}）
-              </Tag>
-            </div>
+              <template #default="{ item }: { item: DeployedEnvTag }">
+                <Tag
+                  v-bk-tooltips="{ content: item.displayNames.join('、') }"
+                  :class="item.tagClass"
+                >
+                  {{ item.label }}（{{ item.count }}）
+                </Tag>
+              </template>
+            </MoreTag>
             <span v-else>--</span>
           </template>
         </TableColumn>
@@ -256,20 +297,20 @@
       >
         {{ t('该镜像尚未部署到任何测试环境，请确认是否仍要晋级') }}
       </Alert>
-      <div class="rounded bg-[#F5F7FA] px-[16px] py-[12px]">
+      <div class="rounded-bkms-base bkms-bg-page px-[16px] py-[12px]">
         <FieldItem
           :container-height="32"
           :field-value="t('镜像 Tag')"
           :field-width="90"
           :value="promoteRow?.tag || '--'"
-          value-color="#313238"
+          value-color="var(--bkms-neutral-1)"
         />
         <FieldItem
           class="!h-auto !items-start"
           :container-height="32"
           :field-value="t('已部署环境')"
           :field-width="90"
-          value-color="#313238"
+          value-color="var(--bkms-neutral-1)"
         >
           <template #value>
             <div class="flex flex-wrap gap-[4px]">
@@ -278,27 +319,27 @@
                 :key="env.envName"
                 :class="envTypeTagClassMap[env.envType || '']"
               >
-                {{ getEnvDisplayName(env?.envName ?? '') }}
+                {{ resolveDeployedEnvDisplayName(env, getEnvDisplayName) }}
               </Tag>
               <span v-if="!promoteRow?.deployedEnvs?.length">--</span>
             </div>
           </template>
         </FieldItem>
       </div>
-      <div class="mt-[12px] text-[12px] text-[#979BA5]">
+      <div class="mt-[12px] text-[12px] bkms-text-secondary">
         {{ t('制品仅在手动晋级后，才允许被部署到生产类型环境中：') }}
       </div>
       <div class="mt-[8px] flex flex-wrap gap-[4px]">
         <Tag
           v-for="envName in productionEnvNames"
           :key="envName"
-          :class="getEnvTagClass(envName)"
+          :class="envTypeTagClassMap[envNameTypeMap[envName] || '']"
         >
           {{ getEnvDisplayName(envName) }}
         </Tag>
         <span
           v-if="!productionEnvNames.length"
-          class="text-[12px] text-[#979BA5]"
+          class="text-[12px] bkms-text-secondary"
           >--</span
         >
       </div>
@@ -346,37 +387,34 @@
   import { useI18n } from 'vue-i18n';
   import { AppImageOutputObj } from '~/@types/v1/images';
   import { EnvService, ImagesService } from '~/api/modules/v1';
-  import { formatSize } from '~/common/util';
+  import { formatSize, hasErrorCode, showApiErrorMessage } from '~/common/util';
+  import { sourceMaterialText } from '~/components/code-revision/revision';
   import FieldItem from '~/components/field-item.vue';
+  import MoreTag from '~/components/more-tag.vue';
   import Layout from '~/components/skeleton/skeleton-layout';
-  import { envTypeMap, envTypeTagClassMap } from '~/composables/use-env-manager';
+  import useAppEnvNameMapping from '~/composables/use-app-env-name-mapping';
+  import { groupDeployedEnvs, resolveDeployedEnvDisplayName } from '~/composables/use-deployed-envs';
+  import { envTypeTagClassMap } from '~/composables/use-env-manager';
   import usePageConf from '~/composables/use-page';
   import { useSearchPlaceholder } from '~/composables/use-search-placeholder';
   import useTableEmpty from '~/composables/use-table-empty';
+  import { useTableSettings } from '~/composables/use-table-settings';
   import useTime from '~/composables/use-time';
   import { useAppDetail } from '~/stores/app-detail';
-  import { useSpaceStore } from '~/stores/space';
 
   import DeleteImageTagDialog from './components/delete-image-tag-dialog.vue';
   import PermErrorDialog from './components/perm-error-dialog.vue';
 
   import type { ISearchValue } from 'bkui-vue/lib/search-select/utils';
   import type { ImageTagUsagesOutputObj } from '~/@types/v1/images';
+  import type { DeployedEnvTag } from '~/composables/use-deployed-envs';
 
   import 'tippy.js/dist/tippy.css';
   import 'tippy.js/themes/light.css';
 
   const ARTIFACT_POLLING_INTERVAL = 60 * 1000;
-  const DEPLOYED_ENV_TYPES = ['development', 'test', 'staging', 'production'] as const;
 
-  type DeployedEnvTag = {
-    count: number;
-    envNames: string[];
-    key: (typeof DEPLOYED_ENV_TYPES)[number];
-    label: string;
-  };
-
-  type DeployedEnvType = (typeof DEPLOYED_ENV_TYPES)[number];
+  const tableRef = ref<null | { getVxeTableInstance?: () => { closeTooltip?: () => void } }>(null);
 
   const ExpandContent = defineAsyncComponent(() => import('./components/artifact-expand.vue'));
 
@@ -385,10 +423,8 @@
   const { formatDateString, formatRelativeTime } = useTime();
 
   const appDetailStore = useAppDetail();
-  const spaceStore = useSpaceStore();
 
-  /** 环境 name → displayName 映射 */
-  const envNameDisplayMap = ref<Record<string, string>>({});
+  const { envNameDisplayMap, fetchEnvNameDisplayMap, getEnvDisplayName } = useAppEnvNameMapping();
   /** 环境 name → type 映射 */
   const envNameTypeMap = ref<Record<string, string>>({});
 
@@ -410,12 +446,48 @@
     trigger: 'cell',
   });
 
+  // 列设置：镜像 Tag 是行标识，不可隐藏
+  const { settings, handleSettingChange } = useTableSettings('artifact-image-table', {
+    defaultChecked: ['tag', 'sourceMaterial', 'size', 'builtAt', 'digest', 'deployedEnvs'],
+    disabled: ['tag'],
+  });
+
+  const tooltipConfig = {
+    contentMethod: ({
+      cell,
+      column,
+      row,
+    }: {
+      cell: HTMLElement;
+      column: { field?: string };
+      row: AppImageOutputObj;
+    }) => {
+      if (column.field === 'tag') {
+        // 截断发生在内部 .artifact-tag-text 上，单元格自身不溢出，需按内部文本溢出判断
+        const textElement = cell.querySelector<HTMLElement>('.artifact-tag-text');
+        if (textElement && textElement.scrollWidth > textElement.clientWidth) {
+          return row.tag || '';
+        }
+        // 未溢出：已晋级行"已晋级"标识自带 tooltip，抑制默认 tooltip 避免冲突
+        return row.isPromoted ? '' : undefined;
+      }
+      // 源材料内容溢出时展示完整修订 + commit 短哈希，与构建管理一致
+      if (column.field === 'sourceMaterial') {
+        const overflowElement = cell.children[0] as HTMLElement | undefined;
+        if (row.sourceMaterial && overflowElement && overflowElement.scrollWidth > overflowElement.clientWidth) {
+          return sourceMaterialText(row.sourceMaterial);
+        }
+      }
+      return undefined;
+    },
+  };
+
   /** table 折叠配置项 */
   const expandConfig = {
     showIcon: true,
     trigger: 'row',
-    iconOpen: 'bkms-icon bkms-icon-down-shape !text-[#C4C6CC] hover:!text-[#63656E] p-[2px]',
-    iconClose: 'bkms-icon bkms-icon-right-shape !text-[#C4C6CC] hover:!text-[#63656E] p-[2px]',
+    iconOpen: 'bkms-icon bkms-icon-down-shape !text-bkms-navy-5 hover:!bkms-text-body p-[2px]',
+    iconClose: 'bkms-icon bkms-icon-right-shape !text-bkms-navy-5 hover:!bkms-text-body p-[2px]',
   };
 
   const artifactSearchData = shallowRef([
@@ -488,16 +560,14 @@
     }
   }
 
-  /** 获取环境列表（仅页面初始化时调用一次） */
-  async function fetchEnvList() {
-    const envList = await EnvService.listEnvs({ workspaceID: spaceStore.currentSpace }).catch(() => []);
-    const displayMap: Record<string, string> = {};
+  /** 获取本应用可用环境列表（含特性环境）的环境类型映射，仅页面初始化时调用一次 */
+  async function fetchEnvTypeMap() {
+    if (!appDetailStore.appID) return;
+    const envList = await EnvService.listAppEnvs({ appID: appDetailStore.appID }).catch(() => []);
     const typeMap: Record<string, string> = {};
-    (envList as Array<{ displayName: string; name: string; type?: string }>).forEach(env => {
-      displayMap[env.name] = env.displayName || env.name;
-      if (env.type) typeMap[env.name] = env.type;
+    envList.forEach(env => {
+      if (env.name && env.type) typeMap[env.name] = env.type;
     });
-    envNameDisplayMap.value = displayMap;
     envNameTypeMap.value = typeMap;
   }
 
@@ -505,36 +575,6 @@
   function formatDigest(digest?: string) {
     if (!digest) return '';
     return digest.includes(':') ? digest.split(':')[1].slice(0, 8) : digest.slice(0, 8);
-  }
-  function getDeployedEnvTags(deployedEnvs: AppImageOutputObj['deployedEnvs']): DeployedEnvTag[] {
-    if (!deployedEnvs?.length) return [];
-
-    const typeEnvNamesMap: Record<DeployedEnvType, string[]> = {
-      development: [],
-      staging: [],
-      production: [],
-      test: [],
-    };
-
-    deployedEnvs.forEach(({ envName, envType }) => {
-      if (!envType || !DEPLOYED_ENV_TYPES.includes(envType as DeployedEnvType)) return;
-      typeEnvNamesMap[envType as DeployedEnvType].push(envName ?? '');
-    });
-
-    return DEPLOYED_ENV_TYPES.filter(envType => typeEnvNamesMap[envType].length > 0).map(envType => ({
-      count: typeEnvNamesMap[envType].length,
-      envNames: typeEnvNamesMap[envType],
-      key: envType,
-      label: envTypeMap[envType]?.name || envType,
-    }));
-  }
-
-  function getEnvDisplayName(envName: string) {
-    return envNameDisplayMap.value[envName] || envName;
-  }
-
-  function getEnvTagClass(envName: string) {
-    return envTypeTagClassMap[envNameTypeMap.value[envName]];
   }
 
   function getEnvTooltipContent(envNames: string[]) {
@@ -552,7 +592,7 @@
         'div',
         {
           style: {
-            color: '#979BA5',
+            color: 'var(--bkms-neutral-3)',
           },
         },
         t('由 {0} 于 {1} 晋级', [promotedByText, promotedAtText]),
@@ -563,6 +603,19 @@
   function handleClearFilters() {
     searchValue.value = [];
     fetchArtifactList();
+  }
+
+  /**
+   * hover「已晋级」Tag 时：阻断 mouseenter 冒泡避免触发表格 tooltip，
+   * 并关闭可能已打开的表格 tooltip（如先 hover 溢出文本再移入 Tag）
+   */
+  function handlePromotedTagMouseEnter() {
+    tableRef.value?.getVxeTableInstance?.()?.closeTooltip?.();
+  }
+
+  /** 跳转代码仓库 commit 页 */
+  function handleToCommit(url: string) {
+    if (url) window.open(url, '_blank');
   }
 
   function startPolling() {
@@ -655,10 +708,17 @@
     if (isRefreshing.value) return;
     isRefreshing.value = true;
     try {
-      await ImagesService.refreshAppImages({ appID: appDetailStore.appID });
+      await ImagesService.refreshAppImages(
+        { appID: appDetailStore.appID },
+        { interceptorErr: false, needStatus: true },
+      );
       await fetchArtifactList(true);
     } catch (err) {
-      console.error(err);
+      if (hasErrorCode(err, 'IMAGE_REPOSITORY_NOT_FOUND')) {
+        Message({ message: t('镜像仓库为空或不存在'), theme: 'error', delay: 8000 });
+      } else {
+        showApiErrorMessage(err);
+      }
     } finally {
       isRefreshing.value = false;
     }
@@ -666,8 +726,12 @@
 
   watch(
     () => appDetailStore.appID,
-    async () => {
-      await Promise.all([fetchEnvList(), fetchArtifactList()]);
+    async appID => {
+      await Promise.all([
+        appID ? fetchEnvNameDisplayMap(appID) : Promise.resolve({}),
+        fetchEnvTypeMap(),
+        fetchArtifactList(),
+      ]);
     },
     {
       immediate: true,
@@ -692,32 +756,37 @@
     ::-webkit-scrollbar {
       height: 8px !important;
     }
+
     .vxe-cell--sort {
       height: 20px;
       padding: 0 3px;
     }
   }
+
   :deep(.bk-dialog-footer) {
     padding-top: 0;
     padding-bottom: 16px;
-    background-color: #fff;
+    background-color: var(--bkms-bg-card);
     border: none;
   }
+
   :deep(.promoted-tag-tooltip .tippy-content) {
     white-space: pre-line;
   }
+
   :deep(.bk-modal-body) {
     .bk-modal-header {
       .bk-dialog-header {
         padding-top: 48px;
       }
     }
+
     .bk-modal-footer {
       .bk-dialog-footer {
-        border: none;
-        background-color: unset;
         padding-top: 0;
         padding-bottom: 24px;
+        background-color: unset;
+        border: none;
       }
     }
   }

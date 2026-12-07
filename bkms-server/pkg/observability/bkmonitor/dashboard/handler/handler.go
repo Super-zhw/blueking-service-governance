@@ -20,11 +20,12 @@
 package handler
 
 import (
-	"errors"
-
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace"
 	bkmdashboard "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/observability/bkmonitor/dashboard"
 	storereg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 )
 
 // Handler handles app dashboard binding HTTP requests.
@@ -38,16 +39,16 @@ func New(registry *storereg.Registry, service *bkmdashboard.Service) *Handler {
 	return &Handler{registry: registry, service: service}
 }
 
-// wrapError 将底层错误转换为统一的 bkerrs 错误码。
-func (h *Handler) wrapError(err error, action string) error {
-	switch {
-	case errors.Is(err, bkmdashboard.ErrDashboardNotExist):
-		return bkerrs.Wrap(err, bkerrs.ErrCodeInvalidRequest, action)
-	case errors.Is(err, bkmdashboard.ErrDuplicate):
-		return bkerrs.Wrap(err, bkerrs.ErrCodeAlreadyExists, action)
-	case errors.Is(err, bkmdashboard.ErrNotFound):
-		return bkerrs.Wrap(err, bkerrs.ErrCodeNotFound, action)
-	default:
-		return bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, action)
-	}
+func (h *Handler) workspaces() *workspace.WorkspaceStore {
+	return store.Of(h.registry.DB, workspace.Meta)
 }
+
+// dashboardRules 把应用仪表盘的业务错误映射为接口错误，其他错误由错误出口处理。
+var dashboardRules = bkerrs.Rules(
+	bkerrs.WhenIs(bkmdashboard.ErrDashboardNotExist, bkerrs.ErrCodeInvalidRequest,
+		i18n.Msg("dashboard does not exist")),
+	bkerrs.WhenIs(bkmdashboard.ErrDuplicate, bkerrs.ErrCodeAlreadyExists,
+		i18n.Msg("dashboard is already bound to the app")),
+	bkerrs.WhenIs(bkmdashboard.ErrNotFound, bkerrs.ErrCodeNotFound,
+		i18n.Msg("app dashboard binding not found")),
+)

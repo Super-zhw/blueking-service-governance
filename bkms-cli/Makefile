@@ -19,18 +19,12 @@ $(LOCALBIN):
 
 BUILD_TIME=${shell date +%Y-%m-%dT%H:%M:%S%z}
 
-# 更新源：GitHub Releases 的 owner/repository
-UPDATE_SOURCE ?= TencentBlueKing/blueking-service-governance
-
 LDFLAGS="-s -w \
 	-X github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/version.Version=${VERSION} \
 	-X github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/version.GitHash=${GIT_HASH} \
-	-X github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/version.BuildTime=${BUILD_TIME} \
-	-X github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/updater.updateSource=${UPDATE_SOURCE}"
+	-X github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/version.BuildTime=${BUILD_TIME}"
 
-GORELEASER_ENV = \
-	VERSION=$(VERSION) \
-	UPDATE_SOURCE=$(UPDATE_SOURCE)
+GORELEASER_ENV = VERSION=$(VERSION)
 
 .PHONY: help
 help: ## 展示可用 make 命令及说明
@@ -70,7 +64,7 @@ tidy: ## 执行 go mod tidy
 
 .PHONY: test
 test: ginkgo ## 执行 ginkgo 单元测试
-	$(GINKGO) --cover --coverprofile cover.out ./pkg/...
+	$(GINKGO) --cover --coverprofile cover.out ./pkg/... ./cmd/...
 
 .PHONY: fmt
 fmt: install-golangci-lint  ## 执行代码格式化
@@ -87,19 +81,17 @@ e2e-build: tidy ## 构建 E2E 测试专用二进制（bkms-cli-e2e），避免�
 	@mkdir -p ./build/
 	CGO_ENABLED=0 go build -ldflags ${LDFLAGS} -o ./build/bkms-cli-e2e ./main.go
 
-.PHONY: e2e-go-test
-e2e-go-test: e2e-build ginkgo ## 构建 E2E 专用二进制并执行 Go E2E 测试（自动加载 test/e2e/.env）
-	@if [ -f ./test/e2e/.env ]; then \
-		echo "加载环境变量: test/e2e/.env"; \
-		set -a && . ./test/e2e/.env && set +a && \
+.PHONY: e2e-script-test
+e2e-script-test: e2e-build ## 构建 E2E 专用二进制并执行 testscript E2E 测试（自动加载 test/e2e-script/.env）
+	@if [ -f ./test/e2e-script/.env ]; then \
+		echo "Loading env file: test/e2e-script/.env"; \
+		set -a && . ./test/e2e-script/.env && set +a && \
 		BKMS_CLI_BIN=$(shell pwd)/build/bkms-cli-e2e \
-		BKMS_CLI_BUILD_DIR=$(shell pwd)/build \
-		$(GINKGO) -v --fail-fast ./test/e2e/...; \
+		go test -v -timeout 15m ./test/e2e-script/...; \
 	else \
-		echo "未找到 test/e2e/.env，使用当前 shell 环境变量"; \
+		echo "test/e2e-script/.env not found, using current shell environment"; \
 		BKMS_CLI_BIN=$(shell pwd)/build/bkms-cli-e2e \
-		BKMS_CLI_BUILD_DIR=$(shell pwd)/build \
-		$(GINKGO) -v --fail-fast ./test/e2e/...; \
+		go test -v -timeout 15m ./test/e2e-script/...; \
 	fi
 
 ##@ 开发工具安装命令
