@@ -12,6 +12,8 @@ account:
   authBaseURL: http://auth.example.com
   # LoginURL 是登录页根地址（可带路径，协议按配置使用），用于拼接 /plain/
   loginURL: http://login.example.com
+  # SSMBaseURL 是蓝鲸 SSM 服务地址；多租户模式下启动校验要求必填（API 测试不发起真实调用）
+  ssmBaseURL: http://bkssm.example.com
 # 蓝鲸平台地址配置
 bkPlatUrls:
   # 蓝鲸网关 API 地址模板
@@ -71,16 +73,22 @@ bkrepo:
       endpointTmpl: "http://helm.bkrepo.example.com/api/%s/%s/charts"
 # 蓝鲸监控 apm 配置
 bkMonitor:
-  # bk-monitor 统一网关地址
+  # bk-monitor 统一网关地址，仅供 bk-monitor API client 使用
   gatewayEndpoint: "https://bk-monitor.apigw.example.com"
-  # 蓝鲸监控 APM 上报地址
+  # 是否启用 bkms-server 自身 APM 上报（Trace/Log），默认 false 表示关闭
+  enableAPM: false
+  # bkms-server 自身上报 trace 使用的 APM gRPC 上报地址
   apmEndpoint: "bk-example.com:4317"
-  # 蓝鲸监控 APM http 上报地址
+  # bkms-server 自身上报 trace 使用的 APM http 上报地址，优先于 apmEndpoint
   apmHttpEndpoint: "http://bk-example.com:4318"
-  # 蓝鲸监控 APM 上报 Token
+  # bkms-server 自身 APM 上报 Token
   apmToken: "masked"
-  # 蓝鲸监控 APM 服务名称，为空时默认使用 bkms.${cobra 子命令名}（如 bkms.webserver、bkms.worker）
+  # bkms-server 自身 APM 服务名称，为空时默认使用 bkms.${cobra 子命令名}（如 bkms.webserver、bkms.worker）
   apmServiceName: ""
+  # 绑定 APM 时下发给业务应用的 APM gRPC 采集地址（BKMS_BKAPM_API），需为业务应用所在集群可访问的地址
+  appApmEndpoint: "bk-example.com:4317"
+  # 绑定 APM 时下发给业务应用的 APM HTTP 采集地址（BKMS_BKAPM_HTTP_API），需为业务应用所在集群可访问的地址
+  appApmHttpEndpoint: "http://bk-example.com:4318"
 # BSCP 服务配置，用于 app 配置管理功能
 bscp:
   # BSCP sidecar watch 地址
@@ -196,12 +204,13 @@ tenant:
   enableMultiTenantMode: false
 # 可选平台集成与功能特性开关
 featureIntegrations:
-  enableBkLoginUserinfoAuth: false   # bk_token 走 bk-login 网关 userinfo
-  enableBkUserTenantVerify: false    # 用 bk-user 校验用户所属租户/状态
-  enableIndependentBkRepo: false     # 制品库独立部署，不接入权限中心
-  # 测试配置显式关闭：创建空间时 BCS 复用蓝盾项目，不单独创建 BCS 项目。
-  enableIndependentBCSProject: false
-  disableBSCP: false                 # 关闭 BSCP 对接
+  disableBkLoginUserinfoAuth: true   # 单租户下 bk_token 直连 loginURL 校验，不走 bk-login 网关 userinfo；多租户模式下自动启用
+  disableIndependentBkRepo: true     # 制品库接入权限中心
+  # 测试配置显式开启：创建空间时 BCS 复用蓝盾项目，不单独创建 BCS 项目。
+  disableIndependentBCSProject: true
+  enableBSCP: true                   # 启用 BSCP 对接
+  enableKubeInsight: true            # 启用 KubeInsight 对接
+  enableLinkedSystemResStateChange: true  # 启用工作空间关联资源启停
 # ------------------------------ 开发环境专用 ------------------------------
 # 重要：测试环境下不启用真实的外部依赖组件，使用 Stub 组件代替
 development:

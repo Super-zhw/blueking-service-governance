@@ -37,27 +37,35 @@ const (
 // stubApmApps 本地开发时返回的固定 APM 应用列表
 var stubApmApps = []*ApmApp{
 	{
-		ID:           1001,
-		Token:        "stub-apm-token-001",
-		BkBizID:      100001,
-		AppName:      "stub-env-prod",
-		Description:  "test",
-		MetricConfig: &OTLPConfig{BkDataID: 10001},
-		TraceConfig:  &OTLPConfig{BkDataID: 10002},
-		LogConfig:    &OTLPConfig{BkDataID: 10003},
-		Creator:      "stub-user",
-		CreatedAt:    "2026-01-01 00:00:00",
+		ID:                 1001,
+		Token:              "stub-apm-token-001",
+		BkBizID:            100001,
+		AppName:            "stub-env-prod",
+		Description:        "test",
+		MetricConfig:       &OTLPConfig{BkDataID: 10001},
+		TraceConfig:        &OTLPConfig{BkDataID: 10002},
+		LogConfig:          &OTLPConfig{BkDataID: 10003},
+		IsEnabledMetric:    true,
+		IsEnabledTrace:     true,
+		IsEnabledLog:       true,
+		IsEnabledProfiling: false,
+		Creator:            "stub-user",
+		CreatedAt:          "2026-01-01 00:00:00",
 	},
 	{
-		ID:           1002,
-		Token:        "stub-apm-token-002",
-		BkBizID:      100001,
-		AppName:      "stub-env-staging",
-		Description:  "test",
-		MetricConfig: &OTLPConfig{BkDataID: 20001},
-		TraceConfig:  &OTLPConfig{BkDataID: 20002},
-		Creator:      "stub-user",
-		CreatedAt:    "2026-01-02 00:00:00",
+		ID:                 1002,
+		Token:              "stub-apm-token-002",
+		BkBizID:            100001,
+		AppName:            "stub-env-staging",
+		Description:        "test",
+		MetricConfig:       &OTLPConfig{BkDataID: 20001},
+		TraceConfig:        &OTLPConfig{BkDataID: 20002},
+		IsEnabledMetric:    true,
+		IsEnabledTrace:     true,
+		IsEnabledLog:       false,
+		IsEnabledProfiling: false,
+		Creator:            "stub-user",
+		CreatedAt:          "2026-01-02 00:00:00",
 	},
 }
 
@@ -89,9 +97,20 @@ func ResetStubStateForTest() {
 	stubDynamicApps = nil
 	stubDynamicAppsMu.Unlock()
 
+	stubApmApps[0].IsEnabledMetric = true
+	stubApmApps[0].IsEnabledTrace = true
+	stubApmApps[0].IsEnabledLog = true
+	stubApmApps[0].IsEnabledProfiling = false
+	stubApmApps[1].IsEnabledMetric = true
+	stubApmApps[1].IsEnabledTrace = true
+	stubApmApps[1].IsEnabledLog = false
+	stubApmApps[1].IsEnabledProfiling = false
+
 	stubUserGroupsMu.Lock()
 	stubUserGroups = newDefaultStubUserGroups()
 	stubUserGroupsMu.Unlock()
+
+	stubDisabledSpaces.Clear()
 }
 
 // StubClient 测试用的蓝鲸监控 API 客户端实现，返回模拟数据
@@ -114,13 +133,17 @@ func (s *StubClient) CreateApmApp(
 		bkBizID, bcsProjectCode, envName, operator)
 
 	app := &ApmApp{
-		ID:          time.Now().UnixMilli(),
-		Token:       fmt.Sprintf("stub-token-%s-%d", envName, time.Now().Unix()),
-		BkBizID:     bkBizID,
-		AppName:     envName,
-		Description: description,
-		Creator:     operator,
-		CreatedAt:   time.Now().Format("2006-01-02 15:04:05"),
+		ID:                 time.Now().UnixMilli(),
+		Token:              fmt.Sprintf("stub-token-%s-%d", envName, time.Now().Unix()),
+		BkBizID:            bkBizID,
+		AppName:            envName,
+		Description:        description,
+		IsEnabledMetric:    true,
+		IsEnabledTrace:     true,
+		IsEnabledLog:       true,
+		IsEnabledProfiling: false,
+		Creator:            operator,
+		CreatedAt:          time.Now().Format("2006-01-02 15:04:05"),
 	}
 
 	// 将动态创建的 APM 追加到共享列表，确保 ListApmApp 能找到
@@ -166,6 +189,48 @@ func (s *StubClient) GetOrCreate(
 func (s *StubClient) ListApmApp(ctx context.Context, bkBizID int64) ([]*ApmApp, error) {
 	log.Infof(ctx, "Stub: ListApmApp request: bkBizID=%d", bkBizID)
 	return s.allApps(), nil
+}
+
+// StartApmApplication 模拟开启 APM 应用数据上报
+func (s *StubClient) StartApmApplication(ctx context.Context, req *SwitchApmApplicationReq) error {
+	return s.switchApmApplication(ctx, req, true)
+}
+
+// StopApmApplication 模拟关闭 APM 应用数据上报
+func (s *StubClient) StopApmApplication(ctx context.Context, req *SwitchApmApplicationReq) error {
+	return s.switchApmApplication(ctx, req, false)
+}
+
+func (s *StubClient) switchApmApplication(
+	ctx context.Context,
+	req *SwitchApmApplicationReq,
+	enabled bool,
+) error {
+	log.Infof(ctx, "Stub: switch APM telemetry: appName=%s, type=%s, enabled=%v",
+		req.AppName, req.Type, enabled)
+	if err := Validate(req); err != nil {
+		return err
+	}
+
+	stubDynamicAppsMu.Lock()
+	defer stubDynamicAppsMu.Unlock()
+	for _, app := range append(append([]*ApmApp{}, stubApmApps...), stubDynamicApps...) {
+		if app.AppName != req.AppName {
+			continue
+		}
+		switch req.Type {
+		case "metric":
+			app.IsEnabledMetric = enabled
+		case "log":
+			app.IsEnabledLog = enabled
+		case "trace":
+			app.IsEnabledTrace = enabled
+		case "profiling":
+			app.IsEnabledProfiling = enabled
+		}
+		return nil
+	}
+	return fmt.Errorf("APM app %q not found", req.AppName)
 }
 
 // UpdateApmServiceConfig 模拟更新 APM 服务配置
@@ -284,6 +349,10 @@ func cloneStubUserGroupDetail(detail *UserGroupDetail) *UserGroupDetail {
 // GetMetadataSpaceDetail 模拟获取空间详情
 func (s *StubClient) GetMetadataSpaceDetail(ctx context.Context, bcsProjectCode string) (*Space, error) {
 	log.Infof(ctx, "Stub: GetMetadataSpaceDetail request: bcsProjectCode=%s", bcsProjectCode)
+	status := SpaceStatusNormal
+	if _, disabled := stubDisabledSpaces.Load(bcsProjectCode); disabled {
+		status = SpaceStatusDisabled
+	}
 	return &Space{
 		ID:          -100001,
 		SpaceTypeID: "bkci",
@@ -292,10 +361,24 @@ func (s *StubClient) GetMetadataSpaceDetail(ctx context.Context, bcsProjectCode 
 		SpaceName:   "Stub 项目",
 		SpaceUid:    fmt.Sprintf("bkci__%s", bcsProjectCode),
 		IsBcsValid:  true,
-		Status:      "normal",
+		Status:      status,
 		Creator:     "stub-user",
 		CreatedAt:   "2026-01-01 00:00:00",
 	}, nil
+}
+
+// stubDisabledSpaces 记录被停用的空间（key 为 bcsProjectCode），未记录的空间视为正常
+var stubDisabledSpaces sync.Map
+
+// SetBkmsSpaceStatus 模拟设置空间启停状态，GetMetadataSpaceDetail 会返回对应状态
+func (s *StubClient) SetBkmsSpaceStatus(ctx context.Context, bcsProjectCode, status string) error {
+	log.Infof(ctx, "Stub: SetBkmsSpaceStatus request: bcsProjectCode=%s, status=%s", bcsProjectCode, status)
+	if status == SpaceStatusDisabled {
+		stubDisabledSpaces.Store(bcsProjectCode, struct{}{})
+	} else {
+		stubDisabledSpaces.Delete(bcsProjectCode)
+	}
+	return nil
 }
 
 // SearchUserGroups 模拟查询告警组列表

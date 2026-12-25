@@ -109,7 +109,7 @@ func (h *Handler) execHelmAppDeploySteps(
 	deploypkg.TrackEnvAddApp(ctx, h.registry.DB, app.WorkspaceID, env.Name, app.ID)
 
 	// 2. 确保部署环境存在相应的 ImagePullSecret
-	buildCfg, err := store.Of(h.registry.DB, imagebuild.ConfigMeta).Get(ctx, imagebuild.ByApp(app.ID))
+	buildCfg, err := imagebuild.GetAppBuildConfig(ctx, h.registry.DB, app.ID)
 	if err != nil {
 		return "", errors.Wrapf(err, "get build config for %s", deployInfo)
 	}
@@ -183,11 +183,16 @@ func (h *Handler) execHelmAppDeploySteps(
 }
 
 // getDeployRecordForRollback 获取回滚用的部署记录。
-func (h *Handler) getDeployRecordForRollback(ctx context.Context, appID, deployID string) (*helmdeploy.Record, error) {
+func (h *Handler) getDeployRecordForRollback(
+	ctx context.Context, appID, envName, deployID string,
+) (*helmdeploy.Record, error) {
 	// 查询数据库获取部署记录
 	record, err := helmdeploy.GetRecord(ctx, h.registry.DB, appID, deployID)
 	if err != nil {
 		return nil, err
+	}
+	if record.EnvName != envName {
+		return nil, errors.Errorf("deploy record %s does not belong to env %s", deployID, envName)
 	}
 
 	// 检查指定回滚到的版本必须是成功部署的

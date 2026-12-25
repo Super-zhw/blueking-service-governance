@@ -90,6 +90,11 @@ type HelmDeployHandler interface {
 	GetBatchReleaseProgress(c *gin.Context)
 	// OperateBatchRelease 对进行中的分批发布执行手动操作（继续、暂停、回退上一批、跳过剩余批次、回滚）
 	OperateBatchRelease(c *gin.Context)
+
+	// CreateCrossEnvDeploy 跨环境部署：一次对 AppModel 应用的多个环境下发部署
+	CreateCrossEnvDeploy(c *gin.Context)
+	// CheckCrossEnvDeploy 跨环境部署预检查：逐环境检查能否按指定更新方式部署
+	CheckCrossEnvDeploy(c *gin.Context)
 }
 
 // Register 注册 Helm 应用部署 Gin v2 路由
@@ -164,4 +169,9 @@ func Register(rg *gin.RouterGroup, h HelmDeployHandler) {
 	rg.GET("/apps/:appID/envs/:envName/batch-release", h.GetBatchReleaseProgress)
 	// 对进行中的分批发布执行手动操作
 	rg.POST("/apps/:appID/envs/:envName/batch-release/operations", h.OperateBatchRelease)
+
+	// 跨环境部署（AppModel 应用）
+	rg.POST("/apps/:appID/cross-env-deploys", h.CreateCrossEnvDeploy)
+	// 跨环境部署预检查（AppModel 应用）
+	rg.POST("/apps/:appID/cross-env-deploy-checks", h.CheckCrossEnvDeploy)
 }

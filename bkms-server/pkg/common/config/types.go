@@ -21,6 +21,7 @@ package config
 import (
 	"fmt"
 	"net/url"
+	"strings"
 
 	"github.com/pkg/errors"
 )
@@ -30,8 +31,8 @@ import (
 // BkAppConfig 蓝鲸应用配置（可从开发者中心获取）
 // 该配置将用于在调用蓝鲸 API 时进行身份认证
 type BkAppConfig struct {
-	Code   string
-	Secret string
+	Code   string `validate:"required"`
+	Secret string `validate:"required"`
 }
 
 // AccountConfig.BackendType 的可选值
@@ -45,7 +46,7 @@ const (
 // AccountConfig 是和用户账号鉴权、用户 Token 获取相关的配置项集合
 type AccountConfig struct {
 	// AuthBaseURL 是 auth 服务的基础 URL，通常由蓝鲸网关服务提供，usertoken 令牌相关功能使用。
-	// 使用 SSM（见 SSMBaseURL）时不再需要，其余情况必填
+	// 使用 SSM（见 SSMBaseURL）时不再需要，其余情况必填；多租户模式下强制使用 SSM，不走该地址
 	AuthBaseURL string `validate:"omitempty,url"`
 	// LoginURL 是登录页根地址（可带路径，协议按配置使用），用于拼接 /plain/ 跳转
 	LoginURL string `validate:"required,url"`
@@ -56,9 +57,13 @@ type AccountConfig struct {
 	// BackendType 是用户认证使用的后端类型，比如 bk_ticket 或 bk_token，默认值为 "bk_token"
 	BackendType string `validate:"omitempty,oneof=bk_ticket bk_token"`
 	// SSMBaseURL 是蓝鲸 SSM 服务的基础 URL，只能直连、不能经过网关。BackendType 为 bk_token 时，
-	// 配置后 usertoken 令牌相关功能改用 SSM 签发和校验，未配置时仍使用 AuthBaseURL 指向的网关 token 服务。
+	// 配置后 usertoken 令牌相关功能改用 SSM 签发和校验；单租户模式下未配置时回退到 AuthBaseURL 指向的网关 token 服务，
+	// 多租户模式下必填。
 	// 两种服务签发的 token 互不认可，切换后之前签发的 access token / refresh token 全部失效，需重新获取
 	SSMBaseURL string `validate:"omitempty,url"`
+	// CookieDomain 是蓝鲸根域名（不带前导点），语言偏好 cookie 写在该域下，与其他蓝鲸平台共享；
+	// 必须是 bkms 访问域名本身或其父域，否则浏览器会丢弃 cookie。为空时只写在当前访问域名下
+	CookieDomain string `validate:"omitempty,hostname_rfc1123"`
 }
 
 // UseSSMTokenService 返回 usertoken 令牌相关功能是否使用 SSM，否则使用 AuthBaseURL 指向的网关 token 服务
@@ -108,6 +113,39 @@ type BkIAMSystemIDsConfig struct {
 	BSCP string
 	// BkCC 是蓝鲸配置平台在权限中心注册的系统 ID
 	BkCC string
+}
+
+// PlatformAccountItem 单个租户的平台级账号配置。
+type PlatformAccountItem struct {
+	// TenantID 所属租户 ID；单租户模式下为 default
+	TenantID string `validate:"required"`
+	// Username 平台账号的用户名
+	Username string `validate:"required"`
+	// AccessToken 平台账号的 access_token，属于敏感信息
+	AccessToken string `validate:"required"`
+}
+
+// PlatformAccountConfig 平台级账号配置，启用时按当前请求的租户选取对应账号调用外部系统，
+// 未启用或当前租户未配置时则直接使用请求用户身份（可配置为虚拟账号）；
+// 启用前须先用开启了该账号的配置执行 grant_platform_account 命令为存量空间补发权限
+type PlatformAccountConfig struct {
+	// Enabled 是否启用平台账号
+	Enabled bool
+	// Accounts 按租户配置的平台账号列表；开启时至少配置一项且 tenantID 不能重复
+	Accounts []PlatformAccountItem
+}
+
+// AccountForTenant 返回指定租户的平台账号配置；未启用、tenantID 为空或该租户未配置时返回 false。
+func (c PlatformAccountConfig) AccountForTenant(tenantID string) (PlatformAccountItem, bool) {
+	if !c.Enabled || tenantID == "" {
+		return PlatformAccountItem{}, false
+	}
+	for _, acc := range c.Accounts {
+		if acc.TenantID == tenantID {
+			return acc, true
+		}
+	}
+	return PlatformAccountItem{}, false
 }
 
 // --------------------------- 外部依赖服务（蓝鲸 SaaS & 公司系统） ---------------------------
@@ -192,24 +230,39 @@ func (c *BKRepoConfig) GenRepoEndpoint(projectID, repoType string) (string, erro
 }
 
 // BkMonitorConfig 蓝鲸监控配置
+//
+// 配置分为三组，互不复用：
+//   - GatewayEndpoint：仅供 bk-monitor API client 使用；
+//   - APM*：仅供 bkms-server 自身 APM 上报使用；
+//   - AppAPM*：绑定 APM 时下发给业务应用的采集地址，需为业务应用所在集群可达的地址。
 type BkMonitorConfig struct {
-	// GatewayEndpoint bk-monitor 统一网关地址
+	// GatewayEndpoint bk-monitor 统一网关地址，仅供 bk-monitor API client 使用，与 APM 采集地址无关
 	GatewayEndpoint string
 
-	// APMEndpoint 蓝鲸监控 APM gRPC 上报地址，APMHttpEndpoint 为空时作为兼容配置使用
+	// EnableAPM 启用 bkms-server 自身的 APM 上报（Trace/Log），默认为 false（关闭上报）。
+	// 仅影响 bkms-server 自身的可观测数据上报，不影响向业务应用下发 APM 采集地址
+	EnableAPM bool
+
+	// APMEndpoint bkms-server 自身 APM gRPC 上报地址，APMHttpEndpoint 为空时作为兼容配置使用
 	// 带 http/https scheme 时仍会兼容走 OTLP HTTP exporter，否则走 OTLP gRPC exporter
-	// FIXME: 后续要切成 k8s svc 地址，待蓝鲸监控完成整体链路迁移
 	APMEndpoint string
 
-	// APMHttpEndpoint 蓝鲸监控 APM HTTP 上报地址
-	// bkms-server 自身 trace 优先使用该地址走 OTLP HTTP exporter，上报给业务应用时也作为 HTTP 采集地址下发
+	// APMHttpEndpoint bkms-server 自身 APM HTTP 上报地址，优先于 APMEndpoint 使用
 	APMHttpEndpoint string
 
-	// APMToken 蓝鲸监控 APM 上报 Token
+	// APMToken bkms-server 自身 APM 上报 Token
 	APMToken string
 
-	// APMServiceName 蓝鲸监控 APM 服务名称，为空时默认使用 bkms.${cobra 子命令名}（如 bkms.webserver、bkms.worker）
+	// APMServiceName bkms-server 自身 APM 服务名称，为空时默认使用 bkms.${cobra 子命令名}（如 bkms.webserver、bkms.worker）
 	APMServiceName string
+
+	// AppAPMEndpoint 绑定 APM 时下发给业务应用的 APM gRPC 采集地址（环境变量 BKMS_BKAPM_API），
+	// 需为业务应用所在集群可访问的地址；为空时不下发该环境变量
+	AppAPMEndpoint string
+
+	// AppAPMHttpEndpoint 绑定 APM 时下发给业务应用的 APM HTTP 采集地址（环境变量 BKMS_BKAPM_HTTP_API），
+	// 需为业务应用所在集群可访问的地址；为空时不下发该环境变量
+	AppAPMHttpEndpoint string
 }
 
 // BSCPConfig BSCP 服务配置
@@ -439,10 +492,33 @@ func (c *HelmConfig) GenBuiltinRepoURL(projectID string) (string, error) {
 	return fmt.Sprintf(c.BuiltinRepoURLTmpl, projectID), nil
 }
 
-// ImageBuildConfig 镜像构建工具链配置
+// ImageBuildConfig 镜像构建配置
 type ImageBuildConfig struct {
 	// ToolchainBaseURL 镜像构建工具链下载基础 URL（流水线中使用，需拼接具体工具名称）
 	ToolchainBaseURL string
+	// BaseImageRegistry 官方构建镜像和运行镜像所在仓库的只读账号；三项都空表示仓库公开可读
+	BaseImageRegistry BaseImageRegistryConfig
+}
+
+// BaseImageRegistryConfig 官方基础镜像仓库账号。Host 固定，具体镜像用命名空间/镜像名区分
+type BaseImageRegistryConfig struct {
+	// Host 仓库地址，仅含 host[:port]
+	Host string `validate:"required_with=Username Password"`
+	// Username 拉取官方基础镜像的只读账号
+	Username string `validate:"required_with=Host Password"`
+	// Password 拉取官方基础镜像的只读密码，保留原文
+	Password string `validate:"required_with=Host Username"`
+}
+
+// normalizeAndValidate 规范化 host 和 username，三项需同时配置或同时留空
+func (c *BaseImageRegistryConfig) normalizeAndValidate() error {
+	c.Host = strings.ToLower(strings.TrimSpace(c.Host))
+	c.Username = strings.TrimSpace(c.Username)
+	if err := validate.Struct(c); err != nil {
+		return errors.Wrap(err, "invalid base image registry config")
+	}
+
+	return nil
 }
 
 // PollConfig 轮询配置
@@ -465,27 +541,31 @@ type TenantConfig struct {
 	EnableMultiTenantMode bool
 }
 
-// FeatureIntegrationsConfig 控制可选平台集成与功能特性开关。
+// FeatureIntegrationsConfig 控制可选平台集成与功能特性开关，零值即默认行为。
 type FeatureIntegrationsConfig struct {
-	// EnableBkLoginUserinfoAuth 控制 bk_token 认证是否通过 bk-login 网关 userinfo 链路完成。
-	EnableBkLoginUserinfoAuth bool
-	// EnableBkUserTenantVerify 控制是否通过 bk-user 校验用户所属租户和状态。
-	EnableBkUserTenantVerify bool
-	// EnableIndependentBkRepo 制品库为独立部署：不接入权限中心，
-	// 接口改用制品库账号的 Basic 认证，而非平台账号认证；制品库成员需在制品库侧自行管理。
-	EnableIndependentBkRepo bool
-	// EnableIndependentBCSProject 控制 BCS 项目是否与蓝盾项目解耦。
-	// 为 true：蓝盾始终新建；新建容器则创建 BCS 项目，绑定已有容器则绑定已有 BCS 项目。
-	// 为 false：新建/绑定都按蓝盾项目处理，BCS ID/Code 复用蓝盾项目。
-	EnableIndependentBCSProject bool
+	// DisableBkLoginUserinfoAuth 关闭单租户模式下的 bk-login 网关 userinfo 链路，bk_token 认证改为直连 account.loginURL 校验；
+	// 多租户模式下会自动使用网关 userinfo 链路。
+	DisableBkLoginUserinfoAuth bool
+	// DisableIndependentBkRepo 制品库接入权限中心：接口使用平台账号认证，角色授予制品库权限。
+	// 为 false（默认）时制品库视为独立部署：不接入权限中心，接口使用制品库账号的 Basic 认证，
+	// 制品库成员需在制品库侧自行管理。
+	DisableIndependentBkRepo bool
+	// DisableIndependentBCSProject 控制 BCS 项目是否复用蓝盾项目。
+	// 为 false（默认）：蓝盾始终新建；新建容器则创建 BCS 项目，绑定已有容器则绑定已有 BCS 项目。
+	// 为 true：新建/绑定都按蓝盾项目处理，BCS ID/Code 复用蓝盾项目。
+	DisableIndependentBCSProject bool
 	// EnableGoProxyBuildArgsTips 启用 Go 模块代理（GOPROXY）构建参数提示，缺省为 false，显式开启后前端才展示相关提示与快捷添加入口
 	EnableGoProxyBuildArgsTips bool
-	// DisableBSCP 关闭 BSCP（服务配置中心）对接，用于未部署 BSCP 的环境。
-	// 开启后创建工作空间不再绑定 BSCP 项目，BSCP 相关接口直接返回未启用错误。
-	// 关闭期间创建的工作空间没有 BSCP 绑定，重新启用 BSCP 后需逐个执行 bind-bscp-project 命令补绑。
-	DisableBSCP bool
-	// DisableKubeInsight 关闭 KubeInsight（集群诊断）对接，开启后集群诊断相关接口直接返回未启用错误。
-	DisableKubeInsight bool
+	// EnableBSCP 启用 BSCP（服务配置中心）对接，缺省为 false，仅部署了 BSCP 的环境开启。
+	// 未启用时创建工作空间不绑定 BSCP 项目，BSCP 相关接口直接返回未启用错误。
+	// 未启用期间创建的工作空间没有 BSCP 绑定，启用 BSCP 后需逐个执行 bind-bscp-project 命令补绑。
+	EnableBSCP bool
+	// EnableKubeInsight 启用 KubeInsight（集群诊断）对接，缺省为 false，未启用时集群诊断相关接口直接返回未启用错误。
+	EnableKubeInsight bool
+	// EnableLinkedSystemResStateChange 启用工作空间启停时联动启停关联平台资源（蓝盾、监控），缺省为 false。
+	// 未启用时停用/启用空间只改 BKMS 空间状态；请求联动停用或调用关联资源接口直接返回未启用错误。
+	// 多租户或社区版等监控/蓝盾启停接口尚未完善的环境保持关闭。
+	EnableLinkedSystemResStateChange bool
 }
 
 // --------------------------- 开发环境专用 ---------------------------
@@ -537,6 +617,8 @@ type Config struct {
 	BkApiStages BkApiStagesConfig
 	// BkIAMSystemIDs 接入蓝鲸权限中心（IAM）时使用的各业务系统 ID
 	BkIAMSystemIDs BkIAMSystemIDsConfig
+	// PlatformAccount 平台级虚拟账号配置
+	PlatformAccount PlatformAccountConfig
 
 	// --------------------------- 外部依赖服务（蓝鲸 SaaS & 公司系统） ---------------------------
 	// 蓝鲸容器平台（BCS）配置

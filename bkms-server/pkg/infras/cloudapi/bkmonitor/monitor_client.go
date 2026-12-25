@@ -20,6 +20,7 @@
 package bkmonitor
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -194,7 +195,12 @@ func (c *MonitorGatewayClient) GetApmApp(
 		},
 	).SetQueryParams(params))
 	if err != nil {
-		return nil, errors.Wrapf(ErrApmAppNotFound, "get apm app failed: %v", err)
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.IsNotFound() {
+			return nil, errors.Wrapf(ErrApmAppNotFound, "get apm app failed: %v", err)
+		}
+		return nil, errors.Wrapf(err, "get apm app failed, bk_biz_id: %d, app_name: %s, application_id: %d",
+			req.BkBizID, req.AppName, req.ApmAppID)
 	}
 
 	result := new(ApmApp)
@@ -203,6 +209,83 @@ func (c *MonitorGatewayClient) GetApmApp(
 	}
 
 	return result, nil
+}
+
+// StartApmApplication 开启 APM 应用指定类型的数据上报。
+func (c *MonitorGatewayClient) StartApmApplication(
+	ctx context.Context,
+	req *SwitchApmApplicationReq,
+) error {
+	return c.switchApmApplication(ctx, req, true)
+}
+
+// StopApmApplication 关闭 APM 应用指定类型的数据上报。
+func (c *MonitorGatewayClient) StopApmApplication(
+	ctx context.Context,
+	req *SwitchApmApplicationReq,
+) error {
+	return c.switchApmApplication(ctx, req, false)
+}
+
+// switchApmApplication 调用监控接口启停 APM 应用数据上报。
+func (c *MonitorGatewayClient) switchApmApplication(
+	ctx context.Context,
+	req *SwitchApmApplicationReq,
+	enabled bool,
+) error {
+	if err := Validate(req); err != nil {
+		return err
+	}
+
+	opName, path := "apm_stop_application", "/app/apm/stop_application/"
+	if enabled {
+		opName, path = "apm_start_application", "/app/apm/start_application/"
+	}
+	params := map[string]string{
+		"bk_biz_id": cast.ToString(req.BkBizID),
+		"app_name":  req.AppName,
+		"type":      req.Type,
+	}
+
+	resp, err := c.handleOperation(ctx, c.NewOperation(
+		bkapi.OperationConfig{
+			Name:   opName,
+			Method: http.MethodGet,
+			Path:   path,
+		},
+	).SetQueryParams(params))
+	if err != nil {
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.HTTPStatus >= http.StatusOK &&
+			apiErr.HTTPStatus < http.StatusMultipleChoices {
+			reason := cmp.Or(apiErr.Message, "operation rejected by BK-Monitor")
+			return &ApmSwitchRejectedError{Type: req.Type, Enabled: enabled, Reason: reason}
+		}
+		return errors.Wrapf(
+			err,
+			"switch apm application failed, bk_biz_id: %d, app_name: %s, type: %s, enabled: %v",
+			req.BkBizID,
+			req.AppName,
+			req.Type,
+			enabled,
+		)
+	}
+
+	// result 为 true 时以监控返回为准；仅当 data.success 明确为 false 且带有失败原因时才视为业务拒绝。
+	if data, ok := resp["data"].(map[string]any); ok {
+		if success, ok := data["success"].(bool); ok && !success {
+			reason := mapx.GetStr(data, "message")
+			if reason == "" {
+				if msg := mapx.GetStr(resp, "message"); msg != "" && !strings.EqualFold(msg, "OK") {
+					reason = msg
+				}
+			}
+			if reason != "" {
+				return &ApmSwitchRejectedError{Type: req.Type, Enabled: enabled, Reason: reason}
+			}
+		}
+	}
+	return nil
 }
 
 // GetOrCreate 创建或获取 APM 应用。
@@ -290,7 +373,11 @@ func (c *MonitorGatewayClient) GetMetadataSpaceDetail(ctx context.Context, bcsPr
 		},
 	).SetQueryParams(params))
 	if err != nil {
-		return nil, errors.Wrapf(ErrSpaceNotFound, "get metadata space detail failed: %v", err)
+		var apiErr *APIError
+		if errors.As(err, &apiErr) && apiErr.IsNotFound() {
+			return nil, errors.Wrapf(ErrSpaceNotFound, "get metadata space detail failed: %v", err)
+		}
+		return nil, errors.Wrapf(err, "get metadata space detail of %s", params["space_uid"])
 	}
 
 	space := new(Space)
@@ -302,6 +389,29 @@ func (c *MonitorGatewayClient) GetMetadataSpaceDetail(ctx context.Context, bcsPr
 		space.ID = -space.ID
 	}
 	return space, nil
+}
+
+// SetBkmsSpaceStatus 设置 BKMS 空间启停状态。
+//
+// 监控只接受 ID 以 bkms- 开头的 bkci 类型空间，且不校验当前状态，重复设置同一状态不会报错
+func (c *MonitorGatewayClient) SetBkmsSpaceStatus(ctx context.Context, bcsProjectCode, status string) error {
+	spaceUID := fmt.Sprintf(SpaceUIDFormat, bcsProjectCode)
+	resp, err := c.handleOperation(ctx, c.NewOperation(
+		bkapi.OperationConfig{
+			Name:   "metadata_set_bkms_space_status",
+			Method: http.MethodPost,
+			Path:   "/app/metadata/set_bkms_space_status/",
+		},
+		bkapi.OptSetRequestBody(map[string]string{"space_uid": spaceUID, "status": status}),
+	))
+	if err != nil {
+		return errors.Wrapf(err, "set space %s status to %s", spaceUID, status)
+	}
+
+	if got := mapx.GetStr(resp, "data.status"); got != status {
+		return errors.Errorf("set space %s status to %s, but got %s", spaceUID, status, got)
+	}
+	return nil
 }
 
 // TimeSeriesUnifyQuery 统一时序数据查询。

@@ -18,9 +18,12 @@ account:
   # BackendType 是用户认证使用的后端类型，比如 bk_ticket 或 bk_token，默认值为 "bk_token"
   # backendType: bk_token
   # SSMBaseURL 是蓝鲸 SSM 服务地址（只能直连，不能走网关）。backendType 为 bk_token 时，
-  # 配置后 usertoken 令牌相关功能改用 SSM；未配置时仍使用 authBaseURL。
+  # 配置后 usertoken 令牌相关功能改用 SSM；单租户模式下未配置时仍使用 authBaseURL，多租户模式下必填。
   # 注意：切换后之前签发的 access token / refresh token 全部失效，CLI 等调用方需重新获取
   # ssmBaseURL: http://bkssm.example.com
+  # CookieDomain 是蓝鲸根域名（不带前导点），语言偏好 cookie 写在该域下与其他蓝鲸平台共享，
+  # 必须是 bkms 访问域名本身或其父域；不配置时只写在当前访问域名下
+  # cookieDomain: example.com
 # 蓝鲸平台地址配置
 bkPlatUrls:
   # 蓝鲸网关 API 地址模板
@@ -103,16 +106,22 @@ bkrepo:
       endpointTmpl: "http://helm.bkrepo.example.com/api/%s/%s/charts"
 # 蓝鲸监控 apm 配置
 bkMonitor:
-  # bk-monitor 统一网关地址
+  # bk-monitor 统一网关地址，仅供 bk-monitor API client 使用
   gatewayEndpoint: "https://bk-monitor.apigw.example.com"
-  # 蓝鲸监控 APM 上报地址
+  # 是否启用 bkms-server 自身 APM 上报（Trace/Log），默认 false 表示关闭
+  enableAPM: false
+  # bkms-server 自身上报 trace 使用的 APM gRPC 上报地址
   apmEndpoint: "bk-example.com:4317"
-  # 蓝鲸监控 APM http 上报地址
+  # bkms-server 自身上报 trace 使用的 APM http 上报地址，优先于 apmEndpoint
   apmHttpEndpoint: "http://bk-example.com:4318"
-  # 蓝鲸监控 APM 上报 Token
+  # bkms-server 自身 APM 上报 Token
   apmToken: "masked"
-  # 蓝鲸监控 APM 服务名称，为空时默认使用 bkms.${cobra 子命令名}（如 bkms.webserver、bkms.worker）
+  # bkms-server 自身 APM 服务名称，为空时默认使用 bkms.${cobra 子命令名}（如 bkms.webserver、bkms.worker）
   apmServiceName: ""
+  # 绑定 APM 时下发给业务应用的 APM gRPC 采集地址（BKMS_BKAPM_API），需为业务应用所在集群可访问的地址
+  appApmEndpoint: "bk-example.com:4317"
+  # 绑定 APM 时下发给业务应用的 APM HTTP 采集地址（BKMS_BKAPM_HTTP_API），需为业务应用所在集群可访问的地址
+  appApmHttpEndpoint: "http://bk-example.com:4318"
 # BSCP 服务配置，用于 app 配置管理功能
 bscp:
   # BSCP sidecar watch 地址
@@ -280,6 +289,14 @@ helm:
 imageBuild:
   # 镜像构建工具链下载基础 URL（流水线中使用，需拼接具体工具名称）
   toolchainBaseURL: https://bkrepo.example.com/generic/bkms/public-assets/image-build-toolchain
+  # 官方构建 / 运行镜像所在仓库。host 固定，具体镜像用 命名空间/镜像名 区分
+  # 仓库需要登录时同时填写 host、username、password；三项都留空表示仓库公开可读，同步标签时匿名访问
+  # 这里配置的是只读凭证，账号只需具备官方镜像的标签查询和拉取权限
+  baseImageRegistry:
+    # 仅填写 host[:port]，例如 registry.example.com:5000，不含协议或路径
+    host: ""
+    username: ""
+    password: ""
 # 轮询相关配置
 taskPoller:
   # 部署状态
@@ -290,27 +307,41 @@ taskPoller:
     interval: 15
 # 多租户配置
 tenant:
-  # 是否开启多租户模式；关闭时仅接受空 tenant 或 default
+  # 是否开启多租户模式；关闭时请求租户统一为 default，开启时由当前凭据所属用户决定请求租户
   enableMultiTenantMode: false
 # 可选平台集成与功能特性开关
 featureIntegrations:
-  # bk_token 走 bk-login 网关 userinfo
-  enableBkLoginUserinfoAuth: false
-  # 用 bk-user 校验用户所属租户/状态
-  enableBkUserTenantVerify: false
-  # 制品库为独立部署：不接入权限中心，接口使用制品库账号 Basic 认证，制品库成员需在制品库侧自行管理
-  enableIndependentBkRepo: false
-  # 是否让 BCS 项目与蓝盾项目解耦。
-  # true：蓝盾始终新建；新建容器则创建 BCS 项目，绑定已有容器则绑定已有 BCS 项目。
-  # false：新建/绑定都按蓝盾项目处理，BCS ID/Code 复用蓝盾项目。
-  enableIndependentBCSProject: false
+  # 关闭单租户模式下的 bk-login 网关 userinfo 链路；多租户模式下自动启用
+  disableBkLoginUserinfoAuth: false
+  # 制品库接入权限中心，接口使用平台账号认证；
+  # 默认 false 时制品库为独立部署，不接入权限中心，接口使用制品库账号 Basic 认证，制品库成员需在制品库侧自行管理
+  disableIndependentBkRepo: false
+  # 是否让 BCS 项目复用蓝盾项目。
+  # false：蓝盾始终新建；新建容器则创建 BCS 项目，绑定已有容器则绑定已有 BCS 项目。
+  # true：新建/绑定都按蓝盾项目处理，BCS ID/Code 复用蓝盾项目。
+  disableIndependentBCSProject: false
   # 启用 Go 模块代理（GOPROXY）构建参数提示，默认不展示，显式设为 true 时开启
   enableGoProxyBuildArgsTips: false
-  # 关闭 BSCP 对接，未部署 BSCP 的环境设为 true
-  # 关闭期间创建的工作空间没有 BSCP 绑定，重新启用后需逐个执行 bind-bscp-project 命令补绑
-  disableBSCP: false
-  # 关闭 KubeInsight（集群诊断）对接
-  disableKubeInsight: false
+  # 启用 BSCP 对接，部署了 BSCP 的环境设为 true
+  # 未启用期间创建的工作空间没有 BSCP 绑定，启用后需逐个执行 bind-bscp-project 命令补绑
+  enableBSCP: false
+  # 启用 KubeInsight（集群诊断）对接
+  enableKubeInsight: false
+  # 启用工作空间启停时联动启停关联平台资源（蓝盾、监控）
+  enableLinkedSystemResStateChange: false
+# 平台级账号，启用时按当前请求的租户选取对应账号调用外部系统，未启用或当前租户未配置时则直接使用请求用户身份。可以配置为虚拟账号。
+# 单租户模式配置 tenantID: default，多租户模式按实际租户 ID 分别配置。
+# 启用前须先用开启了该账号的配置执行 grant_platform_account 命令为存量空间补发权限
+platformAccount:
+  enabled: false
+  # 按租户配置的平台账号列表；启用时至少配置一项且 tenantID 不能重复
+  # 示例：
+  # accounts:
+  #   - tenantID: default
+  #     username: ""
+  #     # 平台账号的 access_token
+  #     accessToken: ""
+  accounts: []
 # ------------------------------ 开发环境专用 ------------------------------
 # 开发环境专用配置
 development:

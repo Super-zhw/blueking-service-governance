@@ -19,16 +19,21 @@
 package handler
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/TencentBlueKing/gopkg/mapx"
 	"github.com/gin-gonic/gin"
 	"github.com/pkg/errors"
+	"github.com/samber/lo"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
-	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
 	appmodeldeploy "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/appmodel"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/platformaccount"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/cloudapi/clusterresources"
 	k8sclient "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/kubernetes/client"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/kubernetes/cluster"
@@ -49,6 +54,7 @@ import (
 //	@Param		appID			path		string	true	"应用 ID"
 //	@Param		envName			path		string	true	"部署环境名称"
 //	@Param		trafficLaneName	query		string	false	"部署的泳道名称（空字符串表示不使用泳道）"
+//	@Param		instanceID		query		[]string	false	"实例 ID 列表"
 //	@Param		level			query		string	false	"事件级别（可选过滤参数，可选值：Normal, Warning）"
 //	@Param		startedAt		query		int		false	"起始时间戳"
 //	@Param		endedAt			query		int		false	"结束时间戳"
@@ -66,8 +72,7 @@ func (h *Handler) ListEvents(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	// 校验 App 查看权限
-	app, err := perm.ValidateAppByID(ctx, h.registry, uriInput.AppID, perm.TypeView)
+	app, env, err := perm.ValidateAppEnvByName(ctx, h.registry, uriInput.AppID, uriInput.EnvName, perm.TypeViewInEnv)
 	if err != nil {
 		bkerrs.AbortWithErr(c, err)
 		return
@@ -86,13 +91,6 @@ func (h *Handler) ListEvents(c *gin.Context) {
 			return
 		}
 		bkerrs.AbortInternal(c, errors.Wrap(err, "get latest deploy record"))
-		return
-	}
-
-	// 获取环境信息，用于获取 BCS 项目 Code
-	env, err := h.envs().Get(ctx, envmodel.AppEnvByName(app.WorkspaceID, app.ID, uriInput.EnvName))
-	if err != nil {
-		bkerrs.AbortWithErr(c, errors.Wrapf(err, "get environment %s", uriInput.EnvName))
 		return
 	}
 
@@ -130,8 +128,28 @@ func (h *Handler) ListEvents(c *gin.Context) {
 		}
 	}
 
+	// 指定实例 ID 列表时，仅查询这些 Pod 的事件，缺失的实例返回 404
+	if len(queryInput.InstanceIDs) > 0 {
+		matched, missing := filterPodsByInstanceIDs(pods.Items, queryInput.InstanceIDs)
+		if len(missing) > 0 {
+			bkerrs.AbortWithErr(c, bkerrs.Wrapf(
+				errors.New("requested instances not found in environment"),
+				bkerrs.ErrCodeNotFound,
+				i18n.Msg("instances %s not found"),
+				strings.Join(missing, ", "),
+			))
+			return
+		}
+		resourceKinds = make([]string, 0, len(matched))
+		resourceNames = make([]string, 0, len(matched))
+		for _, name := range matched {
+			resourceKinds = append(resourceKinds, k8skind.Po)
+			resourceNames = append(resourceNames, name)
+		}
+	}
+
 	// 创建 ClusterResources API 客户端
-	client, err := clusterresources.New(auth.MustGetUser(ctx))
+	client, err := clusterresources.New(platformaccount.MustGetCaller(ctx))
 	if err != nil {
 		bkerrs.AbortInternal(c, errors.Wrap(err, "initialize cluster resources client"))
 		return
@@ -178,4 +196,22 @@ func (h *Handler) ListEvents(c *gin.Context) {
 			Results: eventEntries,
 		},
 	})
+}
+
+// filterPodsByInstanceIDs 从 Pod 列表中筛选指定实例 ID 的 Pod 名称。
+func filterPodsByInstanceIDs(pods []unstructured.Unstructured, instanceIDs []string) (matched, missing []string) {
+	wanted := lo.SliceToMap(instanceIDs, func(id string) (string, struct{}) { return id, struct{}{} })
+	for _, pod := range pods {
+		podName := mapx.GetStr(pod.Object, "metadata.name")
+		if podName == "" {
+			continue
+		}
+		if _, ok := wanted[podName]; ok {
+			matched = append(matched, podName)
+			delete(wanted, podName)
+		}
+	}
+	missing = lo.Keys(wanted)
+	slices.Sort(missing)
+	return matched, missing
 }

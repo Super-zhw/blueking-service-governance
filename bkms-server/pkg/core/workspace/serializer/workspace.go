@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace/statechange"
 	_ "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/validators" // register global validators
 	bkmsreg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/image/registry"
 )
@@ -38,14 +39,6 @@ type EmptyOutput struct{}
 type WorkspaceURIInput struct {
 	// 工作空间 ID
 	WorkspaceID string `uri:"workspaceID" binding:"required,uri_slug"`
-}
-
-// WorkspaceRoleURIInput is the path input for workspace role APIs.
-type WorkspaceRoleURIInput struct {
-	// 工作空间 ID
-	WorkspaceID string `uri:"workspaceID" binding:"required,uri_slug"`
-	// 角色 Code
-	RoleCode string `uri:"roleCode" binding:"required,oneof=admin sre developer operator"`
 }
 
 // WorkspaceUserURIInput is the path input for workspace user APIs.
@@ -195,13 +188,17 @@ type WorkspaceDetailOutputObj struct {
 	Updater string `json:"updater"`
 	// 更新时间
 	UpdatedAt time.Time `json:"updatedAt"`
+	// 当前用户是否为空间管理员，只有空间管理员能管理角色和成员
+	CurrentUserIsSpaceAdmin bool `json:"currentUserIsSpaceAdmin"`
 }
 
 // FromModel fills output fields from a Workspace model and ImageRegistry.
+// credentialViewable 为当前用户是否可查看镜像仓库凭据，currentUserIsSpaceAdmin 为当前用户是否为空间管理员。
 func (o *WorkspaceDetailOutputObj) FromModel(
 	ws workspace.Workspace,
 	imageRegistry *bkmsreg.ImageRegistry,
 	credentialViewable bool,
+	currentUserIsSpaceAdmin bool,
 ) *WorkspaceDetailOutputObj {
 	irOutput := &ImageRegistryOutputObj{CredentialViewable: credentialViewable}
 	if imageRegistry != nil {
@@ -209,17 +206,18 @@ func (o *WorkspaceDetailOutputObj) FromModel(
 		irOutput.Username = imageRegistry.Username
 	}
 	*o = WorkspaceDetailOutputObj{
-		ID:                ws.ID,
-		DisplayName:       ws.DisplayName,
-		Description:       ws.Description,
-		ImageRegistryType: string(ws.ImageRegistryType),
-		BkSystems:         new(BkSystemsOutputObj).FromModel(ws.BkSystems),
-		ImageRegistry:     irOutput,
-		State:             string(ws.State),
-		Creator:           ws.Creator,
-		CreatedAt:         ws.CreatedAt,
-		Updater:           ws.Updater,
-		UpdatedAt:         ws.UpdatedAt,
+		ID:                      ws.ID,
+		DisplayName:             ws.DisplayName,
+		Description:             ws.Description,
+		ImageRegistryType:       string(ws.ImageRegistryType),
+		BkSystems:               new(BkSystemsOutputObj).FromModel(ws.BkSystems),
+		ImageRegistry:           irOutput,
+		State:                   string(ws.State),
+		Creator:                 ws.Creator,
+		CreatedAt:               ws.CreatedAt,
+		Updater:                 ws.Updater,
+		UpdatedAt:               ws.UpdatedAt,
+		CurrentUserIsSpaceAdmin: currentUserIsSpaceAdmin,
 	}
 	return o
 }
@@ -382,29 +380,6 @@ type UserWorkspaceStatisticsOutputObj struct {
 }
 
 // -----------------------------------------------------------------------------
-// ListWorkspaceRoleMemberGroups
-// -----------------------------------------------------------------------------
-
-// ListWorkspaceRoleMemberGroupsOutput is the JSON response for ListWorkspaceRoleMemberGroups.
-type ListWorkspaceRoleMemberGroupsOutput struct {
-	Data []*RoleMemberGroupOutputObj `json:"data"`
-}
-
-// RoleMemberGroupOutputObj is the JSON representation of a role member group.
-type RoleMemberGroupOutputObj struct {
-	// 角色 ID
-	RoleID string `json:"roleID"`
-	// 角色 Code
-	RoleCode string `json:"roleCode"`
-	// 角色名称
-	RoleName string `json:"roleName"`
-	// 用户组 ID
-	UserGroupID int64 `json:"userGroupID,string"`
-	// 用户组成员
-	Members []string `json:"members"`
-}
-
-// -----------------------------------------------------------------------------
 // CreateWorkspace
 // -----------------------------------------------------------------------------
 
@@ -448,11 +423,11 @@ type UpdateWorkspaceInfoInput struct {
 }
 
 // -----------------------------------------------------------------------------
-// AddWorkspaceUser
+// AddWorkspaceRoleUser
 // -----------------------------------------------------------------------------
 
-// AddWorkspaceUserInput is the JSON body for adding workspace users.
-type AddWorkspaceUserInput struct {
+// AddWorkspaceRoleUserInput is the JSON body for adding users to a workspace role.
+type AddWorkspaceRoleUserInput struct {
 	// 用户列表
 	UserIDs []string `json:"userIDs" binding:"required,min=1"`
 }
@@ -465,4 +440,20 @@ type AddWorkspaceUserInput struct {
 type SetWorkspaceStateInput struct {
 	// 工作空间状态
 	State string `json:"state" binding:"required,oneof=Ready Disabled"`
+	// 停用空间时一并停用的关联资源所属平台，可选值：bkci、bkmonitor。
+	// 启用空间时忽略该字段，已停用的关联资源会全部一并启用
+	LinkedSystemRes []statechange.BkSystem `json:"linkedSystemResources" binding:"omitempty,unique,dive,oneof=bkci bkmonitor" swaggertype:"array,string"`
+}
+
+// SetWorkspaceStateOutput is the JSON response for setting workspace state.
+type SetWorkspaceStateOutput struct {
+	Data *SetWorkspaceStateOutputObj `json:"data"`
+}
+
+// SetWorkspaceStateOutputObj is the result of setting workspace state.
+type SetWorkspaceStateOutputObj struct {
+	// 操作后的工作空间状态
+	State string `json:"state"`
+	// 本次一并启停的关联资源结果。启用时任一资源启用失败会返回错误，不会返回该结果
+	LinkedSystemRes []LinkedSystemResResultOutputObj `json:"linkedSystemResources"`
 }

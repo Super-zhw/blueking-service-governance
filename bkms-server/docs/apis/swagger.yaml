@@ -32,6 +32,12 @@ definitions:
         description: 错误信息
         type: string
     type: object
+  account.SetLanguageOutput:
+    properties:
+      language:
+        description: 生效后的语言；当前支持 zh-cn、en
+        type: string
+    type: object
   admin.RoleCode:
     enum:
     - admin
@@ -756,6 +762,16 @@ definitions:
     type: string
     x-enum-varnames:
     - CheckStatusUnchecked
+  crossenv.UpdateMode:
+    enum:
+    - full
+    - config
+    - image
+    type: string
+    x-enum-varnames:
+    - UpdateModeFull
+    - UpdateModeConfig
+    - UpdateModeImage
   env.NsType:
     enum:
     - independent
@@ -790,6 +806,12 @@ definitions:
     properties:
       artifact:
         description: 产物地址
+        type: string
+      buildConfigID:
+        description: 本次构建使用的构建配置 ID；历史未关联记录为空
+        type: string
+      buildConfigName:
+        description: 本次构建使用的构建配置名称；历史未关联记录为空
         type: string
       buildID:
         description: 蓝盾构建 ID
@@ -901,6 +923,10 @@ definitions:
         allOf:
         - $ref: '#/definitions/github_com_TencentBlueKing_blueking-service-governance_bkms-server_pkg_build_build_serializer.ImageBuildConfigOutputObj'
         description: 镜像仓库配置
+      pipeline:
+        allOf:
+        - $ref: '#/definitions/serializer.PipelineConfigOutputObj'
+        description: 蓝盾流水线配置
       pipelineType:
         description: 实际执行的流水线类型
         type: string
@@ -919,6 +945,12 @@ definitions:
     properties:
       artifact:
         description: 产物地址
+        type: string
+      buildConfigID:
+        description: 本次构建使用的构建配置 ID；历史未关联记录为空
+        type: string
+      buildConfigName:
+        description: 本次构建使用的构建配置名称；历史未关联记录为空
         type: string
       buildID:
         description: 蓝盾构建 ID
@@ -989,6 +1021,9 @@ definitions:
         description: 镜像仓库密码
         maxLength: 64
         type: string
+      useWorkspaceCredential:
+        description: 复用当前空间仓库凭证，不填时使用自定义凭证或匿名访问
+        type: boolean
       username:
         description: 镜像仓库用户名
         maxLength: 64
@@ -1001,6 +1036,9 @@ definitions:
       name:
         description: 镜像名称
         type: string
+      useWorkspaceCredential:
+        description: 是否复用空间仓库凭证
+        type: boolean
       username:
         description: 镜像仓库用户名
         type: string
@@ -1192,6 +1230,9 @@ definitions:
         description: 镜像仓库密码
         maxLength: 64
         type: string
+      useWorkspaceCredential:
+        description: 复用当前空间仓库凭证，不填时使用自定义凭证或匿名访问
+        type: boolean
       username:
         description: 镜像仓库用户名
         maxLength: 64
@@ -1204,6 +1245,9 @@ definitions:
       name:
         description: 镜像名称
         type: string
+      useWorkspaceCredential:
+        description: 是否复用空间仓库凭证
+        type: boolean
       username:
         description: 用户名
         type: string
@@ -1403,6 +1447,25 @@ definitions:
     type: object
   github_com_TencentBlueKing_blueking-service-governance_bkms-server_pkg_workload_networking_serializer.EmptyOutput:
     type: object
+  runtime.ImageUsage:
+    properties:
+      appCreator:
+        type: string
+      appDisplayName:
+        type: string
+      appID:
+        type: string
+      appName:
+        type: string
+      configNames:
+        items:
+          type: string
+        type: array
+      workspaceID:
+        type: string
+      workspaceName:
+        type: string
+    type: object
   runtimemod.PublicModView:
     properties:
       props:
@@ -1450,7 +1513,7 @@ definitions:
   serializer.AccessPointClustersInput:
     properties:
       clusterIDs:
-        description: 绑定到该接入点的集群 ID，须为空间 BCS 项目下的非共享集群；传空数组表示解除全部绑定
+        description: 绑定到该接入点的集群 ID，须为空间 BCS 项目下的集群（含共享集群），开启空间集群 Token 时还须已接入空间；传空数组表示解除全部绑定
         items:
           type: string
         type: array
@@ -1553,7 +1616,7 @@ definitions:
         description: 北极星鉴权 Token；显式传空字符串表示清除
         type: string
     type: object
-  serializer.AddWorkspaceUserInput:
+  serializer.AddWorkspaceRoleUserInput:
     properties:
       userIDs:
         description: 用户列表
@@ -1687,20 +1750,47 @@ definitions:
         type: string
       description:
         type: string
-      logReady:
+      logEnabled:
         type: boolean
-      metricReady:
+      metricEnabled:
         type: boolean
       name:
         type: string
-      profilingReady:
+      profilingEnabled:
         type: boolean
       token:
         type: string
-      traceReady:
+      traceEnabled:
         type: boolean
       type:
         type: string
+    type: object
+  serializer.ApmTelemetryOutput:
+    properties:
+      apmID:
+        description: ApmID APM ID
+        example: "0"
+        type: string
+      apmName:
+        description: ApmName APM 名称
+        type: string
+      associatedEnvs:
+        description: AssociatedEnvs APM 关联的环境列表
+        items:
+          $ref: '#/definitions/serializer.ApmEnvInfoOutput'
+        type: array
+      logEnabled:
+        description: LogEnabled 是否开启日志上报
+        type: boolean
+      metricEnabled:
+        description: MetricEnabled 是否开启指标上报
+        type: boolean
+      profilingEnabled:
+        description: ProfilingEnabled 是否开启性能分析上报
+        type: boolean
+      traceEnabled:
+        description: TraceEnabled 是否开启调用链上报
+        type: boolean
     type: object
   serializer.AppComponentNameOutputObj:
     properties:
@@ -2145,7 +2235,8 @@ definitions:
       createdAt:
         type: string
       deploySource:
-        description: 部署来源
+        description: 部署来源：directDeploy 直接部署 / buildAutoDeploy 构建+部署 / crossEnvDeploy
+          跨环境部署
         type: string
       id:
         type: string
@@ -2297,6 +2388,22 @@ definitions:
           $ref: '#/definitions/runtimemod.PublicView'
         type: array
     type: object
+  serializer.AppScopeInput:
+    properties:
+      appIDs:
+        description: 指定的应用 ID，mode 为 apps 时必填
+        items:
+          type: string
+        type: array
+      mode:
+        description: 范围类型：all（全部应用，包括之后新建的应用）、apps（指定应用）
+        enum:
+        - all
+        - apps
+        type: string
+    required:
+    - mode
+    type: object
   serializer.AppServiceOutput:
     properties:
       createdAt:
@@ -2345,10 +2452,10 @@ definitions:
         description: 是否启用开发模式
         type: boolean
       mountPath:
-        description: 脚本挂载路径，由应用类型决定，不接受自定义修改
+        description: 脚本挂载路径，由应用能力决定，忽略客户端传入值（保留字段兼容旧 API 入参结构）
         type: string
       workPath:
-        description: 开发模式根目录，由应用类型决定，不接受自定义修改
+        description: 开发模式根目录，由应用能力决定，忽略客户端传入值（保留字段兼容旧 API 入参结构）
         type: string
     type: object
   serializer.AppSpecDevModeOutput:
@@ -2878,6 +2985,10 @@ definitions:
         additionalProperties:
           type: string
         type: object
+      envTypeInstanceMap:
+        additionalProperties:
+          type: string
+        type: object
       envVars:
         additionalProperties:
           type: string
@@ -3120,6 +3231,55 @@ definitions:
         description: 运营产品名称
         type: string
     type: object
+  serializer.BuildConfigDetailOutputObj:
+    properties:
+      appID:
+        description: 应用 ID
+        type: string
+      codeRepo:
+        allOf:
+        - $ref: '#/definitions/serializer.RepositoryBuildConfigOutputObj'
+        description: 代码仓库构建配置
+      createdAt:
+        description: 创建时间
+        type: string
+      creator:
+        description: 创建人（迁移配置可为空）
+        type: string
+      id:
+        description: 构建配置 ID
+        type: string
+      image:
+        allOf:
+        - $ref: '#/definitions/github_com_TencentBlueKing_blueking-service-governance_bkms-server_pkg_build_build_serializer.ImageBuildConfigOutputObj'
+        description: 镜像仓库配置
+      isDefault:
+        description: 是否为默认配置
+        type: boolean
+      name:
+        description: 配置名称
+        type: string
+      pipeline:
+        allOf:
+        - $ref: '#/definitions/serializer.PipelineConfigOutputObj'
+        description: 蓝盾流水线配置
+      pipelineType:
+        description: 实际执行的流水线类型
+        type: string
+      sourceType:
+        description: 构建来源
+        type: string
+      tagConfig:
+        allOf:
+        - $ref: '#/definitions/serializer.TagConfigOutput'
+        description: 镜像 Tag 配置
+      updatedAt:
+        description: 更新时间
+        type: string
+      updater:
+        description: 最近一次修改人（迁移配置可为空）
+        type: string
+    type: object
   serializer.BuildConfigInput:
     properties:
       imageBuildConfig:
@@ -3143,6 +3303,13 @@ definitions:
         type: string
     required:
     - sourceType
+    type: object
+  serializer.BuildConfigOutput:
+    properties:
+      data:
+        allOf:
+        - $ref: '#/definitions/serializer.BuildConfigDetailOutputObj'
+        description: 构建配置详情
     type: object
   serializer.BuildNodeBindingOutput:
     properties:
@@ -3201,6 +3368,36 @@ definitions:
         enum:
         - offline
         - osUnsupported
+        type: string
+    type: object
+  serializer.BuildSourceOutput:
+    properties:
+      data:
+        allOf:
+        - $ref: '#/definitions/serializer.BuildSourceOutputObj'
+        description: 构建来源
+    type: object
+  serializer.BuildSourceOutputObj:
+    properties:
+      appID:
+        description: 应用 ID
+        type: string
+      codeRepo:
+        allOf:
+        - $ref: '#/definitions/serializer.CodeRepoOutputObj'
+        description: 代码库，仅代码仓库来源返回
+      defaultConfigID:
+        description: 默认构建配置 ID
+        type: string
+      pipeline:
+        allOf:
+        - $ref: '#/definitions/serializer.PipelineOutputObj'
+        description: 流水线，仅流水线来源返回
+      sourceType:
+        description: 构建来源
+        type: string
+      updatedAt:
+        description: 更新时间
         type: string
     type: object
   serializer.BuiltinVarOutputObj:
@@ -3314,6 +3511,31 @@ definitions:
         description: 版本更新时间
         type: string
     type: object
+  serializer.CheckCrossEnvDeployInput:
+    properties:
+      envNames:
+        description: 待检查的环境，至少 1 个，环境名称不能重复；结果按此顺序返回
+        items:
+          type: string
+        minItems: 1
+        type: array
+      updateContent:
+        allOf:
+        - $ref: '#/definitions/crossenv.UpdateMode'
+        description: 更新内容，取值与跨环境部署一致
+        enum:
+        - full
+        - config
+        - image
+    required:
+    - envNames
+    - updateContent
+    type: object
+  serializer.CheckCrossEnvDeployOutput:
+    properties:
+      data:
+        $ref: '#/definitions/serializer.CrossEnvDeployCheckOutputObj'
+    type: object
   serializer.CheckItemOutput:
     properties:
       category:
@@ -3342,6 +3564,15 @@ definitions:
         type: string
       timestamp:
         type: string
+    type: object
+  serializer.CloneBuildConfigInput:
+    properties:
+      name:
+        description: 新配置名称（未删除间唯一，最长 32）
+        maxLength: 32
+        type: string
+    required:
+    - name
     type: object
   serializer.ClusterAddonInfoOutput:
     properties:
@@ -3557,6 +3788,45 @@ definitions:
     properties:
       data:
         $ref: '#/definitions/serializer.ClusterTokenOutput'
+    type: object
+  serializer.CodeRepoInput:
+    properties:
+      password:
+        description: 仓库密码，仅 bare_git 代码源使用，账号不变时不传则沿用已保存的
+        maxLength: 256
+        type: string
+      repoAlias:
+        description: 代码库别名，仅 bkci_git 代码源使用
+        maxLength: 256
+        type: string
+      repoURL:
+        description: 代码仓库地址
+        maxLength: 512
+        minLength: 1
+        type: string
+      type:
+        description: 代码源名称，取值见 code-repositories/source-providers 接口
+        maxLength: 32
+        type: string
+      username:
+        description: 仓库账号，仅 bare_git 代码源使用，公开仓库不填
+        maxLength: 128
+        type: string
+    required:
+    - repoURL
+    - type
+    type: object
+  serializer.CodeRepoOutputObj:
+    properties:
+      repoAlias:
+        description: 蓝盾侧仓库别名
+        type: string
+      repoURL:
+        description: 代码仓库地址
+        type: string
+      type:
+        description: 代码源名称
+        type: string
     type: object
   serializer.CodeRepositoryOutput:
     properties:
@@ -3973,6 +4243,9 @@ definitions:
       branch:
         description: 兼容字段：按分支检出，仅在 revision 为空且 revisionType 为空或 branch 时生效
         type: string
+      buildConfigID:
+        description: 本次构建使用的构建配置 ID；留空时使用应用默认构建配置
+        type: string
       imageTag:
         description: 本次构建使用的镜像 Tag
         minLength: 1
@@ -4001,6 +4274,9 @@ definitions:
     type: object
   serializer.CreateAppModelDeployInput:
     properties:
+      configOnly:
+        description: 是否仅更新配置。为 true 时，镜像仓库和 Tag 必须与当前工作负载一致
+        type: boolean
       imageTag:
         description: 部署的镜像版本
         type: string
@@ -4161,7 +4437,12 @@ definitions:
       envInstanceMap:
         additionalProperties:
           type: string
-        description: 环境名 → 实例 ID；允许为空
+        description: 环境名 → 实例 ID，优先于环境类型映射
+        type: object
+      envTypeInstanceMap:
+        additionalProperties:
+          type: string
+        description: 环境类型 → 默认实例 ID，对该类型的现有和新增环境生效
         type: object
       envVars:
         additionalProperties:
@@ -4188,6 +4469,9 @@ definitions:
     properties:
       branch:
         description: 兼容字段：按分支检出，仅在 revision 为空且 revisionType 为空或 branch 时生效
+        type: string
+      buildConfigID:
+        description: 本次构建使用的构建配置 ID；留空时使用应用默认构建配置
         type: string
       imageTag:
         description: 本次构建使用的镜像 Tag
@@ -4250,6 +4534,34 @@ definitions:
     required:
     - compDefName
     - scopeType
+    type: object
+  serializer.CreateCrossEnvDeployInput:
+    properties:
+      imageTag:
+        description: 所有目标环境共用的镜像 Tag：updateContent 为 full / image 时必填，为 config 时忽略
+        type: string
+      targets:
+        description: 目标环境，至少 1 个，环境名称不能重复；结果按此顺序返回
+        items:
+          $ref: '#/definitions/serializer.CrossEnvDeployTarget'
+        minItems: 1
+        type: array
+      updateContent:
+        allOf:
+        - $ref: '#/definitions/crossenv.UpdateMode'
+        description: 更新内容：full 镜像+配置 / config 仅配置（各环境沿用最新部署记录的镜像 Tag） / image 仅镜像（原地重启）
+        enum:
+        - full
+        - config
+        - image
+    required:
+    - targets
+    - updateContent
+    type: object
+  serializer.CreateCrossEnvDeployOutput:
+    properties:
+      data:
+        $ref: '#/definitions/serializer.CrossEnvDeployOutputObj'
     type: object
   serializer.CreateEnvApmResp:
     properties:
@@ -4405,6 +4717,21 @@ definitions:
     - imageTag
     - valuesFileID
     type: object
+  serializer.CreatePlatRuntimeImageInput:
+    properties:
+      description:
+        type: string
+      name:
+        type: string
+      type:
+        enum:
+        - builder
+        - runner
+        type: string
+    required:
+    - name
+    - type
+    type: object
   serializer.CreatePortPoolInput:
     properties:
       name:
@@ -4519,9 +4846,11 @@ definitions:
         - envType
         - env
         type: string
-      scopeValue:
-        description: 作用域值；workspace 时为空，envType 为环境类型，env 为环境名
-        type: string
+      scopeValues:
+        description: 环境名（env）或环境类型（envType）列表，至少一项。workspace 时留空
+        items:
+          type: string
+        type: array
     required:
     - bkBizID
     - clusterName
@@ -4600,7 +4929,7 @@ definitions:
         description: 语言：go、cpp
         type: string
       name:
-        description: 模板名称，同一框架、同一语言下不能重复，不能为「平台默认」
+        description: 模板名称，同一框架、同一语言下不能重复，不能与任一语言下的平台内置模板名称相同
         type: string
     required:
     - content
@@ -4687,6 +5016,109 @@ definitions:
     properties:
       data:
         $ref: '#/definitions/serializer.WorkspaceDetailOutputObj'
+    type: object
+  serializer.CreateWorkspaceRoleInput:
+    properties:
+      appScope:
+        allOf:
+        - $ref: '#/definitions/serializer.AppScopeInput'
+        description: 应用范围，为空表示全部应用
+      cloneFrom:
+        description: 克隆来源角色 Code；指定时复制其权限与范围，不复制成员，忽略下列字段
+        type: string
+      description:
+        description: 角色描述
+        maxLength: 256
+        type: string
+      envScope:
+        allOf:
+        - $ref: '#/definitions/serializer.EnvScopeInput'
+        description: 环境范围（用于环境查看/编辑/删除、部署管理查看、应用部署与观测数据查看），为空表示全部环境
+      members:
+        description: 初始成员的用户名；克隆时也生效
+        items:
+          type: string
+        type: array
+      name:
+        description: 角色名称，空间内唯一；克隆时为空则默认「原名 副本」
+        maxLength: 64
+        type: string
+      permissions:
+        description: 权限项，见 GET /workspaces/{workspaceID}/roles 返回的 permissions；为空表示空白角色
+        items:
+          type: string
+        type: array
+    required:
+    - members
+    type: object
+  serializer.CrossEnvDeployCheckEnvResult:
+    properties:
+      deployable:
+        description: 是否可以按该更新方式部署
+        type: boolean
+      envName:
+        description: 环境名称
+        type: string
+      error:
+        allOf:
+        - $ref: '#/definitions/bkerrs.GinError'
+        description: 不可部署的原因，可部署时为 null；与跨环境部署结果的 error 结构、错误码一致
+      imageTag:
+        description: updateContent 为 config 且可部署时为该环境沿用的镜像 Tag，其余为空
+        type: string
+    type: object
+  serializer.CrossEnvDeployCheckOutputObj:
+    properties:
+      results:
+        description: 各环境的检查结果，按请求中 envNames 的顺序
+        items:
+          $ref: '#/definitions/serializer.CrossEnvDeployCheckEnvResult'
+        type: array
+    type: object
+  serializer.CrossEnvDeployEnvResult:
+    properties:
+      deployID:
+        description: 下发成功时的部署记录 ID
+        type: string
+      envName:
+        description: 环境名称
+        type: string
+      error:
+        allOf:
+        - $ref: '#/definitions/bkerrs.GinError'
+        description: 失败原因，成功时为 null；与全局错误结构一致，无权限时 details[0] 带权限中心用户组信息
+      imageTag:
+        description: 实际下发的镜像 Tag；updateContent 为 config 时为该环境沿用的镜像 Tag
+        type: string
+      success:
+        description: 是否下发成功；部署终态由该环境的部署状态轮询展示
+        type: boolean
+    type: object
+  serializer.CrossEnvDeployOutputObj:
+    properties:
+      failedCount:
+        description: 失败的环境数
+        type: integer
+      results:
+        description: 各环境的结果，按请求中 targets 的顺序
+        items:
+          $ref: '#/definitions/serializer.CrossEnvDeployEnvResult'
+        type: array
+      successCount:
+        description: 下发成功的环境数
+        type: integer
+    type: object
+  serializer.CrossEnvDeployTarget:
+    properties:
+      envName:
+        description: 环境名称
+        type: string
+      replicas:
+        description: 副本数量；不传时保持当前副本数，启用自动扩缩容的环境不传；updateContent 为 image 时忽略
+        minimum: 1
+        type: integer
+    required:
+    - envName
     type: object
   serializer.CustomRuntimeImageOutputObj:
     properties:
@@ -5010,6 +5442,31 @@ definitions:
       enabled:
         type: boolean
     type: object
+  serializer.DisableWorkspaceLinkedSystemResInput:
+    properties:
+      linkedSystemResources:
+        description: 要停用的关联资源所属平台，可选值：bkci、bkmonitor
+        items:
+          type: string
+        minItems: 1
+        type: array
+        uniqueItems: true
+    required:
+    - linkedSystemResources
+    type: object
+  serializer.DisableWorkspaceLinkedSystemResOutput:
+    properties:
+      data:
+        $ref: '#/definitions/serializer.DisableWorkspaceLinkedSystemResOutputObj'
+    type: object
+  serializer.DisableWorkspaceLinkedSystemResOutputObj:
+    properties:
+      linkedSystemResources:
+        description: 关联资源停用结果
+        items:
+          $ref: '#/definitions/serializer.LinkedSystemResResultOutputObj'
+        type: array
+    type: object
   serializer.EdgeReasonOutputObj:
     properties:
       matchedLabels:
@@ -5198,6 +5655,39 @@ definitions:
         description: 项目 code
         type: string
     type: object
+  serializer.EnvDeployerOutputObj:
+    properties:
+      allApps:
+        description: 可以部署全部应用
+        type: boolean
+      apps:
+        description: AllApps 为 false 时，可以部署的应用
+        items:
+          $ref: '#/definitions/serializer.RoleResourceOutputObj'
+        type: array
+      roles:
+        description: 赋予该用户部署这个环境权限的角色
+        items:
+          $ref: '#/definitions/serializer.UserRoleOutputObj'
+        type: array
+      username:
+        description: 用户名
+        type: string
+    type: object
+  serializer.EnvDeployersOutputObj:
+    properties:
+      deployers:
+        description: 能部署该环境的人，为空表示无人可部署
+        items:
+          $ref: '#/definitions/serializer.EnvDeployerOutputObj'
+        type: array
+      envID:
+        description: 环境 ID
+        type: string
+      envName:
+        description: 环境名称
+        type: string
+    type: object
   serializer.EnvDetailOutput:
     properties:
       appDeployStatuses:
@@ -5318,6 +5808,28 @@ definitions:
       updatedAt:
         description: 更新时间
         type: string
+    type: object
+  serializer.EnvScopeInput:
+    properties:
+      envIDs:
+        description: 标准环境 ID，mode 为 envs 时必填
+        items:
+          type: string
+        type: array
+      envTypes:
+        description: 环境类型，mode 为 types 时必填，可选 development、test、staging、production
+        items:
+          type: string
+        type: array
+      mode:
+        description: 范围类型：all（全部环境）、types（按环境类型）、envs（指定标准环境）
+        enum:
+        - all
+        - types
+        - envs
+        type: string
+    required:
+    - mode
     type: object
   serializer.EnvVarConflictedInfoOutputObj:
     properties:
@@ -5669,6 +6181,9 @@ definitions:
       enableKubeInsight:
         description: 是否启用 KubeInsight（集群诊断）对接，为 false 时前端隐藏集群诊断相关入口
         type: boolean
+      enableLinkedSystemResStateChange:
+        description: 是否启用工作空间启停时联动启停关联平台资源（蓝盾、监控），为 false 时前端隐藏关联资源启停入口
+        type: boolean
       enableMultiTenantMode:
         description: 是否为多租户模式。为 true 时前端需要展示租户信息、按用户所属租户选择和展示用户
         type: boolean
@@ -5685,11 +6200,6 @@ definitions:
           是否允许空间自建北极星接入点并按集群绑定。为 false 时前端隐藏接入点管理、集群绑定、组件安装等入口，
           所有集群都使用平台托管接入点
         type: boolean
-      sourceProviders:
-        description: 已启用的代码源，按配置中的顺序
-        items:
-          $ref: '#/definitions/serializer.SourceProviderOutput'
-        type: array
     type: object
   serializer.FrontendFeaturesResponse:
     properties:
@@ -5988,6 +6498,11 @@ definitions:
     properties:
       data:
         $ref: '#/definitions/serializer.GetEnvApmOutput'
+    type: object
+  serializer.GetEnvApmTelemetryResp:
+    properties:
+      data:
+        $ref: '#/definitions/serializer.ApmTelemetryOutput'
     type: object
   serializer.GetEnvByNameOutput:
     properties:
@@ -6382,7 +6897,7 @@ definitions:
         description: Helm Chart 目录
         type: string
       type:
-        description: 代码源名称，取值见前端开关 sourceProviders
+        description: 代码源名称，取值见 code-repositories/source-providers 接口
         maxLength: 32
         type: string
       username:
@@ -6872,6 +7387,63 @@ definitions:
         description: 处理器类型：EXEC 或 HTTP
         type: string
     type: object
+  serializer.LinkedSystemResBlockOutputObj:
+    properties:
+      reason:
+        description: 原因分类，可选值：unsupported（平台不支持）、inUse（还被其他未停用的空间使用）
+        type: string
+      usedByWorkspaces:
+        description: 还在使用该资源的其他未停用空间，仅 reason 为 inUse 时非空
+        items:
+          $ref: '#/definitions/serializer.WorkspaceRefOutputObj'
+        type: array
+    type: object
+  serializer.LinkedSystemResOutputObj:
+    properties:
+      blocked:
+        allOf:
+        - $ref: '#/definitions/serializer.LinkedSystemResBlockOutputObj'
+        description: 不能启停的原因，为 null 表示可以启停
+      id:
+        description: 资源在平台的 ID：蓝盾、容器为项目 Code，监控为空间 ID
+        type: string
+      name:
+        description: 资源在平台的名称，查询平台失败时为资源 ID
+        type: string
+      origin:
+        description: 来源，可选值：created（随空间创建）、bound（绑定的已有资源）
+        type: string
+      state:
+        description: 平台侧状态，可选值：Ready（启用中）、Disabled（已停用）、Unknown（查询平台失败）
+        type: string
+      system:
+        description: 所属平台，可选值：bkci（蓝盾项目）、bkmonitor（监控空间）、bcs（容器服务项目）
+        type: string
+    type: object
+  serializer.LinkedSystemResResultOutputObj:
+    properties:
+      detail:
+        description: 平台返回的原始错误信息，仅用于排查
+        type: string
+      id:
+        description: 资源在平台的 ID
+        type: string
+      name:
+        description: 资源在平台的名称
+        type: string
+      reason:
+        description: 失败原因，可选值：notFound、permission、unavailable、unknown；成功时为空
+        type: string
+      requestID:
+        description: 平台请求 ID
+        type: string
+      success:
+        description: 是否成功
+        type: boolean
+      system:
+        description: 所属平台
+        type: string
+    type: object
   serializer.ListAlertEventsOutput:
     properties:
       count:
@@ -7121,6 +7693,14 @@ definitions:
           $ref: '#/definitions/serializer.ZoneOutput'
         type: array
     type: object
+  serializer.ListBuildConfigsOutput:
+    properties:
+      data:
+        description: 构建配置列表
+        items:
+          $ref: '#/definitions/serializer.BuildConfigDetailOutputObj'
+        type: array
+    type: object
   serializer.ListBuildNodeCandidatesOutput:
     properties:
       data:
@@ -7313,6 +7893,20 @@ definitions:
           $ref: '#/definitions/serializer.PlaceholderVarOutputObj'
         type: array
     type: object
+  serializer.ListPlatRuntimeImageUsagesResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/runtime.ImageUsage'
+        type: array
+    type: object
+  serializer.ListPlatRuntimeImagesResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/serializer.PlatRuntimeImageOutput'
+        type: array
+    type: object
   serializer.ListPoliciesOutput:
     properties:
       data:
@@ -7447,11 +8041,25 @@ definitions:
       data:
         $ref: '#/definitions/serializer.RuntimeImagesOutputObjs'
     type: object
+  serializer.ListSourceProvidersOutput:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/serializer.SourceProviderOutput'
+        type: array
+    type: object
   serializer.ListTemplatesOutput:
     properties:
       data:
         items:
           $ref: '#/definitions/serializer.TemplateOutputObj'
+        type: array
+    type: object
+  serializer.ListTkeRouteEniRulesOutput:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/serializer.TkeRouteEniRuleOutputObj'
         type: array
     type: object
   serializer.ListTopologyNodeEventsOutput:
@@ -7514,11 +8122,44 @@ definitions:
           $ref: '#/definitions/serializer.WorkspaceComponentOutputObj'
         type: array
     type: object
-  serializer.ListWorkspaceRoleMemberGroupsOutput:
+  serializer.ListWorkspaceEnvDeployersOutput:
     properties:
       data:
         items:
-          $ref: '#/definitions/serializer.RoleMemberGroupOutputObj'
+          $ref: '#/definitions/serializer.EnvDeployersOutputObj'
+        type: array
+    type: object
+  serializer.ListWorkspaceLinkedSystemResOutput:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/serializer.LinkedSystemResOutputObj'
+        type: array
+    type: object
+  serializer.ListWorkspaceRoleUsersOutput:
+    properties:
+      data:
+        items:
+          type: string
+        type: array
+    type: object
+  serializer.ListWorkspaceRolesOutput:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/serializer.RoleOutputObj'
+        type: array
+      permissions:
+        description: 全部可选的权限项，按展示顺序排列
+        items:
+          type: string
+        type: array
+    type: object
+  serializer.ListWorkspaceUsersOutput:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/serializer.WorkspaceUserOutputObj'
         type: array
     type: object
   serializer.ListWorkspacesOutput:
@@ -7557,6 +8198,33 @@ definitions:
       timestamp:
         description: 日志时间戳
         type: string
+    type: object
+  serializer.MergedAppScopeOutputObj:
+    properties:
+      all:
+        description: 是否覆盖全部应用
+        type: boolean
+      apps:
+        description: 指定的应用，All 为 true 时为空
+        items:
+          $ref: '#/definitions/serializer.RoleResourceOutputObj'
+        type: array
+    type: object
+  serializer.MergedEnvScopeOutputObj:
+    properties:
+      all:
+        description: 是否覆盖全部环境
+        type: boolean
+      envTypes:
+        description: 按环境类型覆盖的类型
+        items:
+          type: string
+        type: array
+      envs:
+        description: 指定的标准环境
+        items:
+          $ref: '#/definitions/serializer.RoleResourceOutputObj'
+        type: array
     type: object
   serializer.MetadataOutput:
     properties:
@@ -8154,6 +8822,23 @@ definitions:
         description: 流水线 ID
         type: string
     type: object
+  serializer.PipelineConfigOutputObj:
+    properties:
+      params:
+        additionalProperties:
+          type: string
+        description: 流水线额外参数
+        type: object
+      pipelineID:
+        description: 蓝盾流水线 ID
+        type: string
+    type: object
+  serializer.PipelineOutputObj:
+    properties:
+      pipelineID:
+        description: 蓝盾流水线 ID
+        type: string
+    type: object
   serializer.PlaceholderVarOutputObj:
     properties:
       description:
@@ -8192,6 +8877,30 @@ definitions:
     properties:
       data:
         $ref: '#/definitions/serializer.PlatCfgSwitchOutput'
+    type: object
+  serializer.PlatRuntimeImageOutput:
+    properties:
+      createdAt:
+        type: string
+      description:
+        type: string
+      id:
+        type: string
+      name:
+        type: string
+      snapshotStatus:
+        $ref: '#/definitions/serializer.SnapshotStatusInfoOutputObj'
+      tagCount:
+        type: integer
+      type:
+        type: string
+      updatedAt:
+        type: string
+    type: object
+  serializer.PlatRuntimeImageResponse:
+    properties:
+      data:
+        $ref: '#/definitions/serializer.PlatRuntimeImageOutput'
     type: object
   serializer.PolarisClusterBindInput:
     properties:
@@ -8258,6 +8967,9 @@ definitions:
         type: array
       inUse:
         description: 集群上是否有环境被北极星配置使用；为 true 时不能解绑或换绑
+        type: boolean
+      isShared:
+        description: 是否为共享集群；共享集群可以绑定接入点，但集群上的组件由平台维护，空间不能安装
         type: boolean
     type: object
   serializer.PolarisConfigOutputObj:
@@ -9222,9 +9934,11 @@ definitions:
       scopeType:
         description: 作用域类型
         type: string
-      scopeValue:
-        description: 作用域值
-        type: string
+      scopeValues:
+        description: 作用域内的全部环境名或环境类型，workspace 时为空数组
+        items:
+          type: string
+        type: array
       serviceName:
         description: 服务名
         type: string
@@ -9423,7 +10137,7 @@ definitions:
         maxLength: 64
         type: string
       type:
-        description: 代码源名称，取值见前端开关 sourceProviders
+        description: 代码源名称，取值见 code-repositories/source-providers 接口
         maxLength: 32
         type: string
       username:
@@ -9515,7 +10229,7 @@ definitions:
         maxLength: 64
         type: string
       type:
-        description: 代码源名称，取值见前端开关 sourceProviders
+        description: 代码源名称，取值见 code-repositories/source-providers 接口
         maxLength: 32
         type: string
       username:
@@ -9560,6 +10274,41 @@ definitions:
       type:
         description: 代码仓库类型
         type: string
+    type: object
+  serializer.RepositoryBuildOptionsInput:
+    properties:
+      defaultBranch:
+        description: 默认构建分支
+        maxLength: 255
+        minLength: 1
+        type: string
+      dockerBuildArgs:
+        additionalProperties:
+          type: string
+        description: DockerBuildArgs Docker 构建参数
+        type: object
+      dockerfile:
+        description: Dockerfile 路径，空表示默认路径。仅 imageBuildMode=repositoryDockerfile 时有效
+        maxLength: 64
+        type: string
+      imageBuildMode:
+        description: ImageBuildMode 镜像构建方式：repositoryDockerfile 表示使用仓库 Dockerfile，platform
+          表示平台通用构建
+        enum:
+        - platform
+        - repositoryDockerfile
+        type: string
+      platformBuildConfig:
+        allOf:
+        - $ref: '#/definitions/github_com_TencentBlueKing_blueking-service-governance_bkms-server_pkg_build_build_serializer.PlatformBuildConfigInput'
+        description: PlatformBuildConfig 平台通用构建配置，仅 imageBuildMode=platform 时有效；Dockerfile
+          是流水线内部中间产物
+      sourceDir:
+        description: 构建目录，空表示仓库根目录；非空时必须是仓库内相对路径，不能以 / 开头，也不能包含 .. 路径段
+        maxLength: 64
+        type: string
+    required:
+    - defaultBranch
     type: object
   serializer.ResolveAppOutput:
     properties:
@@ -9767,6 +10516,17 @@ definitions:
         description: Reason 跳过原因
         type: string
     type: object
+  serializer.RoleAppScopeOutputObj:
+    properties:
+      apps:
+        description: 指定的应用，已删除的应用不再返回
+        items:
+          $ref: '#/definitions/serializer.RoleResourceOutputObj'
+        type: array
+      mode:
+        description: 范围类型：all、apps
+        type: string
+    type: object
   serializer.RoleBindingOutput:
     properties:
       createdAt:
@@ -9789,25 +10549,20 @@ definitions:
         description: 平台管理员用户名
         type: string
     type: object
-  serializer.RoleMemberGroupOutputObj:
+  serializer.RoleEnvScopeOutputObj:
     properties:
-      members:
-        description: 用户组成员
+      envTypes:
+        description: 环境类型
         items:
           type: string
         type: array
-      roleCode:
-        description: 角色 Code
-        type: string
-      roleID:
-        description: 角色 ID
-        type: string
-      roleName:
-        description: 角色名称
-        type: string
-      userGroupID:
-        description: 用户组 ID
-        example: "0"
+      envs:
+        description: 指定的标准环境，已删除的环境不再返回
+        items:
+          $ref: '#/definitions/serializer.RoleResourceOutputObj'
+        type: array
+      mode:
+        description: 范围类型：all、types、envs
         type: string
     type: object
   serializer.RoleOutput:
@@ -9819,6 +10574,57 @@ definitions:
         allOf:
         - $ref: '#/definitions/admin.RoleCode'
         description: 角色编码
+    type: object
+  serializer.RoleOutputObj:
+    properties:
+      appScope:
+        allOf:
+        - $ref: '#/definitions/serializer.RoleAppScopeOutputObj'
+        description: 应用范围
+      builtin:
+        description: 是否为内置角色；内置角色只能管理成员和克隆
+        type: boolean
+      description:
+        description: 角色描述
+        type: string
+      envScope:
+        allOf:
+        - $ref: '#/definitions/serializer.RoleEnvScopeOutputObj'
+        description: 环境范围
+      id:
+        description: 角色 ID
+        type: string
+      memberCount:
+        description: 成员数量
+        type: integer
+      members:
+        description: 成员的用户名
+        items:
+          type: string
+        type: array
+      name:
+        description: 角色名称
+        type: string
+      permissions:
+        description: 权限项
+        items:
+          type: string
+        type: array
+      roleCode:
+        description: 角色 Code，内置角色为 admin / developer / sre / operator，自定义角色为 custom-<xxxxxx>
+        type: string
+    type: object
+  serializer.RoleResourceOutputObj:
+    properties:
+      id:
+        description: 资源 ID
+        type: string
+      name:
+        description: 展示名称
+        type: string
+      type:
+        description: 环境类型，仅环境有值
+        type: string
     type: object
   serializer.RoleStatusOutput:
     properties:
@@ -9889,6 +10695,23 @@ definitions:
         items:
           $ref: '#/definitions/serializer.RuntimeImageOutputObj'
         type: array
+    type: object
+  serializer.SaveBuildConfigInput:
+    properties:
+      codeRepo:
+        allOf:
+        - $ref: '#/definitions/serializer.RepositoryBuildOptionsInput'
+        description: 构建选项
+      name:
+        description: 配置名称（未删除间唯一，最长 32）
+        maxLength: 32
+        type: string
+      tagConfig:
+        allOf:
+        - $ref: '#/definitions/serializer.TagConfigInput'
+        description: 镜像 Tag 配置
+    required:
+    - name
     type: object
   serializer.SaveUserGroupBody:
     properties:
@@ -10113,6 +10936,14 @@ definitions:
     type: object
   serializer.SetWorkspaceStateInput:
     properties:
+      linkedSystemResources:
+        description: |-
+          停用空间时一并停用的关联资源所属平台，可选值：bkci、bkmonitor。
+          启用空间时忽略该字段，已停用的关联资源会全部一并启用
+        items:
+          type: string
+        type: array
+        uniqueItems: true
       state:
         description: 工作空间状态
         enum:
@@ -10121,6 +10952,22 @@ definitions:
         type: string
     required:
     - state
+    type: object
+  serializer.SetWorkspaceStateOutput:
+    properties:
+      data:
+        $ref: '#/definitions/serializer.SetWorkspaceStateOutputObj'
+    type: object
+  serializer.SetWorkspaceStateOutputObj:
+    properties:
+      linkedSystemResources:
+        description: 本次一并启停的关联资源结果。启用时任一资源启用失败会返回错误，不会返回该结果
+        items:
+          $ref: '#/definitions/serializer.LinkedSystemResResultOutputObj'
+        type: array
+      state:
+        description: 操作后的工作空间状态
+        type: string
     type: object
   serializer.SkippedAppInstanceObj:
     properties:
@@ -10382,6 +11229,51 @@ definitions:
         items:
           type: number
         type: array
+    type: object
+  serializer.TkeRouteEniRuleInput:
+    properties:
+      envTypes:
+        items:
+          type: string
+        minItems: 1
+        type: array
+      spec:
+        $ref: '#/definitions/serializer.TkeRouteEniSpecInput'
+    required:
+    - envTypes
+    - spec
+    type: object
+  serializer.TkeRouteEniRuleOutput:
+    properties:
+      data:
+        $ref: '#/definitions/serializer.TkeRouteEniRuleOutputObj'
+    type: object
+  serializer.TkeRouteEniRuleOutputObj:
+    properties:
+      createdAt:
+        type: string
+      envTypes:
+        items:
+          type: string
+        type: array
+      id:
+        type: string
+      spec:
+        $ref: '#/definitions/serializer.TkeRouteEniSpecOutput'
+      updatedAt:
+        type: string
+    type: object
+  serializer.TkeRouteEniSpecInput:
+    properties:
+      enabled:
+        type: boolean
+    required:
+    - enabled
+    type: object
+  serializer.TkeRouteEniSpecOutput:
+    properties:
+      enabled:
+        type: boolean
     type: object
   serializer.ToggleGPAConfigInput:
     properties:
@@ -10674,7 +11566,6 @@ definitions:
         enum:
         - go
         - cpp
-        - python
         type: string
     required:
     - language
@@ -10928,7 +11819,12 @@ definitions:
       envInstanceMap:
         additionalProperties:
           type: string
-        description: 环境名 → 实例 ID；省略或空表示清空映射
+        description: 环境名 → 实例 ID，优先于环境类型映射。省略或空表示清空
+        type: object
+      envTypeInstanceMap:
+        additionalProperties:
+          type: string
+        description: 环境类型 → 默认实例 ID，对该类型的现有和新增环境生效。省略或空表示清空
         type: object
       envVars:
         additionalProperties:
@@ -10970,6 +11866,53 @@ definitions:
         allOf:
         - $ref: '#/definitions/github_com_TencentBlueKing_blueking-service-governance_bkms-server_pkg_build_build_serializer.BuildConfigOutputObj'
         description: 构建配置详情
+    type: object
+  serializer.UpdateBuildSourceInput:
+    properties:
+      codeRepo:
+        allOf:
+        - $ref: '#/definitions/serializer.CodeRepoInput'
+        description: 代码库
+    required:
+    - codeRepo
+    type: object
+  serializer.UpdateEnvApmTelemetryInput:
+    properties:
+      enabled:
+        description: Enabled 目标状态：true 开启，false 停用
+        type: boolean
+      type:
+        description: Type 数据类型：metric | log | trace | profiling
+        enum:
+        - metric
+        - log
+        - trace
+        - profiling
+        type: string
+    required:
+    - enabled
+    - type
+    type: object
+  serializer.UpdateEnvApmTelemetryOutput:
+    properties:
+      changed:
+        description: Changed 是否实际调用了监控接口变更状态；已处于目标状态时为 false
+        type: boolean
+      enabled:
+        description: Enabled 目标状态
+        type: boolean
+      telemetry:
+        allOf:
+        - $ref: '#/definitions/serializer.ApmTelemetryOutput'
+        description: Telemetry 变更后（或当前）的数据上报开关状态
+      type:
+        description: Type 变更的数据类型
+        type: string
+    type: object
+  serializer.UpdateEnvApmTelemetryResp:
+    properties:
+      data:
+        $ref: '#/definitions/serializer.UpdateEnvApmTelemetryOutput'
     type: object
   serializer.UpdateEnvBasicInfoInput:
     properties:
@@ -11065,6 +12008,11 @@ definitions:
     required:
     - enabled
     type: object
+  serializer.UpdatePlatRuntimeImageInput:
+    properties:
+      description:
+        type: string
+    type: object
   serializer.UpdatePortPoolInput:
     properties:
       poolItems:
@@ -11114,7 +12062,7 @@ definitions:
         description: 是否设为创建应用时默认使用的模板；不传不修改，取消默认后回落到平台默认模板，TAF 没有平台默认模板
         type: boolean
       name:
-        description: 模板名称，同一框架、同一语言下不能重复，不能为「平台默认」
+        description: 模板名称，同一框架、同一语言下不能重复，不能与任一语言下的平台内置模板名称相同
         type: string
     required:
     - content
@@ -11134,6 +12082,34 @@ definitions:
         type: string
     required:
     - displayName
+    type: object
+  serializer.UpdateWorkspaceRoleInput:
+    properties:
+      appScope:
+        allOf:
+        - $ref: '#/definitions/serializer.AppScopeInput'
+        description: 应用范围
+      description:
+        description: 角色描述
+        maxLength: 256
+        type: string
+      envScope:
+        allOf:
+        - $ref: '#/definitions/serializer.EnvScopeInput'
+        description: 环境范围（用于环境查看/编辑/删除、部署管理查看、应用部署与观测数据查看）
+      name:
+        description: 角色名称，空间内唯一
+        maxLength: 64
+        type: string
+      permissions:
+        description: 权限项
+        items:
+          type: string
+        type: array
+    required:
+    - appScope
+    - envScope
+    - name
     type: object
   serializer.UpsertClusterAddonInput:
     properties:
@@ -11179,6 +12155,21 @@ definitions:
     required:
     - maxReplicas
     - minReplicas
+    type: object
+  serializer.UserRoleOutputObj:
+    properties:
+      builtin:
+        description: 是否为内置角色
+        type: boolean
+      id:
+        description: 角色 ID
+        type: string
+      name:
+        description: 角色名称
+        type: string
+      roleCode:
+        description: 角色 Code
+        type: string
     type: object
   serializer.UserStatisticsOutputObj:
     properties:
@@ -11315,6 +12306,18 @@ definitions:
     required:
     - clusterIDs
     type: object
+  serializer.WorkspaceClusterEnvOutput:
+    properties:
+      displayName:
+        description: 环境展示名称
+        type: string
+      id:
+        description: 环境 ID
+        type: string
+      name:
+        description: 环境名称
+        type: string
+    type: object
   serializer.WorkspaceClusterListResponse:
     properties:
       data:
@@ -11340,9 +12343,11 @@ definitions:
       creator:
         description: 接入人
         type: string
-      envCount:
-        description: 使用该集群的环境数量（含特性环境）
-        type: integer
+      envs:
+        description: 使用该集群的环境（含特性环境），按创建时间排序；没有环境时为空数组
+        items:
+          $ref: '#/definitions/serializer.WorkspaceClusterEnvOutput'
+        type: array
       isFederation:
         description: 是否为联邦 Host 集群，按配置 bcs.federationClusterIDs 判断
         type: boolean
@@ -11432,6 +12437,9 @@ definitions:
       creator:
         description: 创建人
         type: string
+      currentUserIsSpaceAdmin:
+        description: 当前用户是否为空间管理员，只有空间管理员能管理角色和成员
+        type: boolean
       description:
         description: 描述信息
         type: string
@@ -11519,6 +12527,20 @@ definitions:
         description: 更新人
         type: string
     type: object
+  serializer.WorkspaceRefOutputObj:
+    properties:
+      displayName:
+        description: 空间名称
+        type: string
+      id:
+        description: 空间 ID
+        type: string
+    type: object
+  serializer.WorkspaceRoleOutput:
+    properties:
+      data:
+        $ref: '#/definitions/serializer.RoleOutputObj'
+    type: object
   serializer.WorkspaceStatsOutput:
     properties:
       disabledCount:
@@ -11542,6 +12564,28 @@ definitions:
     properties:
       data:
         $ref: '#/definitions/serializer.WorkspaceStatsOutput'
+    type: object
+  serializer.WorkspaceUserOutputObj:
+    properties:
+      appScope:
+        allOf:
+        - $ref: '#/definitions/serializer.MergedAppScopeOutputObj'
+        description: 各角色应用范围的合并结果，仅用于展示；实际权限按单个角色判断，不会跨角色拼接
+      canDeploy:
+        description: 是否有角色带部署到环境的权限
+        type: boolean
+      envScope:
+        allOf:
+        - $ref: '#/definitions/serializer.MergedEnvScopeOutputObj'
+        description: 各角色环境范围的合并结果，仅用于展示
+      roles:
+        description: 用户在空间内的全部角色
+        items:
+          $ref: '#/definitions/serializer.UserRoleOutputObj'
+        type: array
+      username:
+        description: 用户名
+        type: string
     type: object
   serializer.WorkspaceWithAppsOutputObj:
     properties:
@@ -13446,6 +14490,64 @@ paths:
       tags:
       - bscpcfg
   /apps/{appID}/build-configs:
+    get:
+      operationId: ListBuildConfigs
+      parameters:
+      - description: 应用 ID
+        in: path
+        name: appID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.ListBuildConfigsOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 获取应用构建配置列表
+      tags:
+      - builds
+    post:
+      consumes:
+      - application/json
+      operationId: CreateBuildConfig
+      parameters:
+      - description: 应用 ID
+        in: path
+        name: appID
+        required: true
+        type: string
+      - description: 新增构建配置请求
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/serializer.SaveBuildConfigInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.BuildConfigOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 新增应用构建配置
+      tags:
+      - builds
     put:
       consumes:
       - application/json
@@ -13485,6 +14587,230 @@ paths:
       - BkUserInfo: []
       - BkUserCredential: []
       summary: 更新应用构建配置
+      tags:
+      - builds
+  /apps/{appID}/build-configs/{configID}:
+    delete:
+      operationId: DeleteBuildConfig
+      parameters:
+      - description: 应用 ID
+        in: path
+        name: appID
+        required: true
+        type: string
+      - description: 构建配置 ID
+        in: path
+        name: configID
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 删除应用构建配置
+      tags:
+      - builds
+    get:
+      operationId: GetBuildConfig
+      parameters:
+      - description: 应用 ID
+        in: path
+        name: appID
+        required: true
+        type: string
+      - description: 构建配置 ID
+        in: path
+        name: configID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.BuildConfigOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 获取应用构建配置详情
+      tags:
+      - builds
+    put:
+      consumes:
+      - application/json
+      operationId: UpdateBuildConfigContent
+      parameters:
+      - description: 应用 ID
+        in: path
+        name: appID
+        required: true
+        type: string
+      - description: 构建配置 ID
+        in: path
+        name: configID
+        required: true
+        type: string
+      - description: 更新构建配置请求
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/serializer.SaveBuildConfigInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.BuildConfigOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 更新应用构建配置内容
+      tags:
+      - builds
+  /apps/{appID}/build-configs/{configID}/clone:
+    post:
+      consumes:
+      - application/json
+      operationId: CloneBuildConfig
+      parameters:
+      - description: 应用 ID
+        in: path
+        name: appID
+        required: true
+        type: string
+      - description: 被克隆的构建配置 ID
+        in: path
+        name: configID
+        required: true
+        type: string
+      - description: 克隆构建配置请求
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/serializer.CloneBuildConfigInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.BuildConfigOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 克隆应用构建配置
+      tags:
+      - builds
+  /apps/{appID}/build-configs/{configID}/set-default:
+    post:
+      operationId: SetDefaultBuildConfig
+      parameters:
+      - description: 应用 ID
+        in: path
+        name: appID
+        required: true
+        type: string
+      - description: 构建配置 ID
+        in: path
+        name: configID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.BuildConfigOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 设置应用默认构建配置
+      tags:
+      - builds
+  /apps/{appID}/build-source:
+    get:
+      operationId: GetBuildSource
+      parameters:
+      - description: 应用 ID
+        in: path
+        name: appID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.BuildSourceOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 获取应用构建来源
+      tags:
+      - builds
+    put:
+      consumes:
+      - application/json
+      operationId: UpdateBuildSource
+      parameters:
+      - description: 应用 ID
+        in: path
+        name: appID
+        required: true
+        type: string
+      - description: 修改构建来源请求
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/serializer.UpdateBuildSourceInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.BuildSourceOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 修改应用构建来源
       tags:
       - builds
   /apps/{appID}/build-trigger-policies:
@@ -13819,6 +15145,10 @@ paths:
       - description: 搜索关键字
         in: query
         name: keyword
+        type: string
+      - description: 按构建配置 ID 筛选
+        in: query
+        name: buildConfigID
         type: string
       - description: 分页参数：页码，从 1 开始
         in: query
@@ -14370,6 +15700,83 @@ paths:
       summary: 更新应用组件
       tags:
       - app-components
+  /apps/{appID}/cross-env-deploy-checks:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        逐环境执行与跨环境部署下发前相同的校验，返回各环境能否按指定更新方式部署及原因；只读，不创建部署记录。
+        参数不合法、应用不存在、无应用查看权限、非 AppModel 应用时整个请求失败；
+        单个环境不可部署只记入该环境结果的 error，错误码与跨环境部署一致，HTTP 状态码仍为 200。
+        生产环境镜像晋级、集群组件、资源下发等只在下发时校验，预检查通过不代表一定下发成功。
+      operationId: CheckCrossEnvDeploy
+      parameters:
+      - description: 应用 ID
+        in: path
+        name: appID
+        required: true
+        type: string
+      - description: 跨环境部署预检查请求
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/serializer.CheckCrossEnvDeployInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.CheckCrossEnvDeployOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 跨环境部署预检查
+      tags:
+      - deploy
+  /apps/{appID}/cross-env-deploys:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        一次对 AppModel 应用的多个环境下发部署，按请求顺序逐环境返回结果。
+        参数不合法、应用不存在、无应用查看权限、非 AppModel 应用时整个请求失败；
+        单个环境校验或下发失败只记入该环境结果的 error，HTTP 状态码仍为 200。
+      operationId: CreateCrossEnvDeploy
+      parameters:
+      - description: 应用 ID
+        in: path
+        name: appID
+        required: true
+        type: string
+      - description: 跨环境部署请求
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/serializer.CreateCrossEnvDeployInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.CreateCrossEnvDeployOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 跨环境部署
+      tags:
+      - deploy
   /apps/{appID}/deploy-overview:
     get:
       operationId: GetAppDeployOverview
@@ -15251,6 +16658,13 @@ paths:
         in: path
         name: appID
         required: true
+        type: string
+      - description: 按权限过滤：部署管理可查看或可部署
+        enum:
+        - view
+        - deploy
+        in: query
+        name: perm
         type: string
       produces:
       - application/json
@@ -17157,14 +18571,6 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/bkerrs.GinErrorOutput'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/bkerrs.GinErrorOutput'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/bkerrs.GinErrorOutput'
       security:
       - BkUserInfo: []
       - BkUserCredential: []
@@ -17273,6 +18679,13 @@ paths:
         in: query
         name: trafficLaneName
         type: string
+      - collectionFormat: csv
+        description: 实例 ID 列表
+        in: query
+        items:
+          type: string
+        name: instanceID
+        type: array
       - description: 事件级别（可选过滤参数，可选值：Normal, Warning）
         in: query
         name: level
@@ -18354,6 +19767,8 @@ paths:
     post:
       consumes:
       - application/json
+      deprecated: true
+      description: 已废弃，请改用 POST /apps/{appID}/envs/{envName}/build-deploys
       operationId: CreateTafBuildDeploy
       parameters:
       - description: 应用 ID
@@ -18383,14 +19798,6 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/bkerrs.GinErrorOutput'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/bkerrs.GinErrorOutput'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/bkerrs.GinErrorOutput'
       security:
       - BkUserInfo: []
       - BkUserCredential: []
@@ -18399,6 +19806,8 @@ paths:
       - build-autodeploy
   /apps/{appID}/envs/{envName}/taf-deploys:
     delete:
+      deprecated: true
+      description: 已废弃，请改用 DELETE /apps/{appID}/envs/{envName}/bkmsapp-deploys
       operationId: DeleteTafDeploy
       parameters:
       - description: 应用 ID
@@ -18433,6 +19842,8 @@ paths:
       tags:
       - deploy
     get:
+      deprecated: true
+      description: 已废弃，请改用 GET /apps/{appID}/envs/{envName}/bkmsapp-deploys
       operationId: ListTafDeployRecords
       parameters:
       - description: 应用 ID
@@ -18483,6 +19894,8 @@ paths:
     post:
       consumes:
       - application/json
+      deprecated: true
+      description: 已废弃，请改用 POST /apps/{appID}/envs/{envName}/bkmsapp-deploys
       operationId: CreateTafDeploy
       parameters:
       - description: 应用 ID
@@ -18520,6 +19933,8 @@ paths:
       - deploy
   /apps/{appID}/envs/{envName}/taf-deploys/{deployID}/resource-snapshots:
     get:
+      deprecated: true
+      description: 已废弃，请改用 GET /apps/{appID}/envs/{envName}/bkmsapp-deploys/{deployID}/resource-snapshots
       operationId: ListTafResourceSnapshots
       parameters:
       - description: 应用 ID
@@ -18566,6 +19981,8 @@ paths:
       - deploy
   /apps/{appID}/envs/{envName}/taf-deploys/{deployID}/resource-snapshots/{snapshotID}:
     get:
+      deprecated: true
+      description: 已废弃，请改用 bkmsapp-deploys 对应路径的资源快照详情接口
       operationId: GetTafResourceSnapshot
       parameters:
       - description: 应用 ID
@@ -18607,6 +20024,8 @@ paths:
       - deploy
   /apps/{appID}/envs/{envName}/taf-deploys/latest-status:
     get:
+      deprecated: true
+      description: 已废弃，请改用 GET /apps/{appID}/envs/{envName}/bkmsapp-deploys/latest-status
       operationId: GetLatestTafDeployStatus
       parameters:
       - description: 应用 ID
@@ -18642,6 +20061,8 @@ paths:
       - deploy
   /apps/{appID}/envs/{envName}/taf-deploys/precheck:
     get:
+      deprecated: true
+      description: 已废弃，请改用 GET /apps/{appID}/envs/{envName}/bkmsapp-deploys/precheck
       operationId: PreCheckTafDeploy
       parameters:
       - description: 应用 ID
@@ -18665,10 +20086,6 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/bkerrs.GinErrorOutput'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/bkerrs.GinErrorOutput'
       security:
       - BkUserInfo: []
       - BkUserCredential: []
@@ -18679,6 +20096,8 @@ paths:
     post:
       consumes:
       - application/json
+      deprecated: true
+      description: 已废弃，请改用 POST /apps/{appID}/envs/{envName}/build-deploys
       operationId: CreateTrpcBuildDeploy
       parameters:
       - description: 应用 ID
@@ -18708,14 +20127,6 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/bkerrs.GinErrorOutput'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/bkerrs.GinErrorOutput'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/bkerrs.GinErrorOutput'
       security:
       - BkUserInfo: []
       - BkUserCredential: []
@@ -18724,6 +20135,8 @@ paths:
       - build-autodeploy
   /apps/{appID}/envs/{envName}/trpc-deploys:
     delete:
+      deprecated: true
+      description: 已废弃，请改用 DELETE /apps/{appID}/envs/{envName}/bkmsapp-deploys
       operationId: DeleteTrpcDeploy
       parameters:
       - description: 应用 ID
@@ -18758,6 +20171,8 @@ paths:
       tags:
       - deploy
     get:
+      deprecated: true
+      description: 已废弃，请改用 GET /apps/{appID}/envs/{envName}/bkmsapp-deploys
       operationId: ListTrpcDeployRecords
       parameters:
       - description: 应用 ID
@@ -18808,6 +20223,8 @@ paths:
     post:
       consumes:
       - application/json
+      deprecated: true
+      description: 已废弃，请改用 POST /apps/{appID}/envs/{envName}/bkmsapp-deploys
       operationId: CreateTrpcDeploy
       parameters:
       - description: 应用 ID
@@ -18845,6 +20262,8 @@ paths:
       - deploy
   /apps/{appID}/envs/{envName}/trpc-deploys/{deployID}/resource-snapshots:
     get:
+      deprecated: true
+      description: 已废弃，请改用 GET /apps/{appID}/envs/{envName}/bkmsapp-deploys/{deployID}/resource-snapshots
       operationId: ListTrpcResourceSnapshots
       parameters:
       - description: 应用 ID
@@ -18891,6 +20310,8 @@ paths:
       - deploy
   /apps/{appID}/envs/{envName}/trpc-deploys/{deployID}/resource-snapshots/{snapshotID}:
     get:
+      deprecated: true
+      description: 已废弃，请改用 bkmsapp-deploys 对应路径的资源快照详情接口
       operationId: GetTrpcResourceSnapshot
       parameters:
       - description: 应用 ID
@@ -18932,6 +20353,8 @@ paths:
       - deploy
   /apps/{appID}/envs/{envName}/trpc-deploys/latest-status:
     get:
+      deprecated: true
+      description: 已废弃，请改用 GET /apps/{appID}/envs/{envName}/bkmsapp-deploys/latest-status
       operationId: GetLatestTrpcDeployStatus
       parameters:
       - description: 应用 ID
@@ -18967,6 +20390,8 @@ paths:
       - deploy
   /apps/{appID}/envs/{envName}/trpc-deploys/precheck:
     get:
+      deprecated: true
+      description: 已废弃，请改用 GET /apps/{appID}/envs/{envName}/bkmsapp-deploys/precheck
       operationId: PreCheckTrpcDeploy
       parameters:
       - description: 应用 ID
@@ -18990,10 +20415,6 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/bkerrs.GinErrorOutput'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/bkerrs.GinErrorOutput'
       security:
       - BkUserInfo: []
       - BkUserCredential: []
@@ -19002,7 +20423,7 @@ paths:
       - deploy
   /apps/{appID}/feat-envs:
     get:
-      description: 返回管理页展示所需的特性环境、来源环境、部署位置及创建信息。
+      description: 返回管理页展示所需的特性环境、来源环境、部署位置及创建信息；只返回当前用户可在部署管理中查看的特性环境。
       operationId: ListFeatureEnvs
       parameters:
       - description: 应用 ID
@@ -19543,6 +20964,10 @@ paths:
         name: appID
         required: true
         type: string
+      - description: 构建配置 ID（留空使用应用默认配置）
+        in: query
+        name: buildConfigID
+        type: string
       - description: 代码来源类型 branch / tag / commit（仅 custom 类型使用）
         in: query
         name: revisionType
@@ -19788,6 +21213,8 @@ paths:
     put:
       consumes:
       - application/json
+      deprecated: true
+      description: 已废弃，请改用 PUT /apps/{appID}/startup-config 和框架配置文件定义接口
       operationId: UpdateAppTafSpec
       parameters:
       - description: 应用 ID
@@ -19826,6 +21253,8 @@ paths:
     put:
       consumes:
       - application/json
+      deprecated: true
+      description: 已废弃，请改用 PUT /apps/{appID}/startup-config 和框架配置文件定义接口
       operationId: UpdateAppTrpcSpec
       parameters:
       - description: 应用 ID
@@ -20344,6 +21773,27 @@ paths:
       summary: 获取 BSCP 配置项内容
       tags:
       - bkintegrations-bscp
+  /code-repositories/source-providers:
+    get:
+      description: 返回平台已启用的代码源，按配置中的顺序
+      operationId: ListSourceProviders
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.ListSourceProvidersOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 列出已启用的代码源
+      tags:
+      - code-repositories
   /component-defs:
     get:
       operationId: ListComponentDefs
@@ -20928,6 +22378,65 @@ paths:
       summary: 查询指定环境的背景环境变量列表
       tags:
       - envvars
+  /envs/{envID}/bkmonitor/apm/telemetry:
+    get:
+      operationId: GetEnvApmTelemetry
+      parameters:
+      - description: 环境 ID
+        in: path
+        name: envID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.GetEnvApmTelemetryResp'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 查询环境绑定 APM 的数据上报开关状态
+      tags:
+      - bkintegrations-bkmonitor
+    put:
+      consumes:
+      - application/json
+      operationId: UpdateEnvApmTelemetry
+      parameters:
+      - description: 环境 ID
+        in: path
+        name: envID
+        required: true
+        type: string
+      - description: 变更参数
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/serializer.UpdateEnvApmTelemetryInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.UpdateEnvApmTelemetryResp'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 变更环境绑定 APM 的数据上报开关状态
+      tags:
+      - bkintegrations-bkmonitor
   /envs/{envID}/bkmonitor/apms:
     get:
       operationId: GetEnvApm
@@ -21295,6 +22804,33 @@ paths:
       summary: 获取前端功能开关
       tags:
       - frontend-features
+  /i18n/setlang/:
+    post:
+      consumes:
+      - application/x-www-form-urlencoded
+      description: 通过 blueking_language cookie 持久化站点语言偏好；当前支持 zh-cn、en，也接受 zh-CN、en-US
+        等别名
+      operationId: SetLanguage
+      parameters:
+      - description: Language
+        in: formData
+        name: language
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/account.SetLanguageOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/account.LegacyErrorOutput'
+      summary: Set current site language
+      tags:
+      - account
   /kube-insight/reports:
     get:
       operationId: GetLatestEnvReport
@@ -21484,6 +23020,202 @@ paths:
       - BkUserInfo: []
       - BkUserCredential: []
       summary: 查询可分配的平台管理员角色列表
+      tags:
+      - platmgt
+  /plat-mgt/runtime-images:
+    get:
+      operationId: ListPlatRuntimeImages
+      parameters:
+      - description: 镜像类型：builder / runner
+        in: query
+        name: type
+        required: true
+        type: string
+      - description: 搜索关键字
+        in: query
+        name: keyword
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.ListPlatRuntimeImagesResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 查询平台基础镜像列表
+      tags:
+      - platmgt
+    post:
+      consumes:
+      - application/json
+      operationId: CreatePlatRuntimeImage
+      parameters:
+      - description: 基础镜像参数
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/serializer.CreatePlatRuntimeImageInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.PlatRuntimeImageResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 添加平台基础镜像
+      tags:
+      - platmgt
+  /plat-mgt/runtime-images/{imageID}:
+    delete:
+      operationId: DeletePlatRuntimeImage
+      parameters:
+      - description: 基础镜像 ID
+        in: path
+        name: imageID
+        required: true
+        type: string
+      - description: 确认删除的完整镜像仓库地址，不含 Tag
+        in: query
+        name: name
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 删除未被引用的平台基础镜像
+      tags:
+      - platmgt
+    put:
+      consumes:
+      - application/json
+      operationId: UpdatePlatRuntimeImage
+      parameters:
+      - description: 基础镜像 ID
+        in: path
+        name: imageID
+        required: true
+        type: string
+      - description: 描述信息
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/serializer.UpdatePlatRuntimeImageInput'
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 编辑平台基础镜像描述
+      tags:
+      - platmgt
+  /plat-mgt/runtime-images/{imageID}/sync:
+    post:
+      operationId: SyncPlatRuntimeImage
+      parameters:
+      - description: 基础镜像 ID
+        in: path
+        name: imageID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.RefreshAppImagesOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 同步平台基础镜像 Tag 快照
+      tags:
+      - platmgt
+  /plat-mgt/runtime-images/{imageID}/tags:
+    get:
+      operationId: ListPlatRuntimeImageTags
+      parameters:
+      - description: 基础镜像 ID
+        in: path
+        name: imageID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.ListRuntimeImageTagsOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 按自然降序查询平台基础镜像全量 Tag 列表
+      tags:
+      - platmgt
+  /plat-mgt/runtime-images/{imageID}/usages:
+    get:
+      operationId: ListPlatRuntimeImageUsages
+      parameters:
+      - description: 基础镜像 ID
+        in: path
+        name: imageID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.ListPlatRuntimeImageUsagesResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 查询平台基础镜像的应用引用
       tags:
       - platmgt
   /plat-mgt/workspaces:
@@ -22069,6 +23801,8 @@ paths:
       - account
   /user_token/validate:
     get:
+      description: '优先从 Authorization: Bearer 请求头读取 token；access_token 查询参数仅为兼容旧版
+        CLI 保留'
       operationId: ValidateToken
       produces:
       - application/json
@@ -22523,6 +24257,134 @@ paths:
       summary: 编辑工作空间资源规格默认配置规则
       tags:
       - app-spec
+  /workspaces/{workspaceID}/app-spec/tke-route-eni:
+    get:
+      operationId: ListWorkspaceAppSpecTkeRouteEniRules
+      parameters:
+      - description: 工作空间 ID
+        in: path
+        name: workspaceID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.ListTkeRouteEniRulesOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 查询工作空间网络接入默认配置规则
+      tags:
+      - app-spec
+    post:
+      consumes:
+      - application/json
+      operationId: CreateWorkspaceAppSpecTkeRouteEniRule
+      parameters:
+      - description: 工作空间 ID
+        in: path
+        name: workspaceID
+        required: true
+        type: string
+      - description: 网络接入默认配置规则
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/serializer.TkeRouteEniRuleInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.TkeRouteEniRuleOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 新增工作空间网络接入默认配置规则
+      tags:
+      - app-spec
+  /workspaces/{workspaceID}/app-spec/tke-route-eni/{ruleID}:
+    delete:
+      operationId: DeleteWorkspaceAppSpecTkeRouteEniRule
+      parameters:
+      - description: 工作空间 ID
+        in: path
+        name: workspaceID
+        required: true
+        type: string
+      - description: 规则 ID
+        in: path
+        name: ruleID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_TencentBlueKing_blueking-service-governance_bkms-server_pkg_workload_appmodelcore_appdefaults_serializer.EmptyOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 删除工作空间网络接入默认配置规则
+      tags:
+      - app-spec
+    put:
+      consumes:
+      - application/json
+      operationId: UpdateWorkspaceAppSpecTkeRouteEniRule
+      parameters:
+      - description: 工作空间 ID
+        in: path
+        name: workspaceID
+        required: true
+        type: string
+      - description: 规则 ID
+        in: path
+        name: ruleID
+        required: true
+        type: string
+      - description: 网络接入默认配置规则
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/serializer.TkeRouteEniRuleInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.TkeRouteEniRuleOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 编辑工作空间网络接入默认配置规则
+      tags:
+      - app-spec
   /workspaces/{workspaceID}/apps:
     get:
       operationId: ListApps
@@ -22556,6 +24418,7 @@ paths:
     post:
       consumes:
       - application/json
+      description: type 为 trpc/taf 时已废弃，内部兼容创建为 bkmsApp，请改用 POST /workspaces/{workspaceID}/bkmsapps
       operationId: CreateApp
       parameters:
       - description: 工作空间 ID
@@ -23943,7 +25806,7 @@ paths:
   /workspaces/{workspaceID}/clusters:
     get:
       description: |-
-        按接入时间排序，包含使用的 Token、使用该集群的环境数量与权限检测状态。
+        按接入时间排序，包含使用的 Token、使用该集群的环境（含特性环境，按创建时间排序）与权限检测状态。
         tokenID 可选，只返回使用该 Token 的集群
       operationId: ListWorkspaceClusters
       parameters:
@@ -24047,7 +25910,7 @@ paths:
     get:
       description: |-
         返回适用于该集群的全部插件（含未安装的），每项带安装状态、当前 chart 版本与 values。
-        集群必须是空间绑定的 BCS 项目下的非共享集群
+        集群必须是空间绑定的 BCS 项目下的非共享集群；开启空间集群 Token 时还须已接入空间
       operationId: ListClusterAddons
       parameters:
       - description: 工作空间 ID
@@ -24086,7 +25949,7 @@ paths:
       consumes:
       - application/json
       description: |-
-        集群必须是空间绑定的 BCS 项目下的非共享集群，可以没有环境。
+        集群必须是空间绑定的 BCS 项目下的非共享集群，可以没有环境；开启空间集群 Token 时还须已接入空间。
         与环境维度的接口共用安装锁，同一集群命名空间内的同一插件同时只允许一个安装或卸载操作。
       operationId: UpsertClusterAddon
       parameters:
@@ -24655,6 +26518,32 @@ paths:
       summary: 查询 Redis 依赖服务实例详情
       tags:
       - depservice-redis
+  /workspaces/{workspaceID}/env-deployers:
+    get:
+      operationId: ListWorkspaceEnvDeployers
+      parameters:
+      - description: 工作空间 ID
+        in: path
+        name: workspaceID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.ListWorkspaceEnvDeployersOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 列出空间内各标准环境能部署的人，以及每人来自哪些角色、能部署哪些应用
+      tags:
+      - workspace
   /workspaces/{workspaceID}/envs:
     get:
       description: '[bkms-cli 使用] 避免破坏性修改'
@@ -24664,6 +26553,12 @@ paths:
         in: path
         name: workspaceID
         required: true
+        type: string
+      - description: 按权限过滤：可查看的环境
+        enum:
+        - view
+        in: query
+        name: perm
         type: string
       produces:
       - application/json
@@ -25051,6 +26946,66 @@ paths:
       summary: 更新工作空间信息
       tags:
       - workspace
+  /workspaces/{workspaceID}/linked-system-resources:
+    get:
+      operationId: ListWorkspaceLinkedSystemRes
+      parameters:
+      - description: 工作空间 ID
+        in: path
+        name: workspaceID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.ListWorkspaceLinkedSystemResOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 获取工作空间的关联资源
+      tags:
+      - workspace
+  /workspaces/{workspaceID}/linked-system-resources/disable:
+    post:
+      consumes:
+      - application/json
+      operationId: DisableWorkspaceLinkedSystemRes
+      parameters:
+      - description: 工作空间 ID
+        in: path
+        name: workspaceID
+        required: true
+        type: string
+      - description: 停用关联资源请求
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/serializer.DisableWorkspaceLinkedSystemResInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.DisableWorkspaceLinkedSystemResOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 停用已停用工作空间的关联资源
+      tags:
+      - workspace
   /workspaces/{workspaceID}/operation-records:
     get:
       operationId: ListOperationRecords
@@ -25267,7 +27222,7 @@ paths:
       consumes:
       - application/json
       description: |-
-        全量替换接入点绑定的集群，传空数组表示解除全部绑定；集群须为空间 BCS 项目下的非共享集群，已绑定其他接入点的集群会被换绑。
+        全量替换接入点绑定的集群，传空数组表示解除全部绑定；集群须为空间 BCS 项目下的集群（含共享集群），开启空间集群 Token 时还须已接入空间；已绑定其他接入点的集群会被换绑。
         待解绑或换绑的集群上有环境正被北极星配置使用时拒绝修改（详情码 POLARIS_CLUSTER_IN_USE），全部校验通过后才写入
       operationId: ReplacePolarisAccessPointClusters
       parameters:
@@ -25376,7 +27331,9 @@ paths:
   /workspaces/{workspaceID}/polaris-clusters:
     get:
       description: |-
-        候选集群为空间 BCS 项目下的全部非共享集群，含没有环境的集群；有环境的集群排在前面，每组内按集群 ID 排序。
+        候选集群为空间 BCS 项目下的全部集群，含共享集群和没有环境的集群，开启空间集群 Token 时只含已接入空间的集群。
+        有环境的集群排在前面，每组内按集群 ID 排序。
+        共享集群可以绑定接入点，但集群上的组件由平台维护，空间不能安装，前端按 isShared 隐藏安装入口。
         envs 含特性环境；inUse 为 true 表示集群上有环境被北极星配置使用，不能解绑或换绑
       operationId: ListPolarisClusters
       parameters:
@@ -25407,7 +27364,7 @@ paths:
       consumes:
       - application/json
       description: |-
-        集群须为空间 BCS 项目下的非共享集群；已绑定其他接入点时换绑，accessPointID 传空字符串表示解绑。
+        集群须为空间 BCS 项目下的集群（含共享集群），开启空间集群 Token 时还须已接入空间；已绑定其他接入点时换绑，accessPointID 传空字符串表示解绑。
         换绑或解绑时，集群上有环境正被北极星配置使用则拒绝（详情码 POLARIS_CLUSTER_IN_USE）；返回变更后集群绑定的接入点 ID
       operationId: BindPolarisCluster
       parameters:
@@ -25448,6 +27405,7 @@ paths:
     get:
       description: |-
         返回已绑定接入点的集群上由接入点推导出的北极星相关 values，按集群 ID 排序。
+        共享集群上的组件由平台维护，开启空间集群 Token 时未接入空间的集群也不能安装组件，均不在结果中。
         不读取集群内的 release，也不返回安装状态。
         values 只含 args[name=polaris_api_type]、env 中的北极星地址、鉴权方式与集群、BCS 项目标识，
         以及 authProxy.bcsPolarisPlatformID，不含 Token。
@@ -25639,9 +27597,9 @@ paths:
       summary: 修改发布策略
       tags:
       - release-strategies
-  /workspaces/{workspaceID}/role-member-groups:
+  /workspaces/{workspaceID}/roles:
     get:
-      operationId: ListWorkspaceRoleMemberGroups
+      operationId: ListWorkspaceRoles
       parameters:
       - description: 工作空间 ID
         in: path
@@ -25654,7 +27612,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/serializer.ListWorkspaceRoleMemberGroupsOutput'
+            $ref: '#/definitions/serializer.ListWorkspaceRolesOutput'
         "400":
           description: Bad Request
           schema:
@@ -25662,14 +27620,146 @@ paths:
       security:
       - BkUserInfo: []
       - BkUserCredential: []
-      summary: 获取工作空间下角色成员组列表
+      summary: 获取工作空间的内置角色和自定义角色，包含权限、生效范围与成员数量
       tags:
       - workspace
-  /workspaces/{workspaceID}/roles/{roleCode}/users:
     post:
       consumes:
       - application/json
-      operationId: AddWorkspaceUser
+      operationId: CreateWorkspaceRole
+      parameters:
+      - description: 工作空间 ID
+        in: path
+        name: workspaceID
+        required: true
+        type: string
+      - description: 创建角色请求
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/serializer.CreateWorkspaceRoleInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.WorkspaceRoleOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 创建空白自定义角色，或克隆已有角色（复制权限与范围，不复制成员），仅空间管理员可操作
+      tags:
+      - workspace
+  /workspaces/{workspaceID}/roles/{roleCode}:
+    delete:
+      operationId: DeleteWorkspaceRole
+      parameters:
+      - description: 工作空间 ID
+        in: path
+        name: workspaceID
+        required: true
+        type: string
+      - description: 自定义角色 Code
+        in: path
+        name: roleCode
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_TencentBlueKing_blueking-service-governance_bkms-server_pkg_core_workspace_serializer.EmptyOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 删除自定义角色，成员失去该角色的全部权限，其他角色不受影响，仅空间管理员可操作
+      tags:
+      - workspace
+    put:
+      consumes:
+      - application/json
+      operationId: UpdateWorkspaceRole
+      parameters:
+      - description: 工作空间 ID
+        in: path
+        name: workspaceID
+        required: true
+        type: string
+      - description: 自定义角色 Code
+        in: path
+        name: roleCode
+        required: true
+        type: string
+      - description: 修改角色请求
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/serializer.UpdateWorkspaceRoleInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.WorkspaceRoleOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 修改自定义角色的名称、权限和生效范围，变更立即影响角色的全部成员，仅空间管理员可操作
+      tags:
+      - workspace
+  /workspaces/{workspaceID}/roles/{roleCode}/users:
+    get:
+      operationId: ListWorkspaceRoleUsers
+      parameters:
+      - description: 工作空间 ID
+        in: path
+        name: workspaceID
+        required: true
+        type: string
+      - description: 角色 Code
+        in: path
+        name: roleCode
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.ListWorkspaceRoleUsersOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 获取工作空间下某个角色的成员
+      tags:
+      - workspace
+    post:
+      consumes:
+      - application/json
+      operationId: AddWorkspaceRoleUser
       parameters:
       - description: 工作空间 ID
         in: path
@@ -25686,7 +27776,7 @@ paths:
         name: body
         required: true
         schema:
-          $ref: '#/definitions/serializer.AddWorkspaceUserInput'
+          $ref: '#/definitions/serializer.AddWorkspaceRoleUserInput'
       produces:
       - application/json
       responses:
@@ -25702,6 +27792,42 @@ paths:
       - BkUserInfo: []
       - BkUserCredential: []
       summary: 授予用户工作空间下角色身份
+      tags:
+      - workspace
+  /workspaces/{workspaceID}/roles/{roleCode}/users/{userID}:
+    delete:
+      operationId: RemoveWorkspaceRoleUser
+      parameters:
+      - description: 工作空间 ID
+        in: path
+        name: workspaceID
+        required: true
+        type: string
+      - description: 角色 Code
+        in: path
+        name: roleCode
+        required: true
+        type: string
+      - description: 用户 ID
+        in: path
+        name: userID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/github_com_TencentBlueKing_blueking-service-governance_bkms-server_pkg_core_workspace_serializer.EmptyOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 将用户移出某个角色，只离开该角色，其他角色不受影响，仅空间管理员可操作
       tags:
       - workspace
   /workspaces/{workspaceID}/scoped-env-vars:
@@ -25959,7 +28085,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/github_com_TencentBlueKing_blueking-service-governance_bkms-server_pkg_core_workspace_serializer.EmptyOutput'
+            $ref: '#/definitions/serializer.SetWorkspaceStateOutput'
         "400":
           description: Bad Request
           schema:
@@ -26000,6 +28126,36 @@ paths:
       summary: 查询空间下的泳道候选应用列表
       tags:
       - app-networking
+  /workspaces/{workspaceID}/users:
+    get:
+      operationId: ListWorkspaceUsers
+      parameters:
+      - description: 工作空间 ID
+        in: path
+        name: workspaceID
+        required: true
+        type: string
+      - description: 按角色 Code 筛选
+        in: query
+        name: roleCode
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.ListWorkspaceUsersOutput'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 按成员列出空间内的角色、合并后的生效范围与是否可部署，可按角色筛选
+      tags:
+      - workspace
   /workspaces/{workspaceID}/users/{userID}:
     delete:
       operationId: RemoveWorkspaceUser

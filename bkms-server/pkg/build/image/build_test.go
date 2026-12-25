@@ -50,7 +50,7 @@ var _ = Describe("Build Functions", func() {
 		ctx       context.Context
 		db        *mongo.Database
 		testApp   *bkmsapp.Application
-		testCfg   *Config
+		testCfg   *AppBuildConfig
 		rev       revision.CodeRevision
 		imageTag  string
 		oldConfig *config.Config
@@ -66,7 +66,7 @@ var _ = Describe("Build Functions", func() {
 		config.G.ImageBuild.ToolchainBaseURL = "https://bkrepo.example.com/image-build-toolchain"
 
 		// Mock auth.MustGetUser
-		mockey.Mock(auth.MustGetUser).Return(auth.User{ID: "test-user"}).Build()
+		mockey.Mock(auth.MustGetUser).Return(auth.NewUserByID("test-user")).Build()
 
 		// 创建测试应用对象
 		testApp = &bkmsapp.Application{
@@ -78,20 +78,23 @@ var _ = Describe("Build Functions", func() {
 		}
 
 		// 创建测试配置对象（代码仓库类型）
-		testCfg = &Config{
-			AppID:        testApp.ID,
-			SourceType:   SourceTypeCodeRepository,
-			PipelineType: "Dockerfile",
-			CodeRepo: &RepositoryConfig{
-				Type:          RepositoryTypeTGit,
-				RepoAlias:     "bkms/bkms-server",
-				RepoURL:       "https://git.example.com/bkms/bkms-server",
-				DefaultBranch: "main",
-				SourceDir:     "src",
-				Dockerfile:    "Dockerfile",
-				DockerBuildArgs: map[string]string{
-					"BUILD_ENV": "production",
-					"APP_NAME":  "bkms-server",
+		testCfg = &AppBuildConfig{
+			AppID:      testApp.ID,
+			SourceType: SourceTypeCodeRepository,
+			CodeRepo: &CodeRepoConfig{
+				CodeRepo: CodeRepo{
+					Type:      RepositoryTypeTGit,
+					RepoAlias: "bkms/bkms-server",
+					RepoURL:   "https://git.example.com/bkms/bkms-server",
+				},
+				CodeRepoBuildConfig: CodeRepoBuildConfig{
+					DefaultBranch: "main",
+					SourceDir:     "src",
+					Dockerfile:    "Dockerfile",
+					DockerBuildArgs: map[string]string{
+						"BUILD_ENV": "production",
+						"APP_NAME":  "bkms-server",
+					},
 				},
 			},
 		}
@@ -123,10 +126,10 @@ var _ = Describe("Build Functions", func() {
 
 			// Mock PipelineManager.Initialize：代码仓库场景会重新初始化内置 Dockerfile 流水线
 			mockey.Mock((*bkci.PipelineManager).Initialize).Return(
-				&bkci.Pipeline{ID: "pipeline-123", Type: testCfg.PipelineType}, nil,
+				&bkci.Pipeline{ID: "pipeline-123", Type: testCfg.PipelineType()}, nil,
 			).Build()
 
-			seedPipeline(testCfg.PipelineType)
+			seedPipeline(testCfg.PipelineType())
 
 			// Mock bkciapi.New
 			mockey.Mock(bkciapi.New).Return(&bkciapi.ApiClient{}, nil).Build()
@@ -173,7 +176,7 @@ var _ = Describe("Build Functions", func() {
 				&bkci.Pipeline{ID: "p-123456", Name: "test-pipeline"}, nil,
 			).Build()
 
-			seedPipeline(testCfg.PipelineType)
+			seedPipeline(testCfg.PipelineType())
 
 			// Mock bkciapi.New 返回一个非 nil 的 ApiClient
 			mockey.Mock(bkciapi.New).Return(&bkciapi.ApiClient{}, nil).Build()
@@ -235,10 +238,10 @@ var _ = Describe("Build Functions", func() {
 
 			// Mock PipelineManager.Initialize：代码仓库场景会重新初始化内置 Dockerfile 流水线
 			mockey.Mock((*bkci.PipelineManager).Initialize).Return(
-				&bkci.Pipeline{ID: "pipeline-789", Type: testCfg.PipelineType}, nil,
+				&bkci.Pipeline{ID: "pipeline-789", Type: testCfg.PipelineType()}, nil,
 			).Build()
 
-			seedPipeline(testCfg.PipelineType)
+			seedPipeline(testCfg.PipelineType())
 
 			// Mock BKCI 客户端
 			mockey.Mock(bkciapi.New).Return(&bkciapi.ApiClient{}, nil).Build()
@@ -422,6 +425,8 @@ var _ = Describe("Build Functions", func() {
 			Expect(params[pipelineparam.ImageCredential]).To(Equal("cred-123"))
 			Expect(params[pipelineparam.ImageRegistry]).To(Equal("hub.example.com"))
 			Expect(params[pipelineparam.ImageRegistryHost]).To(BeEmpty())
+			Expect(params).NotTo(HaveKey(pipelineparam.BaseImageRegistryHost))
+			Expect(params).NotTo(HaveKey(pipelineparam.BaseImageCredential))
 			Expect(params[pipelineparam.ImageName]).To(Equal(testApp.Name))
 			Expect(params[pipelineparam.ImageTag]).To(Equal(imageTag))
 			// 验证 platform 构建相关参数：repositoryDockerfile 模式下参数集固定，除 sourceType 和 ToolchainBaseURL 外其余为空字符串
@@ -439,6 +444,8 @@ var _ = Describe("Build Functions", func() {
 		})
 
 		It("should fill registry host for repository Dockerfile mode", func() {
+			const host = "base.example.com:5000"
+			config.G.ImageBuild.BaseImageRegistry.Host = host
 			// 仓库自带 Dockerfile 也可能引用镜像源里的私有基础镜像，凭证配对不能因构建方式被跳过
 			mockey.Mock(workspace.GetWorkspaceImageRegistry).Return(&registry.ImageRegistry{
 				Registry:         "mirrors.tencent.com/example",
@@ -452,9 +459,12 @@ var _ = Describe("Build Functions", func() {
 			Expect(params[pipelineparam.DockerfileSourceType]).To(Equal(bkciDockerfileSourceRepository))
 			Expect(params[pipelineparam.ImageRegistryHost]).To(Equal("mirrors.tencent.com"))
 			Expect(params[pipelineparam.ImageCredential]).To(Equal("cred-123"))
+			Expect(params[pipelineparam.BaseImageRegistryHost]).To(Equal(host))
+			Expect(params[pipelineparam.BaseImageCredential]).To(Equal(bkci.BuildBaseImageCredentialID(host)))
 		})
 
 		It("should populate platform build params when image build mode is platform", func() {
+			config.G.ImageBuild.BaseImageRegistry.Host = "base.example.com"
 			// Mock 工作空间镜像仓库
 			mockey.Mock(workspace.GetWorkspaceImageRegistry).Return(&registry.ImageRegistry{
 				Registry:         "hub.example.com",
@@ -479,6 +489,10 @@ var _ = Describe("Build Functions", func() {
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(params[pipelineparam.DockerfileSourceType]).To(Equal(bkciDockerfileSourceGenerated))
+			Expect(params[pipelineparam.BaseImageRegistryHost]).To(Equal("base.example.com"))
+			Expect(
+				params[pipelineparam.BaseImageCredential],
+			).To(Equal(bkci.BuildBaseImageCredentialID("base.example.com")))
 			Expect(params[pipelineparam.DockerfileLanguage]).To(Equal(appmodel.LanguageGo))
 			Expect(params[pipelineparam.ImageBuildToolchainBaseURL]).To(Equal(config.G.ImageBuild.ToolchainBaseURL))
 			Expect(params[pipelineparam.DockerfileBuilderImage]).To(Equal("golang:1.24"))
@@ -697,6 +711,7 @@ var _ = Describe("Build Functions", func() {
 		})
 
 		It("should fill registry host when registry has username and credential", func() {
+			config.G.ImageBuild.BaseImageRegistry.Host = "base.example.com"
 			mockey.Mock(workspace.GetWorkspaceImageRegistry).Return(&registry.ImageRegistry{
 				Registry:         "https://mirrors.tencent.com/example",
 				Username:         "robot",
@@ -714,6 +729,9 @@ var _ = Describe("Build Functions", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(params[pipelineparam.ImageRegistryHost]).To(Equal("mirrors.tencent.com"))
 			Expect(params[pipelineparam.ImageCredential]).To(Equal("cred-123"))
+			// 自定义流水线只接收工作空间参数，不注入平台凭证引用
+			Expect(params).NotTo(HaveKey(pipelineparam.BaseImageRegistryHost))
+			Expect(params).NotTo(HaveKey(pipelineparam.BaseImageCredential))
 		})
 
 		It("should leave registry host empty for public registry", func() {
@@ -787,6 +805,19 @@ var _ = Describe("Build Functions", func() {
 		Entry("https scheme", "https://mirrors.tencent.com/example", "mirrors.tencent.com"),
 		Entry("host with port", "mirrors.tencent.com:5000/example", "mirrors.tencent.com:5000"),
 	)
+
+	Context("pipelineBuildCaller", func() {
+		It("uses the request user for custom pipelines and the platform account for builtin pipelines", func() {
+			config.G.PlatformAccount = config.PlatformAccountConfig{
+				Enabled: true,
+				Accounts: []config.PlatformAccountItem{
+					{TenantID: "default", Username: "bkms-platform", AccessToken: "token"},
+				},
+			}
+			Expect(pipelineBuildCaller(ctx, SourceTypePipeline).ID).To(Equal("test-user"))
+			Expect(pipelineBuildCaller(ctx, SourceTypeCodeRepository).ID).To(Equal("bkms-platform"))
+		})
+	})
 })
 
 func decodeDockerfileCommandsParam(param string) []string {

@@ -39,14 +39,13 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/perm"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/taskqtask/devmoderestart"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appspec"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/workload/defaults"
 )
 
 // restartEnvTarget 单个环境解析后的重启目标
 type restartEnvTarget struct {
 	env         *envmodel.Environment
-	devModeSpec *appspec.DevModeSpec
+	mountPath   string
 	instanceIDs []string
 }
 
@@ -86,7 +85,8 @@ func (h *Handler) RestartDevModeProcesses(c *gin.Context) {
 		bkerrs.AbortWithErr(c, err)
 		return
 	}
-	app, err := perm.ValidateAppByID(ctx, h.registry, uriInput.AppID, perm.TypeEdit)
+	// 重启作用于各环境的实例，部署权限在解析每个目标环境时校验
+	app, err := perm.ValidateAppByID(ctx, h.registry, uriInput.AppID, perm.TypeView)
 	if err != nil {
 		bkerrs.AbortWithErr(c, err)
 		return
@@ -222,7 +222,8 @@ func isSkippableRestartErr(err error) bool {
 		return false
 	}
 	switch bkErr.Code() {
-	case bkerrs.ErrCodeInvalidArgument, bkerrs.ErrCodeInvalidRequest, bkerrs.ErrCodeNotFound:
+	case bkerrs.ErrCodeInvalidArgument, bkerrs.ErrCodeInvalidRequest, bkerrs.ErrCodeNotFound,
+		bkerrs.ErrCodeIAMNoPermission:
 		return true
 	default:
 		return false
@@ -253,11 +254,14 @@ func (h *Handler) resolveRestartTarget(
 	if err := checkEnvSupported(env); err != nil {
 		return nil, err
 	}
-	devModeSpec, err := h.getEffectiveDevMode(ctx, app, env.Name)
+	if err := perm.ValidateAppEnvPerm(ctx, h.registry, app, env, perm.TypeDeploy); err != nil {
+		return nil, err
+	}
+	devModeProps, err := h.getEffectiveDevModeProps(ctx, app, env.Name)
 	if err != nil {
 		return nil, err
 	}
-	if lo.FromPtr(devModeSpec.MountPath) == "" {
+	if devModeProps.MountPath == "" {
 		return nil, bkerrs.Errorf(
 			bkerrs.ErrCodeInvalidRequest,
 			i18n.Msg("development mode mount path is empty for app %s in environment %s"),
@@ -269,7 +273,7 @@ func (h *Handler) resolveRestartTarget(
 	if err != nil {
 		return nil, err
 	}
-	return &restartEnvTarget{env: env, devModeSpec: devModeSpec, instanceIDs: ids}, nil
+	return &restartEnvTarget{env: env, mountPath: devModeProps.MountPath, instanceIDs: ids}, nil
 }
 
 // buildRestartTargets 构造 Restarter 所需的重启目标
@@ -282,7 +286,7 @@ func buildRestartTargets(envTargets []*restartEnvTarget) []devmode.RestartTarget
 			Address:     buildClusterAddress(clusterID),
 			Namespace:   target.env.Cluster.Namespace,
 			Container:   defaults.WorkloadMainContainerName,
-			MountPath:   lo.FromPtr(target.devModeSpec.MountPath),
+			MountPath:   target.mountPath,
 			InstanceIDs: target.instanceIDs,
 		}
 	})

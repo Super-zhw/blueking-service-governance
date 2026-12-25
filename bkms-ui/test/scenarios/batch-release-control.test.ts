@@ -95,11 +95,17 @@ vi.mock('vue-i18n', async importOriginal => {
       return value === undefined ? raw : String(value);
     });
   };
+  const { ref } = await import('vue');
   return {
     ...((await importOriginal<object>()) as object),
-    useI18n: () => ({ te: () => true, t: interpolate }),
+    useI18n: () => ({ locale: ref('zh-CN'), te: () => true, t: interpolate }),
   };
 });
+
+// 本文件只验证分批发布交互，不验证权限；mock 掉角色权限避免 fail-closed 把部署按钮置灰
+vi.mock('~/composables/use-space-role-permission', () => ({
+  useSpaceRolePermission: () => ({ getPermission: () => ({ allowed: true, message: '' }) }),
+}));
 
 const i18nGlobalMocks = {
   $t: (text: string, params?: unknown) => {

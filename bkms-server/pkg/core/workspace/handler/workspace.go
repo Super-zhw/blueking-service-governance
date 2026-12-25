@@ -20,7 +20,9 @@
 package handler
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -42,6 +44,7 @@ import (
 	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace/serializer"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace/statechange"
 	appmodeldeploy "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/appmodel"
 	helmdeploy "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/helm"
 	deploystatus "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/status"
@@ -50,8 +53,6 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/perm"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/taskq"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/audit"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/observability/bkmonitor"
-	platmgtadmin "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/platmgt/admin"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
 	ginperm "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/perm"
 	storereg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
@@ -172,59 +173,6 @@ func (h *Handler) GetUserStatistics(c *gin.Context) {
 	})
 }
 
-// ListWorkspaceRoleMemberGroups 获取工作空间下角色成员组列表。
-//
-//	@ID				ListWorkspaceRoleMemberGroups
-//	@Summary		获取工作空间下角色成员组列表
-//	@Tags			workspace
-//	@Produce		json
-//	@Security		BkUserInfo
-//	@Security		BkUserCredential
-//	@Param			workspaceID	path		string	true	"工作空间 ID"
-//	@Success		200			{object}	serializer.ListWorkspaceRoleMemberGroupsOutput
-//	@Failure		400			{object}	bkerrs.GinErrorOutput
-//	@Router			/workspaces/{workspaceID}/role-member-groups [get]
-func (h *Handler) ListWorkspaceRoleMemberGroups(c *gin.Context) {
-	var uriInput serializer.WorkspaceURIInput
-	if err := ginutils.BindURI(c, &uriInput); err != nil {
-		bkerrs.AbortWithErr(c, err)
-		return
-	}
-
-	ctx := c.Request.Context()
-	ws, err := ginperm.ValidateWorkspaceByID(ctx, h.registry, uriInput.WorkspaceID, ginperm.TypeView)
-	if err != nil {
-		bkerrs.AbortWithErr(c, err)
-		return
-	}
-
-	client := perm.NewManager()
-	var groups []*serializer.RoleMemberGroupOutputObj
-	// 获取角色列表
-	roles, err := client.ListRoles(ctx, ws.ID)
-	if err != nil {
-		bkerrs.AbortInternal(c, errors.Wrap(err, "list workspace roles"))
-		return
-	}
-	for _, r := range roles {
-		// 获取指定角色下的成员
-		members, lErr := client.ListRoleMembers(ctx, r.ID)
-		if lErr != nil {
-			bkerrs.AbortInternal(c, errors.Wrap(lErr, "list workspace role members"))
-			return
-		}
-		groups = append(groups, &serializer.RoleMemberGroupOutputObj{
-			RoleID:      r.ID,
-			RoleName:    r.Name,
-			RoleCode:    r.RoleCode,
-			UserGroupID: int64(r.UserGroupID),
-			Members:     members,
-		})
-	}
-
-	ginutils.OK(c, serializer.ListWorkspaceRoleMemberGroupsOutput{Data: groups})
-}
-
 // GetWorkspace 获取指定工作空间。
 //
 //	@ID				GetWorkspace
@@ -260,8 +208,21 @@ func (h *Handler) GetWorkspace(c *gin.Context) {
 		return
 	}
 
+	canEdit := h.canEditWorkspace(ctx, ws.ID)
+	isAdmin := false
+	if canEdit {
+		if ok, aErr := perm.NewManager().IsWorkspaceAdmin(ctx, ws.ID); aErr != nil {
+			log.WarnAttrs(ctx, "check workspace admin failed, treat as non-admin",
+				slog.String("workspace_id", ws.ID),
+				slog.String("err", aErr.Error()),
+			)
+		} else {
+			isAdmin = ok
+		}
+	}
+
 	ginutils.OK(c, serializer.GetWorkspaceOutput{
-		Data: new(serializer.WorkspaceDetailOutputObj).FromModel(*ws, imageRegistry, h.canEditWorkspace(ctx, ws.ID)),
+		Data: new(serializer.WorkspaceDetailOutputObj).FromModel(*ws, imageRegistry, canEdit, isAdmin),
 	})
 }
 
@@ -518,9 +479,25 @@ func (h *Handler) loadWorkspaceOverviewApps(
 		)
 		return
 	}
+	deployStatusMap, err = ginperm.FilterAppDeployStatuses(ctx, h.registry, wsObj.ID, deployStatusMap)
+	if err != nil {
+		log.WarnAttrs(ctx, "filter app deploy status by permission failed, keep apps empty",
+			slog.String("workspace_id", wsObj.ID),
+			slog.String("username", username),
+			slog.String("err", err.Error()),
+		)
+		return
+	}
 
-	appList := make([]*serializer.AppInfoOutputObj, 0, len(filteredAppDetails))
-	for _, ad := range filteredAppDetails {
+	wsObj.Apps = buildWorkspaceOverviewApps(filteredAppDetails, deployStatusMap)
+}
+
+func buildWorkspaceOverviewApps(
+	appDetails []bkmsapp.AppWithDetails,
+	deployStatusMap map[string][]deploystatus.AppDeployStatus,
+) []*serializer.AppInfoOutputObj {
+	appList := make([]*serializer.AppInfoOutputObj, 0, len(appDetails))
+	for _, ad := range appDetails {
 		appInfo := &serializer.AppInfoOutputObj{
 			ID:          ad.ID,
 			WorkspaceID: ad.WorkspaceID,
@@ -551,7 +528,7 @@ func (h *Handler) loadWorkspaceOverviewApps(
 		}
 		appList = append(appList, appInfo)
 	}
-	wsObj.Apps = appList
+	return appList
 }
 
 // CreateWorkspace 创建工作空间。
@@ -597,12 +574,6 @@ func (h *Handler) CreateWorkspace(c *gin.Context) {
 				i18n.Msg("bkCCBizID and bkCIProjectID cannot both be provided"),
 			),
 		)
-		return
-	}
-
-	// 必须在创建外部资源与授予空间管理员之前完成鉴权
-	if err := h.validateWorkspaceCreatable(ctx); err != nil {
-		bkerrs.AbortWithErr(c, err)
 		return
 	}
 
@@ -735,8 +706,11 @@ func (h *Handler) CreateWorkspace(c *gin.Context) {
 		audit.WithWorkspaceID(ws.ID),
 	)
 
+	// 创建人即空间管理员
 	ginutils.JSON(c, http.StatusOK, serializer.CreateWorkspaceOutput{
-		Data: new(serializer.WorkspaceDetailOutputObj).FromModel(*ws, imageRegistry, h.canEditWorkspace(ctx, ws.ID)),
+		Data: new(serializer.WorkspaceDetailOutputObj).FromModel(
+			*ws, imageRegistry, h.canEditWorkspace(ctx, ws.ID), true,
+		),
 	})
 }
 
@@ -795,153 +769,13 @@ func (h *Handler) UpdateWorkspaceInfo(c *gin.Context) {
 	ginutils.OK(c, serializer.EmptyOutput{})
 }
 
-// AddWorkspaceUser 授予用户工作空间下角色身份。
-//
-//	@ID				AddWorkspaceUser
-//	@Summary		授予用户工作空间下角色身份
-//	@Tags			workspace
-//	@Accept			json
-//	@Produce		json
-//	@Security		BkUserInfo
-//	@Security		BkUserCredential
-//	@Param			workspaceID	path		string							true	"工作空间 ID"
-//	@Param			roleCode	path		string							true	"角色 Code"
-//	@Param			body		body		serializer.AddWorkspaceUserInput	true	"添加用户请求"
-//	@Success		200			{object}	serializer.EmptyOutput
-//	@Failure		400			{object}	bkerrs.GinErrorOutput
-//	@Router			/workspaces/{workspaceID}/roles/{roleCode}/users [post]
-func (h *Handler) AddWorkspaceUser(c *gin.Context) {
-	var uriInput serializer.WorkspaceRoleURIInput
-	var input serializer.AddWorkspaceUserInput
-	if err := ginutils.BindURIJSON(c, &uriInput, &input); err != nil {
-		bkerrs.AbortWithErr(c, err)
-		return
-	}
-
-	ctx := c.Request.Context()
-	ws, err := ginperm.ValidateWorkspaceByID(ctx, h.registry, uriInput.WorkspaceID, ginperm.TypeEdit)
-	if err != nil {
-		bkerrs.AbortWithErr(c, err)
-		return
-	}
-
-	permMgr := perm.NewManager()
-
-	role, err := permMgr.GetRole(ctx, ws.ID, uriInput.RoleCode)
-	if err != nil {
-		bkerrs.AbortInternal(c, errors.Wrap(err, "get workspace role"))
-		return
-	}
-
-	if err = permMgr.AddRoleForUsers(ctx, role.ID, input.UserIDs); err != nil {
-		bkerrs.AbortInternal(c, errors.Wrap(err, "add workspace role for users"))
-		return
-	}
-
-	// 对于 admin/sre 角色的新增，交由 UserGroupService 基于 workspace 统一处理
-	if uriInput.RoleCode == perm.RoleCodeAdmin || uriInput.RoleCode == perm.RoleCodeSre {
-		go bkmonitor.NewUserGroupService(h.registry.DB).SyncMembersForWorkspace(
-			ctx, ws, auth.MustGetUser(ctx).ID,
-		)
-	}
-
-	// 添加操作审计
-	go audit.AddOperationRecordAsync(
-		ctx,
-		audit.OperationTypeCreate,
-		audit.ResourceTypeWorkspace,
-		ws.ID,
-		audit.WithAttribute(audit.AttributeUserRole),
-		audit.WithDataAfter(map[string]interface{}{
-			"workspaceID": ws.ID,
-			"roleCode":    uriInput.RoleCode,
-			"userIDs":     input.UserIDs,
-		}),
-		audit.WithWorkspaceID(ws.ID),
-	)
-
-	ginutils.OK(c, serializer.EmptyOutput{})
-}
-
-// RemoveWorkspaceUser 移除用户工作空间下角色身份。
-//
-//	@ID				RemoveWorkspaceUser
-//	@Summary		移除用户工作空间下角色身份
-//	@Tags			workspace
-//	@Produce		json
-//	@Security		BkUserInfo
-//	@Security		BkUserCredential
-//	@Param			workspaceID	path		string	true	"工作空间 ID"
-//	@Param			userID		path		string	true	"用户 ID"
-//	@Success		200			{object}	serializer.EmptyOutput
-//	@Failure		400			{object}	bkerrs.GinErrorOutput
-//	@Router			/workspaces/{workspaceID}/users/{userID} [delete]
-func (h *Handler) RemoveWorkspaceUser(c *gin.Context) {
-	var uriInput serializer.WorkspaceUserURIInput
-	if err := ginutils.BindURI(c, &uriInput); err != nil {
-		bkerrs.AbortWithErr(c, err)
-		return
-	}
-
-	ctx := c.Request.Context()
-	ws, err := ginperm.ValidateWorkspaceByID(ctx, h.registry, uriInput.WorkspaceID, ginperm.TypeEdit)
-	if err != nil {
-		bkerrs.AbortWithErr(c, err)
-		return
-	}
-
-	userRoleCode := ""
-	permMgr := perm.NewManager()
-
-	// 遍历所有角色, 如果用户有对应角色身份, 则删除用户在该角色下的身份
-	for _, roleCode := range perm.RoleCodes() {
-		role, err := permMgr.GetRole(ctx, ws.ID, roleCode)
-		if err != nil {
-			bkerrs.AbortInternal(c, errors.Wrap(err, "get workspace role"))
-			return
-		}
-
-		members, err := permMgr.ListRoleMembers(ctx, role.ID)
-		if err != nil {
-			bkerrs.AbortInternal(c, errors.Wrap(err, "list workspace role members"))
-			return
-		}
-		if !lo.Contains(members, uriInput.UserID) {
-			continue
-		}
-
-		if err := permMgr.DeleteRoleForUsers(ctx, role.ID, []string{uriInput.UserID}); err != nil {
-			bkerrs.AbortInternal(c, errors.Wrap(err, "delete workspace role for users"))
-			return
-		}
-		userRoleCode = roleCode
-	}
-
-	// 从各环境的蓝鲸监控告警组中移除该用户（仅处理 type=user）
-	if userRoleCode == perm.RoleCodeAdmin || userRoleCode == perm.RoleCodeSre {
-		go bkmonitor.NewUserGroupService(h.registry.DB).RemoveMemberForWorkspace(
-			ctx, ws, uriInput.UserID, auth.MustGetUser(ctx).ID,
-		)
-	}
-
-	// 添加操作审计
-	go audit.AddOperationRecordAsync(
-		ctx,
-		audit.OperationTypeDelete,
-		audit.ResourceTypeWorkspace,
-		ws.ID,
-		audit.WithAttribute(audit.AttributeUserRole),
-		audit.WithDataBefore(map[string]interface{}{
-			"workspaceID": ws.ID,
-			"userID":      uriInput.UserID,
-		}),
-		audit.WithWorkspaceID(ws.ID),
-	)
-
-	ginutils.OK(c, serializer.EmptyOutput{})
-}
-
 // SetWorkspaceState 设置工作空间状态。
+//
+// 停用空间时可一并停用 linkedSystemResources 指定的关联资源：空间照常停用，单个资源停用失败不影响空间。
+// 从停用恢复启用时，已停用的关联资源会全部一并启用，任一资源启用失败则空间保持停用并返回错误，
+// 错误 details 中每条对应一个启用失败的资源。
+// 以上关联资源联动需 featureIntegrations.enableLinkedSystemResStateChange 为 true；未启用时请求体携带
+// linkedSystemResources 会返回未启用错误，启停只改 BKMS 空间状态。
 //
 //	@ID				SetWorkspaceState
 //	@Summary		设置工作空间状态
@@ -952,7 +786,7 @@ func (h *Handler) RemoveWorkspaceUser(c *gin.Context) {
 //	@Security		BkUserCredential
 //	@Param			workspaceID	path		string							true	"工作空间 ID"
 //	@Param			body		body		serializer.SetWorkspaceStateInput	true	"设置工作空间状态请求"
-//	@Success		200			{object}	serializer.EmptyOutput
+//	@Success		200			{object}	serializer.SetWorkspaceStateOutput
 //	@Failure		400			{object}	bkerrs.GinErrorOutput
 //	@Router			/workspaces/{workspaceID}/state [patch]
 func (h *Handler) SetWorkspaceState(c *gin.Context) {
@@ -964,22 +798,24 @@ func (h *Handler) SetWorkspaceState(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	ws, err := ginperm.ValidateWorkspaceByID(ctx, h.registry, uriInput.WorkspaceID, ginperm.TypeEdit)
-	if err != nil {
+	if _, err := ginperm.ValidateWorkspaceByID(ctx, h.registry, uriInput.WorkspaceID, ginperm.TypeEdit); err != nil {
 		bkerrs.AbortWithErr(c, err)
 		return
 	}
-	rawWs := *ws
 
-	// 更新字段
-	ws.State = workspace.State(input.State)
-	ws.Updater = auth.MustGetUser(ctx).ID
+	// 未启用关联资源启停时，请求体不允许携带 linkedSystemResources
+	if len(input.LinkedSystemRes) > 0 && statechange.IsDisabled() {
+		bkerrs.AbortWithErr(c, bkerrs.NewLinkedSystemResStateChangeDisabled())
+		return
+	}
 
-	// 停用工作空间时，检查是否存在活跃的部署
+	changer := statechange.NewWorkspaceStateChanger(h.registry.DB, uriInput.WorkspaceID)
+	var change *statechange.WorkspaceStateChange
 	if workspace.State(input.State) == workspace.StateDisabled {
-		hasActive, checkErr := h.hasActiveDeploymentsInWorkspace(ctx, ws.ID)
-		if checkErr != nil {
-			bkerrs.AbortInternal(c, errors.Wrap(checkErr, "check active workspace deployments"))
+		// 停用工作空间时，检查是否存在活跃的部署
+		hasActive, err := h.hasActiveDeploymentsInWorkspace(ctx, uriInput.WorkspaceID)
+		if err != nil {
+			bkerrs.AbortWithErr(c, errors.Wrapf(err, "check active deployments of workspace %s", uriInput.WorkspaceID))
 			return
 		}
 		if hasActive {
@@ -988,11 +824,110 @@ func (h *Handler) SetWorkspaceState(c *gin.Context) {
 					i18n.Msg("workspace has active deployments, please remove them first")))
 			return
 		}
+		change, err = changer.Disable(ctx, input.LinkedSystemRes)
+		if err != nil {
+			bkerrs.AbortWithErr(c, errors.Wrapf(err, "disable workspace %s", uriInput.WorkspaceID), stateChangeRules)
+			return
+		}
+	} else {
+		var err error
+		if change, err = changer.Enable(ctx); err != nil {
+			bkerrs.AbortWithErr(c, errors.Wrapf(err, "enable workspace %s", uriInput.WorkspaceID), stateChangeRules)
+			return
+		}
 	}
 
-	// 保存更新
-	if err = workspace.Update(ctx, h.workspaces(), ws); err != nil {
-		bkerrs.AbortInternal(c, errors.Wrap(err, "update workspace in database"))
+	// 添加操作审计
+	go audit.AddOperationRecordAsync(
+		ctx,
+		audit.OperationTypeUpdate,
+		audit.ResourceTypeWorkspace,
+		change.After.ID,
+		audit.WithDataBefore(change.Before),
+		audit.WithDataAfter(change.After),
+		audit.WithExtras(map[string]any{"linkedSystemResources": change.LinkedSystemRes}),
+		audit.WithWorkspaceID(change.After.ID),
+	)
+
+	ginutils.OK(c, serializer.SetWorkspaceStateOutput{Data: &serializer.SetWorkspaceStateOutputObj{
+		State:           string(change.After.State),
+		LinkedSystemRes: serializer.NewLinkedSystemResResultOutputObjs(change.LinkedSystemRes),
+	}})
+}
+
+// ListWorkspaceLinkedSystemRes 获取工作空间的关联资源。
+//
+// 按蓝盾、监控、容器排序，未关联的平台不返回。查询平台失败时资源状态为 Unknown
+//
+//	@ID				ListWorkspaceLinkedSystemRes
+//	@Summary		获取工作空间的关联资源
+//	@Tags			workspace
+//	@Produce		json
+//	@Security		BkUserInfo
+//	@Security		BkUserCredential
+//	@Param			workspaceID	path		string	true	"工作空间 ID"
+//	@Success		200			{object}	serializer.ListWorkspaceLinkedSystemResOutput
+//	@Failure		400			{object}	bkerrs.GinErrorOutput
+//	@Router			/workspaces/{workspaceID}/linked-system-resources [get]
+func (h *Handler) ListWorkspaceLinkedSystemRes(c *gin.Context) {
+	var uriInput serializer.WorkspaceURIInput
+	if err := ginutils.BindURI(c, &uriInput); err != nil {
+		bkerrs.AbortWithErr(c, err)
+		return
+	}
+
+	ctx := c.Request.Context()
+	ws, err := ginperm.ValidateWorkspaceByID(ctx, h.registry, uriInput.WorkspaceID, ginperm.TypeView)
+	if err != nil {
+		bkerrs.AbortWithErr(c, err)
+		return
+	}
+
+	resources, err := statechange.ListLinkedSystemRes(ctx, h.registry.DB, ws)
+	if err != nil {
+		bkerrs.AbortWithErr(c, errors.Wrapf(err, "list linked resources of workspace %s", ws.ID))
+		return
+	}
+	ginutils.OK(c, serializer.ListWorkspaceLinkedSystemResOutput{
+		Data: serializer.NewLinkedSystemResOutputObjs(resources),
+	})
+}
+
+// DisableWorkspaceLinkedSystemRes 停用已停用工作空间的关联资源（补停）。
+//
+// 单个资源停用失败不影响其他资源，结果中返回每个资源的停用结果
+//
+//	@ID				DisableWorkspaceLinkedSystemRes
+//	@Summary		停用已停用工作空间的关联资源
+//	@Tags			workspace
+//	@Accept			json
+//	@Produce		json
+//	@Security		BkUserInfo
+//	@Security		BkUserCredential
+//	@Param			workspaceID	path		string											true	"工作空间 ID"
+//	@Param			body		body		serializer.DisableWorkspaceLinkedSystemResInput	true	"停用关联资源请求"
+//	@Success		200			{object}	serializer.DisableWorkspaceLinkedSystemResOutput
+//	@Failure		400			{object}	bkerrs.GinErrorOutput
+//	@Router			/workspaces/{workspaceID}/linked-system-resources/disable [post]
+func (h *Handler) DisableWorkspaceLinkedSystemRes(c *gin.Context) {
+	var uriInput serializer.WorkspaceURIInput
+	var input serializer.DisableWorkspaceLinkedSystemResInput
+	if err := ginutils.BindURIJSON(c, &uriInput, &input); err != nil {
+		bkerrs.AbortWithErr(c, err)
+		return
+	}
+
+	ctx := c.Request.Context()
+	if _, err := ginperm.ValidateWorkspaceByID(ctx, h.registry, uriInput.WorkspaceID, ginperm.TypeEdit); err != nil {
+		bkerrs.AbortWithErr(c, err)
+		return
+	}
+
+	results, err := statechange.NewWorkspaceStateChanger(h.registry.DB, uriInput.WorkspaceID).
+		DisableLinkedSystemRes(ctx, input.LinkedSystemRes)
+	if err != nil {
+		bkerrs.AbortWithErr(c,
+			errors.Wrapf(err, "disable linked resources of workspace %s", uriInput.WorkspaceID), stateChangeRules)
 		return
 	}
 
@@ -1001,13 +936,16 @@ func (h *Handler) SetWorkspaceState(c *gin.Context) {
 		ctx,
 		audit.OperationTypeUpdate,
 		audit.ResourceTypeWorkspace,
-		ws.ID,
-		audit.WithDataBefore(rawWs),
-		audit.WithDataAfter(ws),
-		audit.WithWorkspaceID(ws.ID),
+		uriInput.WorkspaceID,
+		audit.WithExtras(map[string]any{"linkedSystemResources": results}),
+		audit.WithWorkspaceID(uriInput.WorkspaceID),
 	)
 
-	ginutils.OK(c, serializer.EmptyOutput{})
+	ginutils.OK(c, serializer.DisableWorkspaceLinkedSystemResOutput{
+		Data: &serializer.DisableWorkspaceLinkedSystemResOutputObj{
+			LinkedSystemRes: serializer.NewLinkedSystemResResultOutputObjs(results),
+		},
+	})
 }
 
 // DeleteWorkspace 删除工作空间。
@@ -1076,22 +1014,6 @@ func (h *Handler) canEditWorkspace(ctx context.Context, workspaceID string) bool
 	return perm.NewManager().HasEditWorkspacePerm(ctx, workspaceID) == nil
 }
 
-// validateWorkspaceCreatable checks whether the current user can create workspaces:
-// platform administrators always can, other users need the create permission granted in IAM.
-func (h *Handler) validateWorkspaceCreatable(ctx context.Context) error {
-	isPlatAdmin, err := platmgtadmin.NewService(h.registry.DB).IsAdmin(ctx, auth.MustGetUser(ctx).ID)
-	if err != nil {
-		return errors.Wrap(err, "check platform administrator permission")
-	}
-	if isPlatAdmin {
-		return nil
-	}
-	if err = perm.NewManager().HasCreateWorkspacePerm(ctx); err != nil {
-		return bkerrs.Wrap(err, bkerrs.ErrCodeNoPermission, i18n.Msg("no permission to create workspaces"))
-	}
-	return nil
-}
-
 // hasActiveDeploymentsInWorkspace checks whether any app in the workspace has
 // an active (non-uninstalled) deployment. It reuses the per-app
 // HasActiveDeployments method from each deploy record store, matching the same
@@ -1141,4 +1063,52 @@ func ClassifyEnsureBkSystemsErr(err error) bkerrs.ErrCode {
 	default:
 		return bkerrs.ErrCodeInternalServerError
 	}
+}
+
+// stateChangeRules 启停工作空间与关联资源的领域错误映射
+var stateChangeRules = bkerrs.Rules(
+	bkerrs.WhenIs(statechange.ErrStateChanging, bkerrs.ErrCodeAborted,
+		i18n.Msg("workspace state is being changed by another request, please retry later")),
+	bkerrs.WhenIs(statechange.ErrWorkspaceNotDisabled, bkerrs.ErrCodeInvalidRequest,
+		i18n.Msg("Linked resources can only be disabled separately after the workspace is disabled")),
+	bkerrs.WhenIs(statechange.ErrLinkedSystemResInUse, bkerrs.ErrCodeInvalidRequest,
+		i18n.Msg("the resource is still used by other workspaces and can not be disabled with this workspace")),
+	bkerrs.WhenIs(statechange.ErrLinkedSystemResNotOperable, bkerrs.ErrCodeInvalidRequest,
+		i18n.Msg("the resource is not linked to the workspace or can not be disabled by BKMS")),
+	bkerrs.WhenIsFunc(statechange.ErrDisabled, func(error) *bkerrs.Error {
+		return bkerrs.NewLinkedSystemResStateChangeDisabled()
+	}),
+	bkerrs.WhenAs(newLinkedSystemResEnableFailedErr),
+)
+
+// newLinkedSystemResEnableFailedErr 生成关联资源启用失败的错误，每个失败的资源对应一条 detail。
+//
+// 平台不可用或无法识别的错误不是请求本身的问题，返回 500，避免被当成调用方错误告警；
+// 资源不存在、无权限返回 400。混合失败时只要有平台侧故障就返回 500
+func newLinkedSystemResEnableFailedErr(err error, e *statechange.LinkedSystemResEnableError) *bkerrs.Error {
+	failed := e.Failed()
+	details := lo.Map(failed, func(r statechange.LinkedSystemResResult, _ int) bkerrs.Detail {
+		return bkerrs.NewDetail(
+			bkerrs.ErrDetailCodeLinkedSystemResEnableFailed,
+			fmt.Sprintf("enable %s resource %s failed: %s", r.System, r.ID, cmp.Or(r.Detail, string(r.Reason))),
+			bkerrs.WithSystem(bkerrs.SystemName),
+			bkerrs.WithModule(string(r.System)),
+			bkerrs.WithExtras(map[string]string{
+				"id":        r.ID,
+				"name":      r.Name,
+				"reason":    string(r.Reason),
+				"requestID": r.RequestID,
+			}),
+		)
+	})
+	platformFault := lo.SomeBy(failed, func(r statechange.LinkedSystemResResult) bool {
+		return lo.Contains([]statechange.LinkedSystemResFailureReason{
+			statechange.LinkedSystemResFailureUnavailable, statechange.LinkedSystemResFailureUnknown,
+		}, r.Reason)
+	})
+	if platformFault {
+		return bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "enable linked resources").SetDetails(details...)
+	}
+	return bkerrs.Wrap(err, bkerrs.ErrCodeInvalidRequest,
+		i18n.Msg("failed to enable linked resources, the workspace stays disabled")).SetDetails(details...)
 }

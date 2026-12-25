@@ -30,10 +30,12 @@ import (
 
 	bcsmanager "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/bkintegrations/bcs"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/bkintegrations/bkci"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/bkintegrations/bkiam/role"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/bkintegrations/bkrepo"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/bkintegrations/cmdb"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/config"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/platformaccount"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/cloudapi/bcs"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/cloudapi/bkcc"
 	bkciapi "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/cloudapi/bkci"
@@ -99,6 +101,7 @@ func ensureBkSystemsWithSharedProjectIdentity(
 		createProjResp.Code,
 		bkciProjectID,
 		isBoundExistedBKCIProject,
+		isBoundExistedBKCIProject,
 		cmdbInfo,
 		bscpBinding,
 	), nil
@@ -144,6 +147,7 @@ func ensureBkSystemsWithIndependentBCSProject(
 		bcsProject.Code,
 		createProjResp.Code,
 		false,
+		boundBCSProject != nil,
 		cmdbInfo,
 		bscpBinding,
 	), nil
@@ -214,7 +218,8 @@ func initializeIndependentBKCIResources(
 
 func buildBkSystems(
 	createProjResp *bkci.Project, bcsProjectID, bcsProjectCode, bkciProjectID string,
-	isBoundExistedBKCIProject bool, cmdbInfo *cmdb.BusinessDetail, bscpBinding *BscpBinding,
+	isBoundExistedBKCIProject, isBoundExistedBCSProject bool,
+	cmdbInfo *cmdb.BusinessDetail, bscpBinding *BscpBinding,
 ) *BkSystems {
 	return &BkSystems{
 		// 蓝盾项目 Code, 可读唯一字符串，如：bkce
@@ -235,6 +240,8 @@ func buildBkSystems(
 		BscpCredentialID: bscpBinding.CredentialID,
 		// 表明用户创建项目时是否绑定了已有的蓝盾项目
 		IsBoundExistedBKCIProject: isBoundExistedBKCIProject,
+		// 表明用户创建项目时是否绑定了已有的 BCS 项目
+		IsBoundExistedBCSProject: isBoundExistedBCSProject,
 		// 运营产品 ID
 		ObsProductID: cmdbInfo.ObsProductID,
 		// 运营产品名称
@@ -389,12 +396,29 @@ func InitWorkspaceUser(ctx context.Context, id, displayName string, managers []s
 		return err
 	}
 
+	// 平台级虚拟账号加入管理员角色
+	return AddPlatformAccount(ctx, permMgr, id)
+}
+
+// AddPlatformAccount 把当前租户的平台级虚拟账号加入空间的管理员角色，未启用或该租户未配置时跳过；重复加入没有副作用
+func AddPlatformAccount(ctx context.Context, permMgr perm.Manager, workspaceID string) error {
+	account, ok := platformaccount.Get(ctx)
+	if !ok {
+		return nil
+	}
+	admin, err := permMgr.GetRole(ctx, workspaceID, role.BuiltinRoleCode.Admin)
+	if err != nil {
+		return errors.Wrapf(err, "get admin role of workspace %s", workspaceID)
+	}
+	if err = permMgr.AddRoleForUsers(ctx, admin.ID, []string{account.ID}); err != nil {
+		return errors.Wrapf(err, "add platform account to admin role of workspace %s", workspaceID)
+	}
 	return nil
 }
 
 // IndependentBCSProjectEnabled 为 true 时由 BKMS 独立创建/绑定 BCS 项目，不再复用蓝盾项目标识。
 func IndependentBCSProjectEnabled() bool {
-	return config.G != nil && config.G.FeatureIntegrations.EnableIndependentBCSProject
+	return config.G != nil && !config.G.FeatureIntegrations.DisableIndependentBCSProject
 }
 
 // ensureBCSProjectNotBound 检查 BCS 项目未被其他工作空间绑定。

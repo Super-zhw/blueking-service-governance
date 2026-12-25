@@ -81,21 +81,27 @@ type PaginatedHelmDeployRecords struct {
 	Results []HelmDeployRecord `json:"results"`
 }
 
-// AppModelDeployOptions AppModel 部署参数
-type AppModelDeployOptions struct {
+// BKMSAppDeployOptions bkmsApp 部署参数
+type BKMSAppDeployOptions struct {
 	// ImageTag 部署的镜像版本
 	ImageTag string `json:"imageTag" yaml:"imageTag" validate:"required"`
 
 	// Replicas 副本数/实例数量，发布实例数量必须大于或等于 1（必填）
 	Replicas uint64 `json:"replicas" yaml:"replicas" validate:"required,gte=1"`
 
+	// RolloutStrategyID rollout 策略 ID，指定时按该策略分批更新实例（仅 rollout 使用）；请求字段沿用服务端的 releaseStrategyID
+	RolloutStrategyID string `json:"releaseStrategyID" yaml:"releaseStrategyID"`
+
+	// ConfigOnly 仅更新配置。为 true 时服务端要求镜像仓库和 Tag 与当前工作负载一致
+	ConfigOnly bool `json:"configOnly" yaml:"configOnly"`
+
 	// fixme 暂时不支持泳道
 	// TrafficLaneName 部署的泳道名称（空字符串表示不使用泳道）
 	TrafficLaneName string `json:"trafficLaneName" yaml:"trafficLaneName"`
 }
 
-// AppModelDeployRecord 部署记录
-type AppModelDeployRecord struct {
+// BKMSAppDeployRecord bkmsApp 部署记录
+type BKMSAppDeployRecord struct {
 	// ID 部署记录 ID
 	ID string `json:"id" yaml:"id"`
 
@@ -127,31 +133,33 @@ type AppModelDeployRecord struct {
 	UpdatedAt string `json:"updatedAt" yaml:"updatedAt"`
 }
 
-// AppModelDeployRecordsRespData 部署记录返回数据
-type AppModelDeployRecordsRespData struct {
+// BKMSAppDeployRecordsRespData 部署记录返回数据
+type BKMSAppDeployRecordsRespData struct {
 	// Count 总数
 	Count string `json:"count"`
 
 	// Results 部署记录
-	Results []AppModelDeployRecord `json:"results"`
+	Results []BKMSAppDeployRecord `json:"results"`
 }
 
-// AppModelDeployRecordsResp 部署记录返回
-type AppModelDeployRecordsResp struct {
+// BKMSAppDeployRecordsResp 部署记录返回
+type BKMSAppDeployRecordsResp struct {
 	// Data 返回数据
-	Data AppModelDeployRecordsRespData `json:"data"`
+	Data BKMSAppDeployRecordsRespData `json:"data"`
 }
 
 // --- Precheck types ---
 
 // DeployPrecheckResult 部署前检查结果
 type DeployPrecheckResult struct {
-	// Passed 是否通过，由 UndefinedVars 与 MissingRequiredClusterAddons 是否为空推导
-	Passed bool `json:"-" yaml:"passed"`
+	// Passed 是否通过，由各阻断项列表是否均为空推导（服务端不返回该字段）
+	Passed bool `json:"passed" yaml:"passed"`
 	// UndefinedVars 未定义的环境变量列表
 	UndefinedVars []UndefinedEnvVar `json:"undefinedVars" yaml:"undefinedVars"`
 	// MissingRequiredClusterAddons 缺失的必选集群组件标识及展示名
 	MissingRequiredClusterAddons []ClusterAddonReference `json:"missingRequiredClusterAddons" yaml:"missingRequiredClusterAddons"`
+	// UnsupportedComponents 环境与其他环境共用命名空间时不支持使用的组件名，非空时不能部署
+	UnsupportedComponents []string `json:"unsupportedComponents" yaml:"unsupportedComponents"`
 }
 
 // ClusterAddonReference 包含用于关联组件的稳定标识和展示名。
@@ -168,7 +176,12 @@ func (r *DeployPrecheckResult) Normalize() {
 	if r.MissingRequiredClusterAddons == nil {
 		r.MissingRequiredClusterAddons = []ClusterAddonReference{}
 	}
-	r.Passed = len(r.UndefinedVars) == 0 && len(r.MissingRequiredClusterAddons) == 0
+	if r.UnsupportedComponents == nil {
+		r.UnsupportedComponents = []string{}
+	}
+	r.Passed = len(r.UndefinedVars) == 0 &&
+		len(r.MissingRequiredClusterAddons) == 0 &&
+		len(r.UnsupportedComponents) == 0
 }
 
 // UndefinedEnvVar 未定义的环境变量

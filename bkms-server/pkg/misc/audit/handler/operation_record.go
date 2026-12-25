@@ -20,18 +20,23 @@
 package handler
 
 import (
+	"context"
+
 	"github.com/gin-gonic/gin"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
+	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
 	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
+	infrasperm "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/perm"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/audit"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/audit/serializer"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/perm"
 	storereg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 )
 
 var _ audit.Handler = (*Handler)(nil)
@@ -90,6 +95,12 @@ func (h *Handler) ListOperationRecords(c *gin.Context) {
 		return
 	}
 
+	// 按应用查看权限过滤应用级审计记录，全部应用可见时不过滤（保留已删应用的记录）
+	if opts.VisibleAppIDs, err = h.listVisibleAppIDs(ctx, uriInput.WorkspaceID); err != nil {
+		bkerrs.AbortWithErr(c, err)
+		return
+	}
+
 	page, err := audit.ListRecords(ctx, h.registry.DB, opts)
 	if err != nil {
 		bkerrs.AbortWithErr(c, errors.Wrap(err, "list operation records"))
@@ -109,7 +120,7 @@ func (h *Handler) ListOperationRecords(c *gin.Context) {
 		if e, ok := envMap[record.Group.EnvName]; ok {
 			env = &e
 		}
-		results = append(results, new(serializer.OperationRecordOutputObj).FromModel(record, env))
+		results = append(results, new(serializer.OperationRecordOutputObj).FromModel(ctx, record, env))
 	}
 
 	ginutils.OK(c, serializer.ListOperationRecordsOutput{
@@ -132,12 +143,13 @@ func (h *Handler) ListOperationRecords(c *gin.Context) {
 //	@Failure		500	{object}	bkerrs.GinErrorOutput
 //	@Router			/operation-records/filter-options [get]
 func (h *Handler) ListOperationRecordFilterOptions(c *gin.Context) {
+	ctx := c.Request.Context()
 	// 可选的资源类型
 	resourceTypes := make([]*serializer.FilterOptionOutputObj, 0, len(audit.AllResourceTypes))
 	for _, resourceType := range audit.AllResourceTypes {
 		resourceTypes = append(resourceTypes, &serializer.FilterOptionOutputObj{
 			Value:       string(resourceType),
-			DisplayName: resourceType.DisplayName(),
+			DisplayName: serializer.ResourceTypeDisplayName(ctx, resourceType),
 		})
 	}
 	// 可选的操作类型
@@ -145,7 +157,7 @@ func (h *Handler) ListOperationRecordFilterOptions(c *gin.Context) {
 	for _, operationType := range audit.AllOperationTypes {
 		operationTypes = append(operationTypes, &serializer.FilterOptionOutputObj{
 			Value:       string(operationType),
-			DisplayName: operationType.DisplayName(),
+			DisplayName: serializer.OperationTypeDisplayName(ctx, operationType),
 		})
 	}
 	// 可选的操作结果
@@ -153,7 +165,7 @@ func (h *Handler) ListOperationRecordFilterOptions(c *gin.Context) {
 	for _, result := range audit.AllOperationResults {
 		operationResults = append(operationResults, &serializer.FilterOptionOutputObj{
 			Value:       string(result),
-			DisplayName: result.DisplayName(),
+			DisplayName: serializer.ResultDisplayName(ctx, result),
 		})
 	}
 
@@ -164,4 +176,24 @@ func (h *Handler) ListOperationRecordFilterOptions(c *gin.Context) {
 			OperationResults: operationResults,
 		},
 	})
+}
+
+// listVisibleAppIDs 返回当前用户在空间内可查看的应用 ID 列表；全部应用可见时返回 nil 以避免过滤已删除应用的记录。
+func (h *Handler) listVisibleAppIDs(ctx context.Context, workspaceID string) ([]string, error) {
+	apps, err := store.Of(h.registry.DB, bkmsapp.AppMeta).List(ctx, bkmsapp.InWorkspace(workspaceID))
+	if err != nil {
+		return nil, bkerrs.Wrapf(err, bkerrs.ErrCodeInternalServerError, "list apps of workspace %s", workspaceID)
+	}
+	if len(apps) == 0 {
+		return nil, nil
+	}
+	appIDs := lo.Map(apps, func(app bkmsapp.Application, _ int) string { return app.ID })
+	viewable, err := infrasperm.NewManager().FilterViewableApps(ctx, workspaceID, appIDs)
+	if err != nil {
+		return nil, bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "filter viewable apps")
+	}
+	if viewable.Size() == len(apps) {
+		return nil, nil
+	}
+	return append([]string{}, viewable.ToSlice()...), nil
 }

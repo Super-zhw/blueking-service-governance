@@ -42,7 +42,7 @@ var _ = Describe("ProjectManager", func() {
 
 	BeforeEach(func() {
 		ctx = context.Background()
-		user = auth.User{ID: "tester"}
+		user = auth.NewUserByID("tester")
 		manager = NewProjectManager()
 	})
 
@@ -209,6 +209,25 @@ var _ = Describe("AddBCSProjectTenantPrefix", func() {
 	It("keeps the code when multi-tenant mode is disabled", func() {
 		ctx := tenant.WithTenantID(context.Background(), "tenant-a")
 		Expect(AddBCSProjectTenantPrefix(ctx, "bkms-ws")).To(Equal("bkms-ws"))
+	})
+})
+
+var _ = Describe("TrimBCSProjectTenantPrefix", func() {
+	It("trims the tenant prefix in multi-tenant mode", func() {
+		enableMultiTenantMode()
+		ctx := tenant.WithTenantID(context.Background(), "tenant-a")
+		Expect(TrimBCSProjectTenantPrefix(ctx, "tenant-a-bkms-ws")).To(Equal("bkms-ws"))
+	})
+
+	It("keeps a code with the prefix of another tenant", func() {
+		enableMultiTenantMode()
+		ctx := tenant.WithTenantID(context.Background(), "tenant-a")
+		Expect(TrimBCSProjectTenantPrefix(ctx, "tenant-b-bkms-ws")).To(Equal("tenant-b-bkms-ws"))
+	})
+
+	It("keeps the code when multi-tenant mode is disabled", func() {
+		ctx := tenant.WithTenantID(context.Background(), "tenant-a")
+		Expect(TrimBCSProjectTenantPrefix(ctx, "tenant-a-bkms-ws")).To(Equal("tenant-a-bkms-ws"))
 	})
 })
 

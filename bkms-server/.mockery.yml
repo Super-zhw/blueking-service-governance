@@ -27,6 +27,10 @@ packages:
       pkgname: env_test
     interfaces:
       FeatureEnvNamespaceInitializer:
+      FeatureEnvAppSpecInitializer:
+  github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account:
+    interfaces:
+      LoginAuthenticator:
   github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth:
     interfaces:
       AuthBackend:

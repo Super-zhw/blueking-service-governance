@@ -51,7 +51,6 @@ var _ = Describe("Builder", func() {
 	var ctx context.Context
 	var diApp *fxtest.App
 	var appStore *bkmsapp.ApplicationStore
-	var buildConfigStore *build.ConfigStore
 	var envSvc *env.EnvService
 	var db *mongo.Database
 	var builderSvc *workload.BuilderService
@@ -75,7 +74,6 @@ var _ = Describe("Builder", func() {
 		)
 		diApp.RequireStart()
 		db = testutil.NewDB(GinkgoT())
-		buildConfigStore = testutil.NewStore(GinkgoT(), build.ConfigMeta)
 	})
 
 	AfterEach(func() {
@@ -116,7 +114,7 @@ var _ = Describe("Builder", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			By("seed build config")
-			err = buildConfigStore.Create(ctx, &build.Config{
+			err = build.CreateAppBuildConfig(ctx, db, &build.AppBuildConfig{
 				AppID:      app.ID,
 				SourceType: build.SourceTypeImageRegistry,
 				Image: &build.ImageConfig{
@@ -124,7 +122,7 @@ var _ = Describe("Builder", func() {
 					Username: "user",
 					Password: "pass",
 				},
-			})
+			}, "")
 			Expect(err).NotTo(HaveOccurred())
 
 			builder = workload.NewBuilder(builderSvc, app, appModel)
@@ -211,17 +209,22 @@ var _ = Describe("Builder", func() {
 			Expect(err).NotTo(HaveOccurred())
 			gd := asGameDeployment(result)
 
-			Expect(gd.Spec.Template.Spec.ImagePullSecrets).To(ContainElement(corev1.LocalObjectReference{
-				Name: secret.ResolveImagePullSecretName(app.WorkspaceID, app.ID, &build.Config{
-					AppID:      app.ID,
-					SourceType: build.SourceTypeImageRegistry,
-					Image: &build.ImageConfig{
-						Name:     "registry.example.com/group/app",
-						Username: "user",
-						Password: "pass",
-					},
-				}),
-			}))
+			cfg, err := build.GetAppBuildConfig(ctx, db, app.ID)
+			Expect(err).NotTo(HaveOccurred())
+			appSecret := secret.ResolveImagePullSecretName(app.WorkspaceID, app.ID, cfg)
+			Expect(
+				gd.Spec.Template.Spec.ImagePullSecrets,
+			).To(ContainElement(corev1.LocalObjectReference{Name: appSecret}))
+
+			// 部署开始后即使库中已经改成匿名拉取，也应沿用解析镜像时的凭证
+			anonymous := *cfg
+			anonymous.Image = &build.ImageConfig{Name: cfg.Image.Name}
+			Expect(build.UpdateAppBuildConfig(ctx, db, &anonymous, "")).To(Succeed())
+			result, err = builder.BuildWithConfig(ctx, cfg, envObj)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(asGameDeployment(result).Spec.Template.Spec.ImagePullSecrets).To(
+				ContainElement(corev1.LocalObjectReference{Name: appSecret}),
+			)
 		})
 
 		It("should keep only system labels when no custom labels/annotations are set", func() {

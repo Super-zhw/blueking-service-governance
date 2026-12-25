@@ -22,9 +22,11 @@
   <div
     v-else
     class="flex flex-col h-full flex-nowrap"
+    :class="{ 'is-english': isEnglish }"
   >
     <NoticeComponent
       :api-url="bkNoticeApiUrl"
+      :headers-fn="noticeRequestHeaders"
       @show-alert-change="handleShowAlertChange"
     />
     <Navigation
@@ -79,7 +81,10 @@
             </span>
           </template>
           <template #right>
-            <UserInfo />
+            <div class="flex items-center">
+              <LanguageSwitcher />
+              <UserInfo />
+            </div>
           </template>
         </FlexRow>
       </template>
@@ -94,12 +99,13 @@
   import { computed, onBeforeMount, ref, watch } from 'vue';
 
   import NoticeComponent from '@blueking/notice-component';
-  import { useHead } from '@vueuse/head';
   import { Divider, Navigation } from 'bkui-vue';
   import { useI18n } from 'vue-i18n';
   import { useRoute, useRouter } from 'vue-router';
+  import { getNoticeApiUrl, getNoticeRequestHeaders } from '~/common/bk-notice';
   import ApplyPerm from '~/components/apply-perm.vue';
   import { useEventBus } from '~/composables/use-event-bus';
+  import { useLanguage } from '~/composables/use-language';
   import usePlatform from '~/composables/use-platform';
   // import { useTheme } from '~/composables/use-theme';
   import { useFrontendFeaturesStore } from '~/stores/frontend-features';
@@ -112,6 +118,7 @@
   import '@blueking/notice-component/dist/style.css';
 
   const { t } = useI18n();
+  const { isEnglish } = useLanguage();
 
   // 多主题：顶栏切换入口已移除，切换逻辑暂不启用
   // const { isDark, toggleTheme } = useTheme();
@@ -127,21 +134,17 @@
   // 前端功能开关store
   const frontendFeaturesStore = useFrontendFeaturesStore();
 
-  // 通知组件apiUrl
-  const bkNoticeApiUrl = computed(() => {
-    const env = import.meta.env.BK_NODE_ENV === 'production' ? 'prod' : 'stage';
-    const template = import.meta.env.BK_API_URL_TMPL || '';
-    if (!template) return '';
-    return template.includes('{api_name}')
-      ? `${template.replace('{api_name}', 'bk-notice')}/${env}/apigw/v1/get_user_announcement?platform=bkms`
-      : template;
-  });
+  // 通知组件 apiUrl。网关模板走同源代理，由 nginx / vite 把 X-Bk-Tenant-Id 转到公告网关。
+  const bkNoticeApiUrl = getNoticeApiUrl();
+
+  function noticeRequestHeaders() {
+    return getNoticeRequestHeaders(bkNoticeApiUrl, userStore.tenantId);
+  }
 
   const isNoticeShow = ref(false);
 
   // 蓝鲸平台相关配置hook
-  const { platformConfig, getPlatformInfo } = usePlatform();
-  const appName = computed(() => platformConfig.i18n.productName);
+  const { getPlatformInfo } = usePlatform();
 
   // iframe 首次加载时 route.name 尚未 resolve，先按 router history 的同步位置判断，避免全局 header 一闪而过。
   // 用 history.location 而非 window.location.hash：SSR/memory history 下同样可用，语义也跟路由一致。
@@ -190,27 +193,6 @@
     },
   );
 
-  // 设置title
-  watch(appName, () => {
-    // https://github.com/vueuse/head
-    useHead({
-      title: appName.value,
-      meta: [
-        {
-          name: 'description',
-          content: '',
-        },
-      ],
-      link: [
-        {
-          rel: 'icon',
-          type: 'image/svg+xml',
-          href: () => '/favicon.svg',
-        },
-      ],
-    });
-  });
-
   onBeforeMount(() => {
     // 刷新或直接打开空间页时，路由上的 space 不会再次变化，上面的 watch 不会执行。
     // 这里只在全局空间还是空时补上，不重建 RouterView，避免把正在填写的页面状态清掉。
@@ -230,7 +212,12 @@
   });
 </script>
 <style lang="postcss" scoped>
-  :deep(.bk-navigation-title) {
+  /* 仅作用于顶栏 logo/空间选择区域；勿命中 left-right 侧栏 title，否则 flex-basis 会变成高度 */
+  :deep(.bk-navigation-header .bk-navigation-title) {
     flex: 0 0 360px;
+  }
+
+  .is-english :deep(.bk-navigation-header .bk-navigation-title) {
+    flex: 0 0 390px;
   }
 </style>

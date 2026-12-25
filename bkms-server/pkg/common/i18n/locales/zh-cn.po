@@ -99,6 +99,10 @@ msgstr "当前环境未启用 BSCP 配置服务"
 msgid "kube-insight is disabled in current environment"
 msgstr "当前环境未启用集群诊断（KubeInsight）服务"
 
+#: pkg/common/bkerrs/linked_system_res.go
+msgid "linked system resource state change is disabled in current environment"
+msgstr "当前环境未启用工作空间关联资源启停"
+
 #: pkg/infras/cloudapi/bscp/apierrs/apierrs.go
 msgid "no permission to access bscp resources"
 msgstr "无权访问 BSCP 资源，请先申请对应业务的权限"
@@ -658,10 +662,6 @@ msgid "bkci project of the workspace is not initialized"
 msgstr "工作空间的蓝盾项目尚未初始化"
 
 
-#: pkg/core/app/handler/app_taf.go
-msgid "bkmsApp apps must use startup configuration"
-msgstr "bkmsApp 应用必须使用启动配置"
-
 #: pkg/extension/bscpcfg/handler/env_binding.go
 msgid "bscp config binding already exists for app %s in environment %s"
 msgstr "应用 %s 在环境 %s 中已存在 BSCP 配置绑定"
@@ -1036,6 +1036,10 @@ msgid "image registry password is required"
 msgstr "镜像仓库密码不能为空"
 
 #: pkg/workload/image/handler/image.go
+msgid "cannot access the image registry, check the registry credentials and pull permissions"
+msgstr "无法访问镜像仓库，请检查仓库账号、密码及镜像拉取权限"
+
+#: pkg/workload/image/handler/image.go
 msgid "image repository is empty or not found"
 msgstr "镜像仓库为空或不存在"
 
@@ -1164,8 +1168,8 @@ msgid "invalid image registry address, expected host/namespace without a protoco
 msgstr "镜像仓库地址不合法，应为不带协议前缀的 host/namespace"
 
 #: pkg/build/build/handler/config_builder.go
-msgid "invalid image registry credentials"
-msgstr "镜像仓库凭证不合法"
+msgid "invalid image repository or credentials"
+msgstr "镜像仓库地址或凭证不合法"
 
 #: pkg/build/build/handler/build.go
 msgid "invalid platform build image configuration"
@@ -1588,8 +1592,8 @@ msgid "template content is required"
 msgstr "模板内容不能为空"
 
 #: pkg/workload/appmodelcore/frameworkcfgtmpl/handler/handler.go
-msgid "template name %s is reserved for the builtin template"
-msgstr "模板名称 %s 为内置模板保留，请换一个名称"
+msgid "template name is reserved for the builtin template"
+msgstr "该模板名称为平台内置模板保留，请换一个名称"
 
 #: pkg/workload/appmodelcore/frameworkcfgtmpl/handler/handler.go
 msgid "template name cannot exceed %d characters"
@@ -1622,6 +1626,22 @@ msgstr "蓝鲸监控中不存在 APM 应用 %d"
 #: pkg/core/app/handler/app.go
 msgid "feature environments cannot be set as visible environments: %s"
 msgstr "特性环境不能设为可见环境：%s"
+
+#: pkg/core/workspace/handler/workspace.go
+msgid "failed to enable linked resources, the workspace stays disabled"
+msgstr "关联资源启用失败，工作空间保持停用"
+
+#: pkg/core/workspace/handler/workspace.go
+msgid "Linked resources can only be disabled separately after the workspace is disabled"
+msgstr "工作空间停用后才能单独停用关联资源"
+
+#: pkg/core/workspace/handler/workspace.go
+msgid "the resource is not linked to the workspace or can not be disabled by BKMS"
+msgstr "工作空间未关联该资源，或该资源不支持由 BKMS 停用"
+
+#: pkg/core/workspace/handler/workspace.go
+msgid "workspace state is being changed by another request, please retry later"
+msgstr "工作空间状态正在被其他请求修改，请稍后重试"
 
 #: pkg/core/workspace/cluster/apierrs/apierrs.go
 msgid "cluster does not belong to the BCS project of the workspace"
@@ -1683,10 +1703,6 @@ msgstr "不允许跨站发起写请求"
 msgid "helm repository address is not allowed"
 msgstr "不允许使用该 Helm 仓库地址"
 
-#: pkg/core/workspace/handler/workspace.go
-msgid "no permission to create workspaces"
-msgstr "没有创建工作空间的权限"
-
 #: pkg/extension/component/handler/component_def.go
 msgid "only platform administrators can create or modify global component definitions"
 msgstr "只有平台管理员可以创建或修改全局生效的组件定义"
@@ -1726,3 +1742,411 @@ msgstr "生效环境必须使用同一个北极星接入点"
 #: pkg/extension/addon/polaris/apierrs/apierrs.go
 msgid "the polaris access point does not support weight factor or dynamic weight"
 msgstr "该北极星接入点不支持权重因子与动态权重"
+
+#: pkg/core/env/clusteraddon/handler/cluster_addon.go
+msgid "installing or updating cluster addons on shared cluster %s is not allowed"
+msgstr "不允许安装或更新共享集群 %s 上的集群插件"
+
+#: pkg/deploy/releasestrategy/builtin.go
+msgid "Three-batch gray release (1 pod, 50%, full)"
+msgstr "分三批灰度(1个,50%,全量)"
+
+#: pkg/deploy/releasestrategy/builtin.go
+msgid "Four-batch gray release (1 pod, 33%, 66%, full)"
+msgstr "分四批灰度(1个,33%,66%,全量)"
+
+#: pkg/deploy/releasestrategy/builtin.go
+msgid "Five-batch gray release (1 pod, 25%, 50%, 75%, full)"
+msgstr "分五批灰度(1个,25%,50%,75%,全量)"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Create"
+msgstr "创建"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Update"
+msgstr "更新"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Rollback"
+msgstr "回滚"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Delete"
+msgstr "删除"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Build"
+msgstr "构建"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Deploy"
+msgstr "部署"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Uninstall"
+msgstr "卸载"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Scale"
+msgstr "扩缩容"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Gray Release"
+msgstr "灰度"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Execute"
+msgstr "执行"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Hot Update"
+msgstr "热更新"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Process Restart"
+msgstr "进程重启"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Continue Release"
+msgstr "继续发布"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Pause"
+msgstr "暂停"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Rollback Previous Batch"
+msgstr "回退上一批"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Skip Remaining Batches"
+msgstr "跳过剩余批次"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "View Sensitive Information"
+msgstr "查看敏感信息"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Workspace"
+msgstr "工作空间"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Environment"
+msgstr "环境"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Application"
+msgstr "应用"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Application Instance"
+msgstr "应用实例"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Component Definition"
+msgstr "组件定义"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Cluster Addon"
+msgstr "集群插件"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Port Pool"
+msgstr "端口池"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Alert Strategy"
+msgstr "告警策略"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Dashboard"
+msgstr "仪表盘"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Framework Config Template"
+msgstr "框架配置模板"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Build Node"
+msgstr "构建机"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Display Name"
+msgstr "展示名称"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Helm Configuration"
+msgstr "Helm 配置"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Application Model"
+msgstr "应用模型"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Configuration File"
+msgstr "配置文件"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Build Configuration"
+msgstr "构建配置"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Workspace Role"
+msgstr "空间角色"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Application Components"
+msgstr "应用组件"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Workspace Component"
+msgstr "空间组件"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Application Default Configuration"
+msgstr "应用默认配置"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Release Strategy"
+msgstr "发布策略"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Replicas"
+msgstr "副本数"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Port Forward"
+msgstr "端口转发"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Admin Command"
+msgstr "管理命令"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Environment Variables"
+msgstr "环境变量"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Scoped Environment Variables"
+msgstr "作用域环境变量"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Polaris"
+msgstr "北极星"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Auto Scaling Configuration"
+msgstr "自动扩缩容配置"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "HostPort Mapping"
+msgstr "HostPort 端口映射"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Visible Environments"
+msgstr "可见环境"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Image Registry"
+msgstr "镜像仓库"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Batch Release"
+msgstr "分批发布"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Polaris Access Point"
+msgstr "北极星接入点"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Cluster Token"
+msgstr "集群 Token"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Workspace Cluster"
+msgstr "空间集群"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Success"
+msgstr "成功"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Failed"
+msgstr "失败"
+
+#: pkg/platmgt/admin/role.go
+msgid "Platform Administrator"
+msgstr "平台管理员"
+
+#: pkg/workload/appmodelcore/frameworkcfgtmpl/builtin.go
+msgid "Platform Default"
+msgstr "平台默认"
+
+#: pkg/observability/bkmonitor/alert/strategy/default_templates.go
+msgid "Abnormal container restarts"
+msgstr "容器异常重启"
+
+#: pkg/observability/bkmonitor/alert/strategy/default_templates.go
+msgid "High CPU usage"
+msgstr "CPU 使用率过高"
+
+#: pkg/observability/bkmonitor/alert/strategy/default_templates.go
+msgid "High memory usage"
+msgstr "内存使用率过高"
+
+#: pkg/core/workspace/handler/workspace.go
+msgid "the resource is still used by other workspaces and can not be disabled with this workspace"
+msgstr "该资源还在被其他空间使用，不能随本空间停用"
+
+#: pkg/deploy/crossenv/apierrs/apierrs.go
+msgid "in-place restart is not supported on federation clusters"
+msgstr "联邦集群不支持原地重启"
+
+#: pkg/deploy/appmodel/apierrs/apierrs.go
+msgid "only deployed environments support this update method"
+msgstr "仅已部署的环境支持该更新方式"
+
+#: pkg/deploy/crossenv/apierrs/apierrs.go
+msgid "the environment is being uninstalled, deployment is not allowed for now"
+msgstr "该环境正在卸载中，暂不支持发起部署"
+
+#: pkg/deploy/handler/cross_env_deploy.go
+msgid "duplicate target environment %s"
+msgstr "目标环境 %s 重复"
+
+#: pkg/deploy/handler/cross_env_deploy.go
+msgid "image tag is required when updating the image"
+msgstr "更新镜像时必须指定镜像标签"
+
+#: pkg/deploy/crossenv/apierrs/apierrs.go
+msgid "the environment has been rolled back, please redeploy"
+msgstr "该环境处于回滚状态，请重新发布"
+
+#: pkg/workload/instance/handler/event.go
+msgid "instances %s not found"
+msgstr "实例 %s 不存在"
+
+#: pkg/misc/audit/serializer/display_name.go
+msgid "Build Source"
+msgstr "构建来源"
+
+#: pkg/build/image/store.go
+msgid "build config name already exists"
+msgstr "构建配置名称已存在"
+
+#: pkg/build/build/handler/build_config.go
+msgid "build configuration name is required"
+msgstr "构建配置名称不能为空"
+
+#: pkg/build/build/handler/build_config.go
+msgid "only code repository sources support multiple build configurations"
+msgstr "只有代码仓库来源支持多份构建配置"
+
+#: pkg/build/build/handler/build_config.go
+msgid "the build configuration is already the default"
+msgstr "该构建配置已经是默认配置"
+
+#: pkg/build/build/handler/build_config.go
+msgid "the build source type has changed, please refresh and try again"
+msgstr "构建来源类型已变更，请刷新后重试"
+
+#: pkg/build/build/handler/build_config.go
+msgid "the default build configuration cannot be deleted"
+msgstr "默认构建配置不能删除"
+
+#: pkg/build/build/handler/build_config.go
+msgid "this application type does not support managing build configurations"
+msgstr "该应用类型不支持管理构建配置"
+
+#: pkg/platmgt/runtimeimage/handler/handler.go
+msgid "invalid runtime image parameters"
+msgstr "基础镜像参数不合法"
+
+#: pkg/platmgt/runtimeimage/handler/handler.go
+msgid "remote image repository has no available tags"
+msgstr "远端镜像仓库中没有可用的 Tag"
+
+#: pkg/platmgt/runtimeimage/handler/handler.go
+msgid "remote image repository is unreachable or timed out"
+msgstr "无法访问远端镜像仓库或请求超时"
+
+#: pkg/platmgt/runtimeimage/handler/handler.go
+msgid "the repository name does not match the selected base image"
+msgstr "输入的镜像仓库地址与所选基础镜像不一致"
+
+#: pkg/platmgt/runtimeimage/handler/handler.go
+msgid "this base image is used by an application build configuration and cannot be deleted"
+msgstr "该基础镜像正在被应用构建配置使用，无法删除。请先更换配置中的镜像，再尝试删除。"
+
+#: pkg/deploy/appmodel/apierrs/apierrs.go
+msgid "the current workload type does not support in-place update"
+msgstr "当前工作负载类型不支持原地更新"
+
+#: pkg/deploy/handler/appmodel_deploy_steps.go
+msgid "the image repository or tag has changed; select “Image + Configuration” to redeploy"
+msgstr "镜像仓库或镜像版本已发生变化，无法仅更新配置，请选择「镜像 + 配置」重新发布。"
+
+#: pkg/deploy/appmodel/apierrs/apierrs.go
+msgid "app or workspace registry settings changed; redeploy before updating instances"
+msgstr "应用或工作空间的镜像仓库配置（含凭证）已变更，请先重新部署应用，再更新实例"
+
+#: pkg/bkintegrations/bkci/apierrs/apierrs.go
+msgid "contact the BKCI project administrator to initialize the base image credential and retry"
+msgstr "请联系蓝盾项目管理员初始化基础镜像凭证后重试"
+
+#: pkg/build/autodeploy/handler/build_auto_deploy.go
+msgid "invalid build config ID"
+msgstr "构建配置 ID 不合法"
+
+#: pkg/core/app/handler/app_trpc.go
+msgid "changing app language is not supported"
+msgstr "不支持修改应用开发语言"
+
+#: pkg/core/env/handler/env.go
+msgid "cannot update type of feature environment"
+msgstr "不支持修改特性环境的类型"
+
+#: pkg/core/workspace/handler/role.go
+msgid "built-in roles cannot be modified, clone it as a custom role instead"
+msgstr "内置角色不可修改，请克隆为自定义角色后再编辑"
+
+#: pkg/core/workspace/handler/role.go
+msgid "cannot remove the last workspace admin"
+msgstr "不能移除最后一名工作空间管理员"
+
+#: pkg/core/workspace/handler/role.go
+msgid "invalid role definition"
+msgstr "角色定义不合法"
+
+#: pkg/core/workspace/handler/role.go
+msgid "only workspace admins can manage roles and members"
+msgstr "只有工作空间管理员可以管理角色和成员"
+
+#: pkg/core/workspace/handler/role.go
+msgid "role %s not found"
+msgstr "角色 %s 不存在"
+
+#: pkg/core/workspace/handler/role.go
+msgid "role name %s already exists"
+msgstr "角色名称 %s 已存在"
+
+#: pkg/core/workspace/handler/role.go
+msgid "role name is required"
+msgstr "角色名称不能为空"
+
+#: pkg/bkintegrations/bkiam/role/store.go
+msgid "role not found"
+msgstr "角色不存在"
+
+#: pkg/platmgt/workspace/admin/handler/handler.go
+msgid "workspace role not found"
+msgstr "工作空间角色不存在"
+
+#: pkg/bkintegrations/handler/bkmonitor.go
+msgid "BK-Monitor rejected the operation: %s"
+msgstr "蓝鲸监控拒绝了操作：%s"
+
+#: pkg/extension/depservice/handler/redis.go
+msgid "Redis instance scope is invalid"
+msgstr "Redis 实例的可用范围无效"

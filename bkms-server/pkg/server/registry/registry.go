@@ -30,6 +30,7 @@ import (
 	bkmsenv "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace"
 	wscluster "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace/cluster"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace/customrole"
 	releasestrategyhooks "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/releasestrategy/hooks"
 	polarisbinding "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris/accesspoint/binding"
 	polarisenvvars "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris/envvars"
@@ -39,6 +40,7 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/database"
 	alertstrategyhooks "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/observability/bkmonitor/alert/strategy/hooks"
 	appdefaultshooks "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appdefaults/hooks"
+	appspechooks "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appspec/hooks"
 	frameworkcfgtmplhooks "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/frameworkcfgtmpl/hooks"
 	envvarhooks "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/envvars/hooks"
 )
@@ -116,6 +118,8 @@ func (r *Registry) registerStoreHooks() {
 	envvarhooks.RegisterDeleteHooks(r.DB)
 	apphooks.RegisterDeleteHooks(r.DB)
 	appcfghooks.RegisterDeleteHooks(r.DB)
+	appspechooks.RegisterDeleteHooks(r.DB)
+	customrole.RegisterHooks(r.DB)
 	alertstrategyhooks.RegisterUpdateHooks(r.DB)
 	appdefaultshooks.RegisterPreDeleteHooks(r.DB)
 	frameworkcfgtmplhooks.RegisterPreDeleteHooks(r.DB)

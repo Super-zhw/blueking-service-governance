@@ -547,6 +547,42 @@ export interface DeleteWorkspaceAppSpecResourcesRuleRequest {
   ruleID: string;
 }
 
+export interface ListWorkspaceAppSpecTkeRouteEniRulesRequest {
+  /**
+   * 工作空间 ID
+   */
+  workspaceID: string;
+}
+
+export type CreateWorkspaceAppSpecTkeRouteEniRuleRequest = TkeRouteEniRuleInput & {
+  /**
+   * 工作空间 ID
+   */
+  workspaceID: string;
+};
+
+export type UpdateWorkspaceAppSpecTkeRouteEniRuleRequest = TkeRouteEniRuleInput & {
+  /**
+   * 工作空间 ID
+   */
+  workspaceID: string;
+  /**
+   * 规则 ID
+   */
+  ruleID: string;
+};
+
+export interface DeleteWorkspaceAppSpecTkeRouteEniRuleRequest {
+  /**
+   * 工作空间 ID
+   */
+  workspaceID: string;
+  /**
+   * 规则 ID
+   */
+  ruleID: string;
+}
+
 export interface AppSpecAnnotationsSectionOutput {
   data?: AppSpecAnnotationsOutput;
 }
@@ -699,6 +735,35 @@ export interface ResourcesRuleInput {
 
 export interface ResourcesRuleOutput {
   data?: ResourcesRuleOutputObj;
+}
+
+export interface ListTkeRouteEniRulesOutput {
+  data?: TkeRouteEniRuleOutputObj[];
+}
+
+export interface TkeRouteEniRuleInput {
+  envTypes: string[];
+  spec: TkeRouteEniSpecInput;
+}
+
+export interface TkeRouteEniRuleOutput {
+  data?: TkeRouteEniRuleOutputObj;
+}
+
+export interface TkeRouteEniRuleOutputObj {
+  createdAt?: string;
+  envTypes?: string[];
+  id?: string;
+  spec?: TkeRouteEniSpecOutput;
+  updatedAt?: string;
+}
+
+export interface TkeRouteEniSpecOutput {
+  enabled?: boolean;
+}
+
+export interface TkeRouteEniSpecInput {
+  enabled: boolean;
 }
 
 export interface ResourcesRuleOutputObj {
@@ -921,11 +986,11 @@ export interface AppSpecDevModeInput {
    */
   enabled?: boolean;
   /**
-   * 脚本挂载路径，由应用类型决定，不接受自定义修改
+   * 脚本挂载路径，由应用能力决定，忽略客户端传入值（保留字段兼容旧 API 入参结构）
    */
   mountPath?: string;
   /**
-   * 开发模式根目录，由应用类型决定，不接受自定义修改
+   * 开发模式根目录，由应用能力决定，忽略客户端传入值（保留字段兼容旧 API 入参结构）
    */
   workPath?: string;
 }

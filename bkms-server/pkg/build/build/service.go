@@ -40,7 +40,6 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime/runtimemod/mods"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 	workloadruntime "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/image/runtime"
 )
 
@@ -51,8 +50,9 @@ var ErrWorkspaceImageCredentialMissing = errors.New(
 
 // BuildResult 构建执行结果
 type BuildResult struct {
-	PipelineType string
-	Record       *imgbuild.Record
+	PipelineType    string
+	BuildConfigName string
+	Record          *imgbuild.Record
 }
 
 // Service 负责构建相关业务编排
@@ -87,7 +87,9 @@ func NewService(
 }
 
 // validateBeforeBuild 校验构建触发前置条件
-func (s *Service) validateBeforeBuild(ctx context.Context, app *bkmsapp.Application, cfg *imgbuild.Config) error {
+func (s *Service) validateBeforeBuild(
+	ctx context.Context, app *bkmsapp.Application, cfg *imgbuild.AppBuildConfig,
+) error {
 	if cfg == nil || cfg.SourceType != imgbuild.SourceTypeCodeRepository || cfg.CodeRepo == nil {
 		return nil
 	}
@@ -121,7 +123,7 @@ func (s *Service) validateBeforeBuild(ctx context.Context, app *bkmsapp.Applicat
 
 // validateCustomImageCredential 本次会拉自定义镜像时，要求生效镜像源已有 bkCICredentialID
 func (s *Service) validateCustomImageCredential(
-	ctx context.Context, app *bkmsapp.Application, cfg *imgbuild.Config,
+	ctx context.Context, app *bkmsapp.Application, cfg *imgbuild.AppBuildConfig,
 ) error {
 	if cfg.CodeRepo.PlatformBuildConfig == nil {
 		return nil
@@ -177,11 +179,16 @@ func (s *Service) usesCustomBuildImage(ctx context.Context, workspaceID string, 
 	return false, nil
 }
 
-// Build 执行构建并落库，返回构建结果
+// Build 执行构建并落库，返回构建结果。
+// buildConfigID 为空时使用应用的默认构建配置。
 func (s *Service) Build(
-	ctx context.Context, app *bkmsapp.Application, rev revision.CodeRevision, imageTag string,
+	ctx context.Context, app *bkmsapp.Application, rev revision.CodeRevision, imageTag, buildConfigID string,
 ) (*BuildResult, error) {
-	cfg, err := store.Of(s.db, imgbuild.ConfigMeta).Get(ctx, imgbuild.ByApp(app.ID))
+	parsedConfigID, err := imgbuild.ParseOptionalBuildConfigID(buildConfigID)
+	if err != nil {
+		return nil, errors.Wrapf(err, "parse build config id for app %s", app.ID)
+	}
+	cfg, err := imgbuild.GetAppBuildConfig(ctx, s.db, app.ID, imgbuild.WithConfigID(parsedConfigID))
 	if err != nil {
 		return nil, errors.Wrapf(err, "get app %s build config", app.ID)
 	}
@@ -203,12 +210,14 @@ func (s *Service) Build(
 
 	timeNow := time.Now()
 	startTimestamp := cast.ToInt64(buildState.Variables[pipelinevar.BuildStartTime])
+	configID := cfg.ConfigID
 	buildRecord := &imgbuild.Record{
-		WorkspaceID: app.WorkspaceID,
-		AppID:       app.ID,
-		PipelineID:  buildState.PipelineID,
-		BuildID:     buildState.BuildID,
-		Params:      params,
+		WorkspaceID:   app.WorkspaceID,
+		AppID:         app.ID,
+		BuildConfigID: &configID,
+		PipelineID:    buildState.PipelineID,
+		BuildID:       buildState.BuildID,
+		Params:        params,
 		Artifact: fmt.Sprintf(
 			"%s/%s:%s",
 			params[pipelineparam.ImageRegistry],
@@ -227,7 +236,8 @@ func (s *Service) Build(
 	}
 
 	return &BuildResult{
-		PipelineType: cfg.PipelineType,
-		Record:       buildRecord,
+		PipelineType:    cfg.PipelineType(),
+		BuildConfigName: cfg.ConfigName,
+		Record:          buildRecord,
 	}, nil
 }

@@ -26,6 +26,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 
+	imgbuild "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/image"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/registry"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 )
@@ -85,6 +86,17 @@ func ByRepoTag(repoKey, tag string) store.Opt {
 func TagIn(tags []string) store.Opt {
 	// $in 不接受 null，lo.Uniq 总是返回非 nil 的切片
 	return store.Where("tag", bson.M{"$in": lo.Uniq(tags)})
+}
+
+// TagDigestIn 匹配 (tag, digest) 在 refs 中的镜像快照；refs 为空时不匹配任何快照。
+func TagDigestIn(refs []imgbuild.ImageRef) store.Opt {
+	if len(refs) == 0 {
+		return TagIn(nil)
+	}
+	orConds := lo.Map(refs, func(r imgbuild.ImageRef, _ int) bson.D {
+		return bson.D{{Key: "tag", Value: r.Tag}, {Key: "digest", Value: r.Digest}}
+	})
+	return store.Where("$or", orConds)
 }
 
 // UpsertTags 批量写入仓库的标签快照（用于标签刷新同步）；已存在的快照只刷新 updatedAt，详情字段保持不变
@@ -179,14 +191,55 @@ func ListAllTags(ctx context.Context, db *mongo.Database, repoKey string) ([]str
 	return tags, errors.Wrapf(err, "list all tags of %s", repoKey)
 }
 
+// ListTagDetails 获取仓库中符合条件的 Tag 展示字段，管理端可读取全量，分页查询用 TagIn 限定当前页
+func ListTagDetails(ctx context.Context, db *mongo.Database, repoKey string, conds ...store.Opt) ([]Image, error) {
+	// 基础镜像在查询层按 Tag 自然降序展示，共享快照只提供展示数据
+	opts := append([]store.Opt{InRepo(repoKey), store.SelectFields("tag", "digest", "size", "builtAt")}, conds...)
+	images, err := store.Of(db, ImageMeta).List(ctx, opts...)
+
+	return images, errors.Wrapf(err, "list tag details of %s", repoKey)
+}
+
+// CountTagsByRepoKeys 批量统计多个仓库的快照标签总数
+func CountTagsByRepoKeys(ctx context.Context, db *mongo.Database, repoKeys []string) (map[string]int64, error) {
+	counts := map[string]int64{}
+	uniqKeys := lo.Uniq(repoKeys)
+	if len(uniqKeys) == 0 {
+		return counts, nil
+	}
+
+	type repoTagCount struct {
+		RepoKey string `bson:"_id"`
+		Count   int64  `bson:"count"`
+	}
+	rows, err := store.Aggregate[repoTagCount](ctx, store.Of(db, ImageMeta), mongo.Pipeline{
+		{{Key: "$group", Value: bson.M{"_id": "$repoKey", "count": bson.M{"$sum": 1}}}},
+	}, store.Where("repoKey", bson.M{"$in": uniqKeys}))
+	if err != nil {
+		return nil, errors.Wrap(err, "count image snapshots by repo keys")
+	}
+	for _, row := range rows {
+		counts[row.RepoKey] = row.Count
+	}
+	return counts, nil
+}
+
 // listTags 获取匹配快照的标签，只读出 tag 字段
 func listTags(ctx context.Context, db *mongo.Database, conds ...store.Opt) ([]string, error) {
-	opts := append([]store.Opt{store.SelectFields("tag")}, conds...)
-	images, err := store.Of(db, ImageMeta).List(ctx, opts...)
-	if err != nil {
-		return nil, err
+	// 只解码名称，避免每个 Tag 都分配完整的 Image 结构
+	type tagName struct {
+		Tag string `bson:"tag"`
 	}
-	return lo.Map(images, func(img Image, _ int) string { return img.Tag }), nil
+
+	// 排除默认返回的 _id，使按仓库查询可由 repoKey + tag 索引覆盖
+	images, err := store.Aggregate[tagName](ctx, store.Of(db, ImageMeta), mongo.Pipeline{
+		{{Key: "$project", Value: bson.M{"_id": 0, "tag": 1}}},
+	}, conds...)
+	if err != nil {
+		return nil, errors.Wrap(err, "list snapshot tag names")
+	}
+
+	return lo.Map(images, func(img tagName, _ int) string { return img.Tag }), nil
 }
 
 // UpsertTagSuppression 写入 tag suppression，已存在时只刷新 repoName 与 updatedAt
@@ -227,6 +280,26 @@ func GetRepoStatus(ctx context.Context, db *mongo.Database, repoKey string) (*Re
 		return nil, nil
 	}
 	return status, errors.Wrapf(err, "get status for %s", repoKey)
+}
+
+// ListRepoStatuses 批量获取多个仓库的快照状态
+func ListRepoStatuses(
+	ctx context.Context, db *mongo.Database, repoKeys []string,
+) (map[string]*RepoSnapshotStatus, error) {
+	result := map[string]*RepoSnapshotStatus{}
+	uniqKeys := lo.Uniq(repoKeys)
+	if len(uniqKeys) == 0 {
+		return result, nil
+	}
+	statuses, err := store.Of(db, RepoStatusMeta).List(ctx, store.Where("repoKey", bson.M{"$in": uniqKeys}))
+	if err != nil {
+		return nil, errors.Wrap(err, "list repo snapshot statuses")
+	}
+	for i := range statuses {
+		s := statuses[i]
+		result[s.RepoKey] = &s
+	}
+	return result, nil
 }
 
 // UpsertRepoStatus 创建或更新仓库快照状态。refreshStatus 与 lastError 总会写入；

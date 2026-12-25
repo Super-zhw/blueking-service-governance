@@ -2864,6 +2864,47 @@
             }
         },
         "/apps/{appID}/build-configs": {
+            "get": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "builds"
+                ],
+                "summary": "获取应用构建配置列表",
+                "operationId": "ListBuildConfigs",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "应用 ID",
+                        "name": "appID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.ListBuildConfigsOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            },
             "put": {
                 "security": [
                     {
@@ -2923,6 +2964,419 @@
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "builds"
+                ],
+                "summary": "新增应用构建配置",
+                "operationId": "CreateBuildConfig",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "应用 ID",
+                        "name": "appID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "新增构建配置请求",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/serializer.SaveBuildConfigInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.BuildConfigOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            }
+        },
+        "/apps/{appID}/build-configs/{configID}": {
+            "get": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "builds"
+                ],
+                "summary": "获取应用构建配置详情",
+                "operationId": "GetBuildConfig",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "应用 ID",
+                        "name": "appID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "构建配置 ID",
+                        "name": "configID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.BuildConfigOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "builds"
+                ],
+                "summary": "更新应用构建配置内容",
+                "operationId": "UpdateBuildConfigContent",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "应用 ID",
+                        "name": "appID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "构建配置 ID",
+                        "name": "configID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "更新构建配置请求",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/serializer.SaveBuildConfigInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.BuildConfigOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "tags": [
+                    "builds"
+                ],
+                "summary": "删除应用构建配置",
+                "operationId": "DeleteBuildConfig",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "应用 ID",
+                        "name": "appID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "构建配置 ID",
+                        "name": "configID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            }
+        },
+        "/apps/{appID}/build-configs/{configID}/clone": {
+            "post": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "builds"
+                ],
+                "summary": "克隆应用构建配置",
+                "operationId": "CloneBuildConfig",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "应用 ID",
+                        "name": "appID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "被克隆的构建配置 ID",
+                        "name": "configID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "克隆构建配置请求",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/serializer.CloneBuildConfigInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.BuildConfigOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            }
+        },
+        "/apps/{appID}/build-configs/{configID}/set-default": {
+            "post": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "builds"
+                ],
+                "summary": "设置应用默认构建配置",
+                "operationId": "SetDefaultBuildConfig",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "应用 ID",
+                        "name": "appID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "构建配置 ID",
+                        "name": "configID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.BuildConfigOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            }
+        },
+        "/apps/{appID}/build-source": {
+            "get": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "builds"
+                ],
+                "summary": "获取应用构建来源",
+                "operationId": "GetBuildSource",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "应用 ID",
+                        "name": "appID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.BuildSourceOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "builds"
+                ],
+                "summary": "修改应用构建来源",
+                "operationId": "UpdateBuildSource",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "应用 ID",
+                        "name": "appID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "修改构建来源请求",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/serializer.UpdateBuildSourceInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.BuildSourceOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
                         "schema": {
                             "$ref": "#/definitions/bkerrs.GinErrorOutput"
                         }
@@ -3464,6 +3918,12 @@
                         "type": "string",
                         "description": "搜索关键字",
                         "name": "keyword",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "按构建配置 ID 筛选",
+                        "name": "buildConfigID",
                         "in": "query"
                     },
                     {
@@ -4323,6 +4783,118 @@
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/github_com_TencentBlueKing_blueking-service-governance_bkms-server_pkg_core_app_serializer.EmptyOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            }
+        },
+        "/apps/{appID}/cross-env-deploy-checks": {
+            "post": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "description": "逐环境执行与跨环境部署下发前相同的校验，返回各环境能否按指定更新方式部署及原因；只读，不创建部署记录。\n参数不合法、应用不存在、无应用查看权限、非 AppModel 应用时整个请求失败；\n单个环境不可部署只记入该环境结果的 error，错误码与跨环境部署一致，HTTP 状态码仍为 200。\n生产环境镜像晋级、集群组件、资源下发等只在下发时校验，预检查通过不代表一定下发成功。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "deploy"
+                ],
+                "summary": "跨环境部署预检查",
+                "operationId": "CheckCrossEnvDeploy",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "应用 ID",
+                        "name": "appID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "跨环境部署预检查请求",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/serializer.CheckCrossEnvDeployInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.CheckCrossEnvDeployOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            }
+        },
+        "/apps/{appID}/cross-env-deploys": {
+            "post": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "description": "一次对 AppModel 应用的多个环境下发部署，按请求顺序逐环境返回结果。\n参数不合法、应用不存在、无应用查看权限、非 AppModel 应用时整个请求失败；\n单个环境校验或下发失败只记入该环境结果的 error，HTTP 状态码仍为 200。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "deploy"
+                ],
+                "summary": "跨环境部署",
+                "operationId": "CreateCrossEnvDeploy",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "应用 ID",
+                        "name": "appID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "跨环境部署请求",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/serializer.CreateCrossEnvDeployInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.CreateCrossEnvDeployOutput"
                         }
                     },
                     "400": {
@@ -5757,6 +6329,16 @@
                         "name": "appID",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "enum": [
+                            "view",
+                            "deploy"
+                        ],
+                        "type": "string",
+                        "description": "按权限过滤：部署管理可查看或可部署",
+                        "name": "perm",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -8766,18 +9348,6 @@
                         "schema": {
                             "$ref": "#/definitions/bkerrs.GinErrorOutput"
                         }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
-                        }
                     }
                 }
             }
@@ -8951,6 +9521,16 @@
                         "type": "string",
                         "description": "部署的泳道名称（空字符串表示不使用泳道）",
                         "name": "trafficLaneName",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "csv",
+                        "description": "实例 ID 列表",
+                        "name": "instanceID",
                         "in": "query"
                     },
                     {
@@ -10626,6 +11206,7 @@
                         "BkUserCredential": []
                     }
                 ],
+                "description": "已废弃，请改用 POST /apps/{appID}/envs/{envName}/build-deploys",
                 "consumes": [
                     "application/json"
                 ],
@@ -10637,6 +11218,7 @@
                 ],
                 "summary": "触发 TAF 应用构建并自动部署",
                 "operationId": "CreateTafBuildDeploy",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "string",
@@ -10674,18 +11256,6 @@
                         "schema": {
                             "$ref": "#/definitions/bkerrs.GinErrorOutput"
                         }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
-                        }
                     }
                 }
             }
@@ -10700,6 +11270,7 @@
                         "BkUserCredential": []
                     }
                 ],
+                "description": "已废弃，请改用 GET /apps/{appID}/envs/{envName}/bkmsapp-deploys",
                 "produces": [
                     "application/json"
                 ],
@@ -10708,6 +11279,7 @@
                 ],
                 "summary": "获取 TAF 应用部署记录列表",
                 "operationId": "ListTafDeployRecords",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "string",
@@ -10774,6 +11346,7 @@
                         "BkUserCredential": []
                     }
                 ],
+                "description": "已废弃，请改用 POST /apps/{appID}/envs/{envName}/bkmsapp-deploys",
                 "consumes": [
                     "application/json"
                 ],
@@ -10785,6 +11358,7 @@
                 ],
                 "summary": "创建 TAF 应用部署",
                 "operationId": "CreateTafDeploy",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "string",
@@ -10834,6 +11408,7 @@
                         "BkUserCredential": []
                     }
                 ],
+                "description": "已废弃，请改用 DELETE /apps/{appID}/envs/{envName}/bkmsapp-deploys",
                 "produces": [
                     "application/json"
                 ],
@@ -10842,6 +11417,7 @@
                 ],
                 "summary": "删除 TAF 应用部署（下架当前环境最新版本）",
                 "operationId": "DeleteTafDeploy",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "string",
@@ -10890,6 +11466,7 @@
                         "BkUserCredential": []
                     }
                 ],
+                "description": "已废弃，请改用 GET /apps/{appID}/envs/{envName}/bkmsapp-deploys/latest-status",
                 "produces": [
                     "application/json"
                 ],
@@ -10898,6 +11475,7 @@
                 ],
                 "summary": "获取 TAF 应用最新一次部署的状态",
                 "operationId": "GetLatestTafDeployStatus",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "string",
@@ -10946,6 +11524,7 @@
                         "BkUserCredential": []
                     }
                 ],
+                "description": "已废弃，请改用 GET /apps/{appID}/envs/{envName}/bkmsapp-deploys/precheck",
                 "produces": [
                     "application/json"
                 ],
@@ -10954,6 +11533,7 @@
                 ],
                 "summary": "TAF 部署前检查",
                 "operationId": "PreCheckTafDeploy",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "string",
@@ -10982,12 +11562,6 @@
                         "schema": {
                             "$ref": "#/definitions/bkerrs.GinErrorOutput"
                         }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
-                        }
                     }
                 }
             }
@@ -11002,6 +11576,7 @@
                         "BkUserCredential": []
                     }
                 ],
+                "description": "已废弃，请改用 GET /apps/{appID}/envs/{envName}/bkmsapp-deploys/{deployID}/resource-snapshots",
                 "produces": [
                     "application/json"
                 ],
@@ -11010,6 +11585,7 @@
                 ],
                 "summary": "获取 TAF 应用资源快照列表",
                 "operationId": "ListTafResourceSnapshots",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "string",
@@ -11073,6 +11649,7 @@
                         "BkUserCredential": []
                     }
                 ],
+                "description": "已废弃，请改用 bkmsapp-deploys 对应路径的资源快照详情接口",
                 "produces": [
                     "application/json"
                 ],
@@ -11081,6 +11658,7 @@
                 ],
                 "summary": "获取 TAF 类型应用部署记录下某个资源的快照详情（具体 k8s 资源的 Manifest 等）",
                 "operationId": "GetTafResourceSnapshot",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "string",
@@ -11137,6 +11715,7 @@
                         "BkUserCredential": []
                     }
                 ],
+                "description": "已废弃，请改用 POST /apps/{appID}/envs/{envName}/build-deploys",
                 "consumes": [
                     "application/json"
                 ],
@@ -11148,6 +11727,7 @@
                 ],
                 "summary": "触发 TRPC 应用构建并自动部署",
                 "operationId": "CreateTrpcBuildDeploy",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "string",
@@ -11185,18 +11765,6 @@
                         "schema": {
                             "$ref": "#/definitions/bkerrs.GinErrorOutput"
                         }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
-                        }
                     }
                 }
             }
@@ -11211,6 +11779,7 @@
                         "BkUserCredential": []
                     }
                 ],
+                "description": "已废弃，请改用 GET /apps/{appID}/envs/{envName}/bkmsapp-deploys",
                 "produces": [
                     "application/json"
                 ],
@@ -11219,6 +11788,7 @@
                 ],
                 "summary": "获取 Trpc 应用部署记录列表",
                 "operationId": "ListTrpcDeployRecords",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "string",
@@ -11285,6 +11855,7 @@
                         "BkUserCredential": []
                     }
                 ],
+                "description": "已废弃，请改用 POST /apps/{appID}/envs/{envName}/bkmsapp-deploys",
                 "consumes": [
                     "application/json"
                 ],
@@ -11296,6 +11867,7 @@
                 ],
                 "summary": "创建 Trpc 应用部署",
                 "operationId": "CreateTrpcDeploy",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "string",
@@ -11345,6 +11917,7 @@
                         "BkUserCredential": []
                     }
                 ],
+                "description": "已废弃，请改用 DELETE /apps/{appID}/envs/{envName}/bkmsapp-deploys",
                 "produces": [
                     "application/json"
                 ],
@@ -11353,6 +11926,7 @@
                 ],
                 "summary": "删除 Trpc 应用部署（下架当前环境最新版本）",
                 "operationId": "DeleteTrpcDeploy",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "string",
@@ -11401,6 +11975,7 @@
                         "BkUserCredential": []
                     }
                 ],
+                "description": "已废弃，请改用 GET /apps/{appID}/envs/{envName}/bkmsapp-deploys/latest-status",
                 "produces": [
                     "application/json"
                 ],
@@ -11409,6 +11984,7 @@
                 ],
                 "summary": "获取 Trpc 应用最新一次部署的状态",
                 "operationId": "GetLatestTrpcDeployStatus",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "string",
@@ -11457,6 +12033,7 @@
                         "BkUserCredential": []
                     }
                 ],
+                "description": "已废弃，请改用 GET /apps/{appID}/envs/{envName}/bkmsapp-deploys/precheck",
                 "produces": [
                     "application/json"
                 ],
@@ -11465,6 +12042,7 @@
                 ],
                 "summary": "Trpc 部署前检查",
                 "operationId": "PreCheckTrpcDeploy",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "string",
@@ -11493,12 +12071,6 @@
                         "schema": {
                             "$ref": "#/definitions/bkerrs.GinErrorOutput"
                         }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
-                        }
                     }
                 }
             }
@@ -11513,6 +12085,7 @@
                         "BkUserCredential": []
                     }
                 ],
+                "description": "已废弃，请改用 GET /apps/{appID}/envs/{envName}/bkmsapp-deploys/{deployID}/resource-snapshots",
                 "produces": [
                     "application/json"
                 ],
@@ -11521,6 +12094,7 @@
                 ],
                 "summary": "获取 Trpc 应用资源快照列表",
                 "operationId": "ListTrpcResourceSnapshots",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "string",
@@ -11584,6 +12158,7 @@
                         "BkUserCredential": []
                     }
                 ],
+                "description": "已废弃，请改用 bkmsapp-deploys 对应路径的资源快照详情接口",
                 "produces": [
                     "application/json"
                 ],
@@ -11592,6 +12167,7 @@
                 ],
                 "summary": "获取 Trpc 类型应用部署记录下某个资源的快照详情（具体 k8s 资源的 Manifest 等）",
                 "operationId": "GetTrpcResourceSnapshot",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "string",
@@ -11648,7 +12224,7 @@
                         "BkUserCredential": []
                     }
                 ],
-                "description": "返回管理页展示所需的特性环境、来源环境、部署位置及创建信息。",
+                "description": "返回管理页展示所需的特性环境、来源环境、部署位置及创建信息；只返回当前用户可在部署管理中查看的特性环境。",
                 "produces": [
                     "application/json"
                 ],
@@ -12518,6 +13094,12 @@
                     },
                     {
                         "type": "string",
+                        "description": "构建配置 ID（留空使用应用默认配置）",
+                        "name": "buildConfigID",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "代码来源类型 branch / tag / commit（仅 custom 类型使用）",
                         "name": "revisionType",
                         "in": "query"
@@ -12901,6 +13483,7 @@
                         "BkUserCredential": []
                     }
                 ],
+                "description": "已废弃，请改用 PUT /apps/{appID}/startup-config 和框架配置文件定义接口",
                 "consumes": [
                     "application/json"
                 ],
@@ -12912,6 +13495,7 @@
                 ],
                 "summary": "更新应用 Taf 配置",
                 "operationId": "UpdateAppTafSpec",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "string",
@@ -12962,6 +13546,7 @@
                         "BkUserCredential": []
                     }
                 ],
+                "description": "已废弃，请改用 PUT /apps/{appID}/startup-config 和框架配置文件定义接口",
                 "consumes": [
                     "application/json"
                 ],
@@ -12973,6 +13558,7 @@
                 ],
                 "summary": "更新应用 Trpc 配置",
                 "operationId": "UpdateAppTrpcSpec",
+                "deprecated": true,
                 "parameters": [
                     {
                         "type": "string",
@@ -13770,6 +14356,41 @@
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            }
+        },
+        "/code-repositories/source-providers": {
+            "get": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "description": "返回平台已启用的代码源，按配置中的顺序",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "code-repositories"
+                ],
+                "summary": "列出已启用的代码源",
+                "operationId": "ListSourceProviders",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.ListSourceProvidersOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
                         "schema": {
                             "$ref": "#/definitions/bkerrs.GinErrorOutput"
                         }
@@ -14724,6 +15345,102 @@
                 }
             }
         },
+        "/envs/{envID}/bkmonitor/apm/telemetry": {
+            "get": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "bkintegrations-bkmonitor"
+                ],
+                "summary": "查询环境绑定 APM 的数据上报开关状态",
+                "operationId": "GetEnvApmTelemetry",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "环境 ID",
+                        "name": "envID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.GetEnvApmTelemetryResp"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "bkintegrations-bkmonitor"
+                ],
+                "summary": "变更环境绑定 APM 的数据上报开关状态",
+                "operationId": "UpdateEnvApmTelemetry",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "环境 ID",
+                        "name": "envID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "变更参数",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/serializer.UpdateEnvApmTelemetryInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.UpdateEnvApmTelemetryResp"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            }
+        },
         "/envs/{envID}/bkmonitor/apms": {
             "get": {
                 "security": [
@@ -15314,6 +16031,45 @@
                 }
             }
         },
+        "/i18n/setlang/": {
+            "post": {
+                "description": "通过 blueking_language cookie 持久化站点语言偏好；当前支持 zh-cn、en，也接受 zh-CN、en-US 等别名",
+                "consumes": [
+                    "application/x-www-form-urlencoded"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "account"
+                ],
+                "summary": "Set current site language",
+                "operationId": "SetLanguage",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Language",
+                        "name": "language",
+                        "in": "formData",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/account.SetLanguageOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/account.LegacyErrorOutput"
+                        }
+                    }
+                }
+            }
+        },
         "/kube-insight/reports": {
             "get": {
                 "security": [
@@ -15622,6 +16378,327 @@
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            }
+        },
+        "/plat-mgt/runtime-images": {
+            "get": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "platmgt"
+                ],
+                "summary": "查询平台基础镜像列表",
+                "operationId": "ListPlatRuntimeImages",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "镜像类型：builder / runner",
+                        "name": "type",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "搜索关键字",
+                        "name": "keyword",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.ListPlatRuntimeImagesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "platmgt"
+                ],
+                "summary": "添加平台基础镜像",
+                "operationId": "CreatePlatRuntimeImage",
+                "parameters": [
+                    {
+                        "description": "基础镜像参数",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/serializer.CreatePlatRuntimeImageInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.PlatRuntimeImageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            }
+        },
+        "/plat-mgt/runtime-images/{imageID}": {
+            "put": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "platmgt"
+                ],
+                "summary": "编辑平台基础镜像描述",
+                "operationId": "UpdatePlatRuntimeImage",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "基础镜像 ID",
+                        "name": "imageID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "描述信息",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/serializer.UpdatePlatRuntimeImageInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "platmgt"
+                ],
+                "summary": "删除未被引用的平台基础镜像",
+                "operationId": "DeletePlatRuntimeImage",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "基础镜像 ID",
+                        "name": "imageID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "确认删除的完整镜像仓库地址，不含 Tag",
+                        "name": "name",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            }
+        },
+        "/plat-mgt/runtime-images/{imageID}/sync": {
+            "post": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "platmgt"
+                ],
+                "summary": "同步平台基础镜像 Tag 快照",
+                "operationId": "SyncPlatRuntimeImage",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "基础镜像 ID",
+                        "name": "imageID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.RefreshAppImagesOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            }
+        },
+        "/plat-mgt/runtime-images/{imageID}/tags": {
+            "get": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "platmgt"
+                ],
+                "summary": "按自然降序查询平台基础镜像全量 Tag 列表",
+                "operationId": "ListPlatRuntimeImageTags",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "基础镜像 ID",
+                        "name": "imageID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.ListRuntimeImageTagsOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            }
+        },
+        "/plat-mgt/runtime-images/{imageID}/usages": {
+            "get": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "platmgt"
+                ],
+                "summary": "查询平台基础镜像的应用引用",
+                "operationId": "ListPlatRuntimeImageUsages",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "基础镜像 ID",
+                        "name": "imageID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.ListPlatRuntimeImageUsagesResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
                         "schema": {
                             "$ref": "#/definitions/bkerrs.GinErrorOutput"
                         }
@@ -16562,6 +17639,7 @@
         },
         "/user_token/validate": {
             "get": {
+                "description": "优先从 Authorization: Bearer 请求头读取 token；access_token 查询参数仅为兼容旧版 CLI 保留",
                 "produces": [
                     "application/json"
                 ],
@@ -17292,6 +18370,212 @@
                 }
             }
         },
+        "/workspaces/{workspaceID}/app-spec/tke-route-eni": {
+            "get": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "app-spec"
+                ],
+                "summary": "查询工作空间网络接入默认配置规则",
+                "operationId": "ListWorkspaceAppSpecTkeRouteEniRules",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "工作空间 ID",
+                        "name": "workspaceID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.ListTkeRouteEniRulesOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "app-spec"
+                ],
+                "summary": "新增工作空间网络接入默认配置规则",
+                "operationId": "CreateWorkspaceAppSpecTkeRouteEniRule",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "工作空间 ID",
+                        "name": "workspaceID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "网络接入默认配置规则",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/serializer.TkeRouteEniRuleInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.TkeRouteEniRuleOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            }
+        },
+        "/workspaces/{workspaceID}/app-spec/tke-route-eni/{ruleID}": {
+            "put": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "app-spec"
+                ],
+                "summary": "编辑工作空间网络接入默认配置规则",
+                "operationId": "UpdateWorkspaceAppSpecTkeRouteEniRule",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "工作空间 ID",
+                        "name": "workspaceID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "规则 ID",
+                        "name": "ruleID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "网络接入默认配置规则",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/serializer.TkeRouteEniRuleInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.TkeRouteEniRuleOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "app-spec"
+                ],
+                "summary": "删除工作空间网络接入默认配置规则",
+                "operationId": "DeleteWorkspaceAppSpecTkeRouteEniRule",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "工作空间 ID",
+                        "name": "workspaceID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "规则 ID",
+                        "name": "ruleID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_TencentBlueKing_blueking-service-governance_bkms-server_pkg_workload_appmodelcore_appdefaults_serializer.EmptyOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            }
+        },
         "/workspaces/{workspaceID}/apps": {
             "get": {
                 "security": [
@@ -17349,6 +18633,7 @@
                         "BkUserCredential": []
                     }
                 ],
+                "description": "type 为 trpc/taf 时已废弃，内部兼容创建为 bkmsApp，请改用 POST /workspaces/{workspaceID}/bkmsapps",
                 "consumes": [
                     "application/json"
                 ],
@@ -19549,7 +20834,7 @@
                         "BkUserCredential": []
                     }
                 ],
-                "description": "按接入时间排序，包含使用的 Token、使用该集群的环境数量与权限检测状态。\ntokenID 可选，只返回使用该 Token 的集群",
+                "description": "按接入时间排序，包含使用的 Token、使用该集群的环境（含特性环境，按创建时间排序）与权限检测状态。\ntokenID 可选，只返回使用该 Token 的集群",
                 "produces": [
                     "application/json"
                 ],
@@ -19704,7 +20989,7 @@
                         "BkUserCredential": []
                     }
                 ],
-                "description": "返回适用于该集群的全部插件（含未安装的），每项带安装状态、当前 chart 版本与 values。\n集群必须是空间绑定的 BCS 项目下的非共享集群",
+                "description": "返回适用于该集群的全部插件（含未安装的），每项带安装状态、当前 chart 版本与 values。\n集群必须是空间绑定的 BCS 项目下的非共享集群；开启空间集群 Token 时还须已接入空间",
                 "produces": [
                     "application/json"
                 ],
@@ -19761,7 +21046,7 @@
                         "BkUserCredential": []
                     }
                 ],
-                "description": "集群必须是空间绑定的 BCS 项目下的非共享集群，可以没有环境。\n与环境维度的接口共用安装锁，同一集群命名空间内的同一插件同时只允许一个安装或卸载操作。",
+                "description": "集群必须是空间绑定的 BCS 项目下的非共享集群，可以没有环境；开启空间集群 Token 时还须已接入空间。\n与环境维度的接口共用安装锁，同一集群命名空间内的同一插件同时只允许一个安装或卸载操作。",
                 "consumes": [
                     "application/json"
                 ],
@@ -20653,6 +21938,49 @@
                 }
             }
         },
+        "/workspaces/{workspaceID}/env-deployers": {
+            "get": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "workspace"
+                ],
+                "summary": "列出空间内各标准环境能部署的人，以及每人来自哪些角色、能部署哪些应用",
+                "operationId": "ListWorkspaceEnvDeployers",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "工作空间 ID",
+                        "name": "workspaceID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.ListWorkspaceEnvDeployersOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            }
+        },
         "/workspaces/{workspaceID}/envs": {
             "get": {
                 "security": [
@@ -20679,6 +22007,15 @@
                         "name": "workspaceID",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "enum": [
+                            "view"
+                        ],
+                        "type": "string",
+                        "description": "按权限过滤：可查看的环境",
+                        "name": "perm",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -21287,6 +22624,104 @@
                 }
             }
         },
+        "/workspaces/{workspaceID}/linked-system-resources": {
+            "get": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "workspace"
+                ],
+                "summary": "获取工作空间的关联资源",
+                "operationId": "ListWorkspaceLinkedSystemRes",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "工作空间 ID",
+                        "name": "workspaceID",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.ListWorkspaceLinkedSystemResOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            }
+        },
+        "/workspaces/{workspaceID}/linked-system-resources/disable": {
+            "post": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "workspace"
+                ],
+                "summary": "停用已停用工作空间的关联资源",
+                "operationId": "DisableWorkspaceLinkedSystemRes",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "工作空间 ID",
+                        "name": "workspaceID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "停用关联资源请求",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/serializer.DisableWorkspaceLinkedSystemResInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.DisableWorkspaceLinkedSystemResOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            }
+        },
         "/workspaces/{workspaceID}/operation-records": {
             "get": {
                 "security": [
@@ -21680,7 +23115,7 @@
                         "BkUserCredential": []
                     }
                 ],
-                "description": "全量替换接入点绑定的集群，传空数组表示解除全部绑定；集群须为空间 BCS 项目下的非共享集群，已绑定其他接入点的集群会被换绑。\n待解绑或换绑的集群上有环境正被北极星配置使用时拒绝修改（详情码 POLARIS_CLUSTER_IN_USE），全部校验通过后才写入",
+                "description": "全量替换接入点绑定的集群，传空数组表示解除全部绑定；集群须为空间 BCS 项目下的集群（含共享集群），开启空间集群 Token 时还须已接入空间；已绑定其他接入点的集群会被换绑。\n待解绑或换绑的集群上有环境正被北极星配置使用时拒绝修改（详情码 POLARIS_CLUSTER_IN_USE），全部校验通过后才写入",
                 "consumes": [
                     "application/json"
                 ],
@@ -21794,7 +23229,7 @@
                         "BkUserCredential": []
                     }
                 ],
-                "description": "候选集群为空间 BCS 项目下的全部非共享集群，含没有环境的集群；有环境的集群排在前面，每组内按集群 ID 排序。\nenvs 含特性环境；inUse 为 true 表示集群上有环境被北极星配置使用，不能解绑或换绑",
+                "description": "候选集群为空间 BCS 项目下的全部集群，含共享集群和没有环境的集群，开启空间集群 Token 时只含已接入空间的集群。\n有环境的集群排在前面，每组内按集群 ID 排序。\n共享集群可以绑定接入点，但集群上的组件由平台维护，空间不能安装，前端按 isShared 隐藏安装入口。\nenvs 含特性环境；inUse 为 true 表示集群上有环境被北极星配置使用，不能解绑或换绑",
                 "produces": [
                     "application/json"
                 ],
@@ -21838,7 +23273,7 @@
                         "BkUserCredential": []
                     }
                 ],
-                "description": "集群须为空间 BCS 项目下的非共享集群；已绑定其他接入点时换绑，accessPointID 传空字符串表示解绑。\n换绑或解绑时，集群上有环境正被北极星配置使用则拒绝（详情码 POLARIS_CLUSTER_IN_USE）；返回变更后集群绑定的接入点 ID",
+                "description": "集群须为空间 BCS 项目下的集群（含共享集群），开启空间集群 Token 时还须已接入空间；已绑定其他接入点时换绑，accessPointID 传空字符串表示解绑。\n换绑或解绑时，集群上有环境正被北极星配置使用则拒绝（详情码 POLARIS_CLUSTER_IN_USE）；返回变更后集群绑定的接入点 ID",
                 "consumes": [
                     "application/json"
                 ],
@@ -21901,7 +23336,7 @@
                         "BkUserCredential": []
                     }
                 ],
-                "description": "返回已绑定接入点的集群上由接入点推导出的北极星相关 values，按集群 ID 排序。\n不读取集群内的 release，也不返回安装状态。\nvalues 只含 args[name=polaris_api_type]、env 中的北极星地址、鉴权方式与集群、BCS 项目标识，\n以及 authProxy.bcsPolarisPlatformID，不含 Token。\n安装或更新时以集群插件接口返回的 currentValues 为基础覆盖这些键（args 按 name 合并），\n再调用集群插件安装接口",
+                "description": "返回已绑定接入点的集群上由接入点推导出的北极星相关 values，按集群 ID 排序。\n共享集群上的组件由平台维护，开启空间集群 Token 时未接入空间的集群也不能安装组件，均不在结果中。\n不读取集群内的 release，也不返回安装状态。\nvalues 只含 args[name=polaris_api_type]、env 中的北极星地址、鉴权方式与集群、BCS 项目标识，\n以及 authProxy.bcsPolarisPlatformID，不含 Token。\n安装或更新时以集群插件接口返回的 currentValues 为基础覆盖这些键（args 按 name 合并），\n再调用集群插件安装接口",
                 "produces": [
                     "application/json"
                 ],
@@ -22195,7 +23630,7 @@
                 }
             }
         },
-        "/workspaces/{workspaceID}/role-member-groups": {
+        "/workspaces/{workspaceID}/roles": {
             "get": {
                 "security": [
                     {
@@ -22211,8 +23646,8 @@
                 "tags": [
                     "workspace"
                 ],
-                "summary": "获取工作空间下角色成员组列表",
-                "operationId": "ListWorkspaceRoleMemberGroups",
+                "summary": "获取工作空间的内置角色和自定义角色，包含权限、生效范围与成员数量",
+                "operationId": "ListWorkspaceRoles",
                 "parameters": [
                     {
                         "type": "string",
@@ -22226,7 +23661,170 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/serializer.ListWorkspaceRoleMemberGroupsOutput"
+                            "$ref": "#/definitions/serializer.ListWorkspaceRolesOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "workspace"
+                ],
+                "summary": "创建空白自定义角色，或克隆已有角色（复制权限与范围，不复制成员），仅空间管理员可操作",
+                "operationId": "CreateWorkspaceRole",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "工作空间 ID",
+                        "name": "workspaceID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "创建角色请求",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/serializer.CreateWorkspaceRoleInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.WorkspaceRoleOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            }
+        },
+        "/workspaces/{workspaceID}/roles/{roleCode}": {
+            "put": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "workspace"
+                ],
+                "summary": "修改自定义角色的名称、权限和生效范围，变更立即影响角色的全部成员，仅空间管理员可操作",
+                "operationId": "UpdateWorkspaceRole",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "工作空间 ID",
+                        "name": "workspaceID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "自定义角色 Code",
+                        "name": "roleCode",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "修改角色请求",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/serializer.UpdateWorkspaceRoleInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.WorkspaceRoleOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "workspace"
+                ],
+                "summary": "删除自定义角色，成员失去该角色的全部权限，其他角色不受影响，仅空间管理员可操作",
+                "operationId": "DeleteWorkspaceRole",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "工作空间 ID",
+                        "name": "workspaceID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "自定义角色 Code",
+                        "name": "roleCode",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_TencentBlueKing_blueking-service-governance_bkms-server_pkg_core_workspace_serializer.EmptyOutput"
                         }
                     },
                     "400": {
@@ -22239,6 +23837,54 @@
             }
         },
         "/workspaces/{workspaceID}/roles/{roleCode}/users": {
+            "get": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "workspace"
+                ],
+                "summary": "获取工作空间下某个角色的成员",
+                "operationId": "ListWorkspaceRoleUsers",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "工作空间 ID",
+                        "name": "workspaceID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "角色 Code",
+                        "name": "roleCode",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.ListWorkspaceRoleUsersOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            },
             "post": {
                 "security": [
                     {
@@ -22258,7 +23904,7 @@
                     "workspace"
                 ],
                 "summary": "授予用户工作空间下角色身份",
-                "operationId": "AddWorkspaceUser",
+                "operationId": "AddWorkspaceRoleUser",
                 "parameters": [
                     {
                         "type": "string",
@@ -22280,8 +23926,65 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/serializer.AddWorkspaceUserInput"
+                            "$ref": "#/definitions/serializer.AddWorkspaceRoleUserInput"
                         }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_TencentBlueKing_blueking-service-governance_bkms-server_pkg_core_workspace_serializer.EmptyOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            }
+        },
+        "/workspaces/{workspaceID}/roles/{roleCode}/users/{userID}": {
+            "delete": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "workspace"
+                ],
+                "summary": "将用户移出某个角色，只离开该角色，其他角色不受影响，仅空间管理员可操作",
+                "operationId": "RemoveWorkspaceRoleUser",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "工作空间 ID",
+                        "name": "workspaceID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "角色 Code",
+                        "name": "roleCode",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "用户 ID",
+                        "name": "userID",
+                        "in": "path",
+                        "required": true
                     }
                 ],
                 "responses": {
@@ -22715,7 +24418,7 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/github_com_TencentBlueKing_blueking-service-governance_bkms-server_pkg_core_workspace_serializer.EmptyOutput"
+                            "$ref": "#/definitions/serializer.SetWorkspaceStateOutput"
                         }
                     },
                     "400": {
@@ -22769,6 +24472,55 @@
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/bkerrs.GinErrorOutput"
+                        }
+                    }
+                }
+            }
+        },
+        "/workspaces/{workspaceID}/users": {
+            "get": {
+                "security": [
+                    {
+                        "BkUserInfo": []
+                    },
+                    {
+                        "BkUserCredential": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "workspace"
+                ],
+                "summary": "按成员列出空间内的角色、合并后的生效范围与是否可部署，可按角色筛选",
+                "operationId": "ListWorkspaceUsers",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "工作空间 ID",
+                        "name": "workspaceID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "按角色 Code 筛选",
+                        "name": "roleCode",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/serializer.ListWorkspaceUsersOutput"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
                         "schema": {
                             "$ref": "#/definitions/bkerrs.GinErrorOutput"
                         }
@@ -22869,6 +24621,15 @@
                 },
                 "message": {
                     "description": "错误信息",
+                    "type": "string"
+                }
+            }
+        },
+        "account.SetLanguageOutput": {
+            "type": "object",
+            "properties": {
+                "language": {
+                    "description": "生效后的语言；当前支持 zh-cn、en",
                     "type": "string"
                 }
             }
@@ -23893,6 +25654,19 @@
                 "CheckStatusUnchecked"
             ]
         },
+        "crossenv.UpdateMode": {
+            "type": "string",
+            "enum": [
+                "full",
+                "config",
+                "image"
+            ],
+            "x-enum-varnames": [
+                "UpdateModeFull",
+                "UpdateModeConfig",
+                "UpdateModeImage"
+            ]
+        },
         "env.NsType": {
             "type": "string",
             "enum": [
@@ -23943,6 +25717,14 @@
             "properties": {
                 "artifact": {
                     "description": "产物地址",
+                    "type": "string"
+                },
+                "buildConfigID": {
+                    "description": "本次构建使用的构建配置 ID；历史未关联记录为空",
+                    "type": "string"
+                },
+                "buildConfigName": {
+                    "description": "本次构建使用的构建配置名称；历史未关联记录为空",
                     "type": "string"
                 },
                 "buildID": {
@@ -24106,6 +25888,14 @@
                         }
                     ]
                 },
+                "pipeline": {
+                    "description": "蓝盾流水线配置",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/serializer.PipelineConfigOutputObj"
+                        }
+                    ]
+                },
                 "pipelineType": {
                     "description": "实际执行的流水线类型",
                     "type": "string"
@@ -24133,6 +25923,14 @@
             "properties": {
                 "artifact": {
                     "description": "产物地址",
+                    "type": "string"
+                },
+                "buildConfigID": {
+                    "description": "本次构建使用的构建配置 ID；历史未关联记录为空",
+                    "type": "string"
+                },
+                "buildConfigName": {
+                    "description": "本次构建使用的构建配置名称；历史未关联记录为空",
                     "type": "string"
                 },
                 "buildID": {
@@ -24234,6 +26032,10 @@
                     "type": "string",
                     "maxLength": 64
                 },
+                "useWorkspaceCredential": {
+                    "description": "复用当前空间仓库凭证，不填时使用自定义凭证或匿名访问",
+                    "type": "boolean"
+                },
                 "username": {
                     "description": "镜像仓库用户名",
                     "type": "string",
@@ -24247,6 +26049,10 @@
                 "name": {
                     "description": "镜像名称",
                     "type": "string"
+                },
+                "useWorkspaceCredential": {
+                    "description": "是否复用空间仓库凭证",
+                    "type": "boolean"
                 },
                 "username": {
                     "description": "镜像仓库用户名",
@@ -24522,6 +26328,10 @@
                     "type": "string",
                     "maxLength": 64
                 },
+                "useWorkspaceCredential": {
+                    "description": "复用当前空间仓库凭证，不填时使用自定义凭证或匿名访问",
+                    "type": "boolean"
+                },
                 "username": {
                     "description": "镜像仓库用户名",
                     "type": "string",
@@ -24535,6 +26345,10 @@
                 "name": {
                     "description": "镜像名称",
                     "type": "string"
+                },
+                "useWorkspaceCredential": {
+                    "description": "是否复用空间仓库凭证",
+                    "type": "boolean"
                 },
                 "username": {
                     "description": "用户名",
@@ -24818,6 +26632,35 @@
         "github_com_TencentBlueKing_blueking-service-governance_bkms-server_pkg_workload_networking_serializer.EmptyOutput": {
             "type": "object"
         },
+        "runtime.ImageUsage": {
+            "type": "object",
+            "properties": {
+                "appCreator": {
+                    "type": "string"
+                },
+                "appDisplayName": {
+                    "type": "string"
+                },
+                "appID": {
+                    "type": "string"
+                },
+                "appName": {
+                    "type": "string"
+                },
+                "configNames": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "workspaceID": {
+                    "type": "string"
+                },
+                "workspaceName": {
+                    "type": "string"
+                }
+            }
+        },
         "runtimemod.PublicModView": {
             "type": "object",
             "properties": {
@@ -24888,7 +26731,7 @@
             ],
             "properties": {
                 "clusterIDs": {
-                    "description": "绑定到该接入点的集群 ID，须为空间 BCS 项目下的非共享集群；传空数组表示解除全部绑定",
+                    "description": "绑定到该接入点的集群 ID，须为空间 BCS 项目下的集群（含共享集群），开启空间集群 Token 时还须已接入空间；传空数组表示解除全部绑定",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -25036,7 +26879,7 @@
                 }
             }
         },
-        "serializer.AddWorkspaceUserInput": {
+        "serializer.AddWorkspaceRoleUserInput": {
             "type": "object",
             "required": [
                 "userIDs"
@@ -25231,26 +27074,63 @@
                 "description": {
                     "type": "string"
                 },
-                "logReady": {
+                "logEnabled": {
                     "type": "boolean"
                 },
-                "metricReady": {
+                "metricEnabled": {
                     "type": "boolean"
                 },
                 "name": {
                     "type": "string"
                 },
-                "profilingReady": {
+                "profilingEnabled": {
                     "type": "boolean"
                 },
                 "token": {
                     "type": "string"
                 },
-                "traceReady": {
+                "traceEnabled": {
                     "type": "boolean"
                 },
                 "type": {
                     "type": "string"
+                }
+            }
+        },
+        "serializer.ApmTelemetryOutput": {
+            "type": "object",
+            "properties": {
+                "apmID": {
+                    "description": "ApmID APM ID",
+                    "type": "string",
+                    "example": "0"
+                },
+                "apmName": {
+                    "description": "ApmName APM 名称",
+                    "type": "string"
+                },
+                "associatedEnvs": {
+                    "description": "AssociatedEnvs APM 关联的环境列表",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.ApmEnvInfoOutput"
+                    }
+                },
+                "logEnabled": {
+                    "description": "LogEnabled 是否开启日志上报",
+                    "type": "boolean"
+                },
+                "metricEnabled": {
+                    "description": "MetricEnabled 是否开启指标上报",
+                    "type": "boolean"
+                },
+                "profilingEnabled": {
+                    "description": "ProfilingEnabled 是否开启性能分析上报",
+                    "type": "boolean"
+                },
+                "traceEnabled": {
+                    "description": "TraceEnabled 是否开启调用链上报",
+                    "type": "boolean"
                 }
             }
         },
@@ -25906,7 +27786,7 @@
                     "type": "string"
                 },
                 "deploySource": {
-                    "description": "部署来源",
+                    "description": "部署来源：directDeploy 直接部署 / buildAutoDeploy 构建+部署 / crossEnvDeploy 跨环境部署",
                     "type": "string"
                 },
                 "id": {
@@ -26133,6 +28013,29 @@
                 }
             }
         },
+        "serializer.AppScopeInput": {
+            "type": "object",
+            "required": [
+                "mode"
+            ],
+            "properties": {
+                "appIDs": {
+                    "description": "指定的应用 ID，mode 为 apps 时必填",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "mode": {
+                    "description": "范围类型：all（全部应用，包括之后新建的应用）、apps（指定应用）",
+                    "type": "string",
+                    "enum": [
+                        "all",
+                        "apps"
+                    ]
+                }
+            }
+        },
         "serializer.AppServiceOutput": {
             "type": "object",
             "properties": {
@@ -26202,11 +28105,11 @@
                     "type": "boolean"
                 },
                 "mountPath": {
-                    "description": "脚本挂载路径，由应用类型决定，不接受自定义修改",
+                    "description": "脚本挂载路径，由应用能力决定，忽略客户端传入值（保留字段兼容旧 API 入参结构）",
                     "type": "string"
                 },
                 "workPath": {
-                    "description": "开发模式根目录，由应用类型决定，不接受自定义修改",
+                    "description": "开发模式根目录，由应用能力决定，忽略客户端传入值（保留字段兼容旧 API 入参结构）",
                     "type": "string"
                 }
             }
@@ -26993,6 +28896,12 @@
                         "type": "string"
                     }
                 },
+                "envTypeInstanceMap": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
                 "envVars": {
                     "type": "object",
                     "additionalProperties": {
@@ -27349,6 +29258,83 @@
                 }
             }
         },
+        "serializer.BuildConfigDetailOutputObj": {
+            "type": "object",
+            "properties": {
+                "appID": {
+                    "description": "应用 ID",
+                    "type": "string"
+                },
+                "codeRepo": {
+                    "description": "代码仓库构建配置",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/serializer.RepositoryBuildConfigOutputObj"
+                        }
+                    ]
+                },
+                "createdAt": {
+                    "description": "创建时间",
+                    "type": "string"
+                },
+                "creator": {
+                    "description": "创建人（迁移配置可为空）",
+                    "type": "string"
+                },
+                "id": {
+                    "description": "构建配置 ID",
+                    "type": "string"
+                },
+                "image": {
+                    "description": "镜像仓库配置",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_TencentBlueKing_blueking-service-governance_bkms-server_pkg_build_build_serializer.ImageBuildConfigOutputObj"
+                        }
+                    ]
+                },
+                "isDefault": {
+                    "description": "是否为默认配置",
+                    "type": "boolean"
+                },
+                "name": {
+                    "description": "配置名称",
+                    "type": "string"
+                },
+                "pipeline": {
+                    "description": "蓝盾流水线配置",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/serializer.PipelineConfigOutputObj"
+                        }
+                    ]
+                },
+                "pipelineType": {
+                    "description": "实际执行的流水线类型",
+                    "type": "string"
+                },
+                "sourceType": {
+                    "description": "构建来源",
+                    "type": "string"
+                },
+                "tagConfig": {
+                    "description": "镜像 Tag 配置",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/serializer.TagConfigOutput"
+                        }
+                    ]
+                },
+                "updatedAt": {
+                    "description": "更新时间",
+                    "type": "string"
+                },
+                "updater": {
+                    "description": "最近一次修改人（迁移配置可为空）",
+                    "type": "string"
+                }
+            }
+        },
         "serializer.BuildConfigInput": {
             "type": "object",
             "required": [
@@ -27386,6 +29372,19 @@
                         "imageRegistry",
                         "codeRepository",
                         "pipeline"
+                    ]
+                }
+            }
+        },
+        "serializer.BuildConfigOutput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "description": "构建配置详情",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/serializer.BuildConfigDetailOutputObj"
+                        }
                     ]
                 }
             }
@@ -27474,6 +29473,56 @@
                         "offline",
                         "osUnsupported"
                     ]
+                }
+            }
+        },
+        "serializer.BuildSourceOutput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "description": "构建来源",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/serializer.BuildSourceOutputObj"
+                        }
+                    ]
+                }
+            }
+        },
+        "serializer.BuildSourceOutputObj": {
+            "type": "object",
+            "properties": {
+                "appID": {
+                    "description": "应用 ID",
+                    "type": "string"
+                },
+                "codeRepo": {
+                    "description": "代码库，仅代码仓库来源返回",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/serializer.CodeRepoOutputObj"
+                        }
+                    ]
+                },
+                "defaultConfigID": {
+                    "description": "默认构建配置 ID",
+                    "type": "string"
+                },
+                "pipeline": {
+                    "description": "流水线，仅流水线来源返回",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/serializer.PipelineOutputObj"
+                        }
+                    ]
+                },
+                "sourceType": {
+                    "description": "构建来源",
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "description": "更新时间",
+                    "type": "string"
                 }
             }
         },
@@ -27639,6 +29688,44 @@
                 }
             }
         },
+        "serializer.CheckCrossEnvDeployInput": {
+            "type": "object",
+            "required": [
+                "envNames",
+                "updateContent"
+            ],
+            "properties": {
+                "envNames": {
+                    "description": "待检查的环境，至少 1 个，环境名称不能重复；结果按此顺序返回",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "updateContent": {
+                    "description": "更新内容，取值与跨环境部署一致",
+                    "enum": [
+                        "full",
+                        "config",
+                        "image"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/crossenv.UpdateMode"
+                        }
+                    ]
+                }
+            }
+        },
+        "serializer.CheckCrossEnvDeployOutput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/serializer.CrossEnvDeployCheckOutputObj"
+                }
+            }
+        },
         "serializer.CheckItemOutput": {
             "type": "object",
             "properties": {
@@ -27680,6 +29767,19 @@
                 },
                 "timestamp": {
                     "type": "string"
+                }
+            }
+        },
+        "serializer.CloneBuildConfigInput": {
+            "type": "object",
+            "required": [
+                "name"
+            ],
+            "properties": {
+                "name": {
+                    "description": "新配置名称（未删除间唯一，最长 32）",
+                    "type": "string",
+                    "maxLength": 32
                 }
             }
         },
@@ -28001,6 +30101,58 @@
             "properties": {
                 "data": {
                     "$ref": "#/definitions/serializer.ClusterTokenOutput"
+                }
+            }
+        },
+        "serializer.CodeRepoInput": {
+            "type": "object",
+            "required": [
+                "repoURL",
+                "type"
+            ],
+            "properties": {
+                "password": {
+                    "description": "仓库密码，仅 bare_git 代码源使用，账号不变时不传则沿用已保存的",
+                    "type": "string",
+                    "maxLength": 256
+                },
+                "repoAlias": {
+                    "description": "代码库别名，仅 bkci_git 代码源使用",
+                    "type": "string",
+                    "maxLength": 256
+                },
+                "repoURL": {
+                    "description": "代码仓库地址",
+                    "type": "string",
+                    "maxLength": 512,
+                    "minLength": 1
+                },
+                "type": {
+                    "description": "代码源名称，取值见 code-repositories/source-providers 接口",
+                    "type": "string",
+                    "maxLength": 32
+                },
+                "username": {
+                    "description": "仓库账号，仅 bare_git 代码源使用，公开仓库不填",
+                    "type": "string",
+                    "maxLength": 128
+                }
+            }
+        },
+        "serializer.CodeRepoOutputObj": {
+            "type": "object",
+            "properties": {
+                "repoAlias": {
+                    "description": "蓝盾侧仓库别名",
+                    "type": "string"
+                },
+                "repoURL": {
+                    "description": "代码仓库地址",
+                    "type": "string"
+                },
+                "type": {
+                    "description": "代码源名称",
+                    "type": "string"
                 }
             }
         },
@@ -28626,6 +30778,10 @@
                     "description": "兼容字段：按分支检出，仅在 revision 为空且 revisionType 为空或 branch 时生效",
                     "type": "string"
                 },
+                "buildConfigID": {
+                    "description": "本次构建使用的构建配置 ID；留空时使用应用默认构建配置",
+                    "type": "string"
+                },
                 "imageTag": {
                     "description": "本次构建使用的镜像 Tag",
                     "type": "string",
@@ -28661,6 +30817,10 @@
                 "imageTag"
             ],
             "properties": {
+                "configOnly": {
+                    "description": "是否仅更新配置。为 true 时，镜像仓库和 Tag 必须与当前工作负载一致",
+                    "type": "boolean"
+                },
                 "imageTag": {
                     "description": "部署的镜像版本",
                     "type": "string"
@@ -28874,7 +31034,14 @@
                     "type": "string"
                 },
                 "envInstanceMap": {
-                    "description": "环境名 → 实例 ID；允许为空",
+                    "description": "环境名 → 实例 ID，优先于环境类型映射",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "envTypeInstanceMap": {
+                    "description": "环境类型 → 默认实例 ID，对该类型的现有和新增环境生效",
                     "type": "object",
                     "additionalProperties": {
                         "type": "string"
@@ -28914,6 +31081,10 @@
             "properties": {
                 "branch": {
                     "description": "兼容字段：按分支检出，仅在 revision 为空且 revisionType 为空或 branch 时生效",
+                    "type": "string"
+                },
+                "buildConfigID": {
+                    "description": "本次构建使用的构建配置 ID；留空时使用应用默认构建配置",
                     "type": "string"
                 },
                 "imageTag": {
@@ -28998,6 +31169,48 @@
                     "items": {
                         "type": "string"
                     }
+                }
+            }
+        },
+        "serializer.CreateCrossEnvDeployInput": {
+            "type": "object",
+            "required": [
+                "targets",
+                "updateContent"
+            ],
+            "properties": {
+                "imageTag": {
+                    "description": "所有目标环境共用的镜像 Tag：updateContent 为 full / image 时必填，为 config 时忽略",
+                    "type": "string"
+                },
+                "targets": {
+                    "description": "目标环境，至少 1 个，环境名称不能重复；结果按此顺序返回",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "$ref": "#/definitions/serializer.CrossEnvDeployTarget"
+                    }
+                },
+                "updateContent": {
+                    "description": "更新内容：full 镜像+配置 / config 仅配置（各环境沿用最新部署记录的镜像 Tag） / image 仅镜像（原地重启）",
+                    "enum": [
+                        "full",
+                        "config",
+                        "image"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/crossenv.UpdateMode"
+                        }
+                    ]
+                }
+            }
+        },
+        "serializer.CreateCrossEnvDeployOutput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/serializer.CrossEnvDeployOutputObj"
                 }
             }
         },
@@ -29214,6 +31427,28 @@
                 }
             }
         },
+        "serializer.CreatePlatRuntimeImageInput": {
+            "type": "object",
+            "required": [
+                "name",
+                "type"
+            ],
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "builder",
+                        "runner"
+                    ]
+                }
+            }
+        },
         "serializer.CreatePortPoolInput": {
             "type": "object",
             "required": [
@@ -29379,9 +31614,12 @@
                         "env"
                     ]
                 },
-                "scopeValue": {
-                    "description": "作用域值；workspace 时为空，envType 为环境类型，env 为环境名",
-                    "type": "string"
+                "scopeValues": {
+                    "description": "环境名（env）或环境类型（envType）列表，至少一项。workspace 时留空",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -29490,7 +31728,7 @@
                     "type": "string"
                 },
                 "name": {
-                    "description": "模板名称，同一框架、同一语言下不能重复，不能为「平台默认」",
+                    "description": "模板名称，同一框架、同一语言下不能重复，不能与任一语言下的平台内置模板名称相同",
                     "type": "string"
                 }
             }
@@ -29596,6 +31834,161 @@
             "properties": {
                 "data": {
                     "$ref": "#/definitions/serializer.WorkspaceDetailOutputObj"
+                }
+            }
+        },
+        "serializer.CreateWorkspaceRoleInput": {
+            "type": "object",
+            "required": [
+                "members"
+            ],
+            "properties": {
+                "appScope": {
+                    "description": "应用范围，为空表示全部应用",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/serializer.AppScopeInput"
+                        }
+                    ]
+                },
+                "cloneFrom": {
+                    "description": "克隆来源角色 Code；指定时复制其权限与范围，不复制成员，忽略下列字段",
+                    "type": "string"
+                },
+                "description": {
+                    "description": "角色描述",
+                    "type": "string",
+                    "maxLength": 256
+                },
+                "envScope": {
+                    "description": "环境范围（用于环境查看/编辑/删除、部署管理查看、应用部署与观测数据查看），为空表示全部环境",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/serializer.EnvScopeInput"
+                        }
+                    ]
+                },
+                "members": {
+                    "description": "初始成员的用户名；克隆时也生效",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "name": {
+                    "description": "角色名称，空间内唯一；克隆时为空则默认「原名 副本」",
+                    "type": "string",
+                    "maxLength": 64
+                },
+                "permissions": {
+                    "description": "权限项，见 GET /workspaces/{workspaceID}/roles 返回的 permissions；为空表示空白角色",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "serializer.CrossEnvDeployCheckEnvResult": {
+            "type": "object",
+            "properties": {
+                "deployable": {
+                    "description": "是否可以按该更新方式部署",
+                    "type": "boolean"
+                },
+                "envName": {
+                    "description": "环境名称",
+                    "type": "string"
+                },
+                "error": {
+                    "description": "不可部署的原因，可部署时为 null；与跨环境部署结果的 error 结构、错误码一致",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/bkerrs.GinError"
+                        }
+                    ]
+                },
+                "imageTag": {
+                    "description": "updateContent 为 config 且可部署时为该环境沿用的镜像 Tag，其余为空",
+                    "type": "string"
+                }
+            }
+        },
+        "serializer.CrossEnvDeployCheckOutputObj": {
+            "type": "object",
+            "properties": {
+                "results": {
+                    "description": "各环境的检查结果，按请求中 envNames 的顺序",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.CrossEnvDeployCheckEnvResult"
+                    }
+                }
+            }
+        },
+        "serializer.CrossEnvDeployEnvResult": {
+            "type": "object",
+            "properties": {
+                "deployID": {
+                    "description": "下发成功时的部署记录 ID",
+                    "type": "string"
+                },
+                "envName": {
+                    "description": "环境名称",
+                    "type": "string"
+                },
+                "error": {
+                    "description": "失败原因，成功时为 null；与全局错误结构一致，无权限时 details[0] 带权限中心用户组信息",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/bkerrs.GinError"
+                        }
+                    ]
+                },
+                "imageTag": {
+                    "description": "实际下发的镜像 Tag；updateContent 为 config 时为该环境沿用的镜像 Tag",
+                    "type": "string"
+                },
+                "success": {
+                    "description": "是否下发成功；部署终态由该环境的部署状态轮询展示",
+                    "type": "boolean"
+                }
+            }
+        },
+        "serializer.CrossEnvDeployOutputObj": {
+            "type": "object",
+            "properties": {
+                "failedCount": {
+                    "description": "失败的环境数",
+                    "type": "integer"
+                },
+                "results": {
+                    "description": "各环境的结果，按请求中 targets 的顺序",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.CrossEnvDeployEnvResult"
+                    }
+                },
+                "successCount": {
+                    "description": "下发成功的环境数",
+                    "type": "integer"
+                }
+            }
+        },
+        "serializer.CrossEnvDeployTarget": {
+            "type": "object",
+            "required": [
+                "envName"
+            ],
+            "properties": {
+                "envName": {
+                    "description": "环境名称",
+                    "type": "string"
+                },
+                "replicas": {
+                    "description": "副本数量；不传时保持当前副本数，启用自动扩缩容的环境不传；updateContent 为 image 时忽略",
+                    "type": "integer",
+                    "minimum": 1
                 }
             }
         },
@@ -30063,6 +32456,43 @@
                 }
             }
         },
+        "serializer.DisableWorkspaceLinkedSystemResInput": {
+            "type": "object",
+            "required": [
+                "linkedSystemResources"
+            ],
+            "properties": {
+                "linkedSystemResources": {
+                    "description": "要停用的关联资源所属平台，可选值：bkci、bkmonitor",
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "serializer.DisableWorkspaceLinkedSystemResOutput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/serializer.DisableWorkspaceLinkedSystemResOutputObj"
+                }
+            }
+        },
+        "serializer.DisableWorkspaceLinkedSystemResOutputObj": {
+            "type": "object",
+            "properties": {
+                "linkedSystemResources": {
+                    "description": "关联资源停用结果",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.LinkedSystemResResultOutputObj"
+                    }
+                }
+            }
+        },
         "serializer.EdgeReasonOutputObj": {
             "type": "object",
             "properties": {
@@ -30346,6 +32776,53 @@
                 }
             }
         },
+        "serializer.EnvDeployerOutputObj": {
+            "type": "object",
+            "properties": {
+                "allApps": {
+                    "description": "可以部署全部应用",
+                    "type": "boolean"
+                },
+                "apps": {
+                    "description": "AllApps 为 false 时，可以部署的应用",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.RoleResourceOutputObj"
+                    }
+                },
+                "roles": {
+                    "description": "赋予该用户部署这个环境权限的角色",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.UserRoleOutputObj"
+                    }
+                },
+                "username": {
+                    "description": "用户名",
+                    "type": "string"
+                }
+            }
+        },
+        "serializer.EnvDeployersOutputObj": {
+            "type": "object",
+            "properties": {
+                "deployers": {
+                    "description": "能部署该环境的人，为空表示无人可部署",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.EnvDeployerOutputObj"
+                    }
+                },
+                "envID": {
+                    "description": "环境 ID",
+                    "type": "string"
+                },
+                "envName": {
+                    "description": "环境名称",
+                    "type": "string"
+                }
+            }
+        },
         "serializer.EnvDetailOutput": {
             "type": "object",
             "properties": {
@@ -30518,6 +32995,37 @@
                 "updatedAt": {
                     "description": "更新时间",
                     "type": "string"
+                }
+            }
+        },
+        "serializer.EnvScopeInput": {
+            "type": "object",
+            "required": [
+                "mode"
+            ],
+            "properties": {
+                "envIDs": {
+                    "description": "标准环境 ID，mode 为 envs 时必填",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "envTypes": {
+                    "description": "环境类型，mode 为 types 时必填，可选 development、test、staging、production",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "mode": {
+                    "description": "范围类型：all（全部环境）、types（按环境类型）、envs（指定标准环境）",
+                    "type": "string",
+                    "enum": [
+                        "all",
+                        "types",
+                        "envs"
+                    ]
                 }
             }
         },
@@ -31026,6 +33534,10 @@
                     "description": "是否启用 KubeInsight（集群诊断）对接，为 false 时前端隐藏集群诊断相关入口",
                     "type": "boolean"
                 },
+                "enableLinkedSystemResStateChange": {
+                    "description": "是否启用工作空间启停时联动启停关联平台资源（蓝盾、监控），为 false 时前端隐藏关联资源启停入口",
+                    "type": "boolean"
+                },
                 "enableMultiTenantMode": {
                     "description": "是否为多租户模式。为 true 时前端需要展示租户信息、按用户所属租户选择和展示用户",
                     "type": "boolean"
@@ -31041,13 +33553,6 @@
                 "polarisWorkspaceAccessPoint": {
                     "description": "是否允许空间自建北极星接入点并按集群绑定。为 false 时前端隐藏接入点管理、集群绑定、组件安装等入口，\n所有集群都使用平台托管接入点",
                     "type": "boolean"
-                },
-                "sourceProviders": {
-                    "description": "已启用的代码源，按配置中的顺序",
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/serializer.SourceProviderOutput"
-                    }
                 }
             }
         },
@@ -31474,6 +33979,14 @@
             "properties": {
                 "data": {
                     "$ref": "#/definitions/serializer.GetEnvApmOutput"
+                }
+            }
+        },
+        "serializer.GetEnvApmTelemetryResp": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/serializer.ApmTelemetryOutput"
                 }
             }
         },
@@ -32047,7 +34560,7 @@
                     "type": "string"
                 },
                 "type": {
-                    "description": "代码源名称，取值见前端开关 sourceProviders",
+                    "description": "代码源名称，取值见 code-repositories/source-providers 接口",
                     "type": "string",
                     "maxLength": 32
                 },
@@ -32768,6 +35281,88 @@
                 }
             }
         },
+        "serializer.LinkedSystemResBlockOutputObj": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "description": "原因分类，可选值：unsupported（平台不支持）、inUse（还被其他未停用的空间使用）",
+                    "type": "string"
+                },
+                "usedByWorkspaces": {
+                    "description": "还在使用该资源的其他未停用空间，仅 reason 为 inUse 时非空",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.WorkspaceRefOutputObj"
+                    }
+                }
+            }
+        },
+        "serializer.LinkedSystemResOutputObj": {
+            "type": "object",
+            "properties": {
+                "blocked": {
+                    "description": "不能启停的原因，为 null 表示可以启停",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/serializer.LinkedSystemResBlockOutputObj"
+                        }
+                    ]
+                },
+                "id": {
+                    "description": "资源在平台的 ID：蓝盾、容器为项目 Code，监控为空间 ID",
+                    "type": "string"
+                },
+                "name": {
+                    "description": "资源在平台的名称，查询平台失败时为资源 ID",
+                    "type": "string"
+                },
+                "origin": {
+                    "description": "来源，可选值：created（随空间创建）、bound（绑定的已有资源）",
+                    "type": "string"
+                },
+                "state": {
+                    "description": "平台侧状态，可选值：Ready（启用中）、Disabled（已停用）、Unknown（查询平台失败）",
+                    "type": "string"
+                },
+                "system": {
+                    "description": "所属平台，可选值：bkci（蓝盾项目）、bkmonitor（监控空间）、bcs（容器服务项目）",
+                    "type": "string"
+                }
+            }
+        },
+        "serializer.LinkedSystemResResultOutputObj": {
+            "type": "object",
+            "properties": {
+                "detail": {
+                    "description": "平台返回的原始错误信息，仅用于排查",
+                    "type": "string"
+                },
+                "id": {
+                    "description": "资源在平台的 ID",
+                    "type": "string"
+                },
+                "name": {
+                    "description": "资源在平台的名称",
+                    "type": "string"
+                },
+                "reason": {
+                    "description": "失败原因，可选值：notFound、permission、unavailable、unknown；成功时为空",
+                    "type": "string"
+                },
+                "requestID": {
+                    "description": "平台请求 ID",
+                    "type": "string"
+                },
+                "success": {
+                    "description": "是否成功",
+                    "type": "boolean"
+                },
+                "system": {
+                    "description": "所属平台",
+                    "type": "string"
+                }
+            }
+        },
         "serializer.ListAlertEventsOutput": {
             "type": "object",
             "properties": {
@@ -33159,6 +35754,18 @@
                 }
             }
         },
+        "serializer.ListBuildConfigsOutput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "description": "构建配置列表",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.BuildConfigDetailOutputObj"
+                    }
+                }
+            }
+        },
         "serializer.ListBuildNodeCandidatesOutput": {
             "type": "object",
             "properties": {
@@ -33465,6 +36072,28 @@
                 }
             }
         },
+        "serializer.ListPlatRuntimeImageUsagesResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/runtime.ImageUsage"
+                    }
+                }
+            }
+        },
+        "serializer.ListPlatRuntimeImagesResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.PlatRuntimeImageOutput"
+                    }
+                }
+            }
+        },
         "serializer.ListPoliciesOutput": {
             "type": "object",
             "properties": {
@@ -33660,6 +36289,17 @@
                 }
             }
         },
+        "serializer.ListSourceProvidersOutput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.SourceProviderOutput"
+                    }
+                }
+            }
+        },
         "serializer.ListTemplatesOutput": {
             "type": "object",
             "properties": {
@@ -33667,6 +36307,17 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/serializer.TemplateOutputObj"
+                    }
+                }
+            }
+        },
+        "serializer.ListTkeRouteEniRulesOutput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.TkeRouteEniRuleOutputObj"
                     }
                 }
             }
@@ -33767,13 +36418,64 @@
                 }
             }
         },
-        "serializer.ListWorkspaceRoleMemberGroupsOutput": {
+        "serializer.ListWorkspaceEnvDeployersOutput": {
             "type": "object",
             "properties": {
                 "data": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/serializer.RoleMemberGroupOutputObj"
+                        "$ref": "#/definitions/serializer.EnvDeployersOutputObj"
+                    }
+                }
+            }
+        },
+        "serializer.ListWorkspaceLinkedSystemResOutput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.LinkedSystemResOutputObj"
+                    }
+                }
+            }
+        },
+        "serializer.ListWorkspaceRoleUsersOutput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "serializer.ListWorkspaceRolesOutput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.RoleOutputObj"
+                    }
+                },
+                "permissions": {
+                    "description": "全部可选的权限项，按展示顺序排列",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "serializer.ListWorkspaceUsersOutput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.WorkspaceUserOutputObj"
                     }
                 }
             }
@@ -33832,6 +36534,45 @@
                 "timestamp": {
                     "description": "日志时间戳",
                     "type": "string"
+                }
+            }
+        },
+        "serializer.MergedAppScopeOutputObj": {
+            "type": "object",
+            "properties": {
+                "all": {
+                    "description": "是否覆盖全部应用",
+                    "type": "boolean"
+                },
+                "apps": {
+                    "description": "指定的应用，All 为 true 时为空",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.RoleResourceOutputObj"
+                    }
+                }
+            }
+        },
+        "serializer.MergedEnvScopeOutputObj": {
+            "type": "object",
+            "properties": {
+                "all": {
+                    "description": "是否覆盖全部环境",
+                    "type": "boolean"
+                },
+                "envTypes": {
+                    "description": "按环境类型覆盖的类型",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "envs": {
+                    "description": "指定的标准环境",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.RoleResourceOutputObj"
+                    }
                 }
             }
         },
@@ -34703,6 +37444,31 @@
                 }
             }
         },
+        "serializer.PipelineConfigOutputObj": {
+            "type": "object",
+            "properties": {
+                "params": {
+                    "description": "流水线额外参数",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "pipelineID": {
+                    "description": "蓝盾流水线 ID",
+                    "type": "string"
+                }
+            }
+        },
+        "serializer.PipelineOutputObj": {
+            "type": "object",
+            "properties": {
+                "pipelineID": {
+                    "description": "蓝盾流水线 ID",
+                    "type": "string"
+                }
+            }
+        },
         "serializer.PlaceholderVarOutputObj": {
             "type": "object",
             "properties": {
@@ -34757,6 +37523,43 @@
             "properties": {
                 "data": {
                     "$ref": "#/definitions/serializer.PlatCfgSwitchOutput"
+                }
+            }
+        },
+        "serializer.PlatRuntimeImageOutput": {
+            "type": "object",
+            "properties": {
+                "createdAt": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "snapshotStatus": {
+                    "$ref": "#/definitions/serializer.SnapshotStatusInfoOutputObj"
+                },
+                "tagCount": {
+                    "type": "integer"
+                },
+                "type": {
+                    "type": "string"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "serializer.PlatRuntimeImageResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/serializer.PlatRuntimeImageOutput"
                 }
             }
         },
@@ -34853,6 +37656,10 @@
                 },
                 "inUse": {
                     "description": "集群上是否有环境被北极星配置使用；为 true 时不能解绑或换绑",
+                    "type": "boolean"
+                },
+                "isShared": {
+                    "description": "是否为共享集群；共享集群可以绑定接入点，但集群上的组件由平台维护，空间不能安装",
                     "type": "boolean"
                 }
             }
@@ -36208,9 +39015,12 @@
                     "description": "作用域类型",
                     "type": "string"
                 },
-                "scopeValue": {
-                    "description": "作用域值",
-                    "type": "string"
+                "scopeValues": {
+                    "description": "作用域内的全部环境名或环境类型，workspace 时为空数组",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "serviceName": {
                     "description": "服务名",
@@ -36497,7 +39307,7 @@
                     "maxLength": 64
                 },
                 "type": {
-                    "description": "代码源名称，取值见前端开关 sourceProviders",
+                    "description": "代码源名称，取值见 code-repositories/source-providers 接口",
                     "type": "string",
                     "maxLength": 32
                 },
@@ -36620,7 +39430,7 @@
                     "maxLength": 64
                 },
                 "type": {
-                    "description": "代码源名称，取值见前端开关 sourceProviders",
+                    "description": "代码源名称，取值见 code-repositories/source-providers 接口",
                     "type": "string",
                     "maxLength": 32
                 },
@@ -36676,6 +39486,53 @@
                 "type": {
                     "description": "代码仓库类型",
                     "type": "string"
+                }
+            }
+        },
+        "serializer.RepositoryBuildOptionsInput": {
+            "type": "object",
+            "required": [
+                "defaultBranch"
+            ],
+            "properties": {
+                "defaultBranch": {
+                    "description": "默认构建分支",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "dockerBuildArgs": {
+                    "description": "DockerBuildArgs Docker 构建参数",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "dockerfile": {
+                    "description": "Dockerfile 路径，空表示默认路径。仅 imageBuildMode=repositoryDockerfile 时有效",
+                    "type": "string",
+                    "maxLength": 64
+                },
+                "imageBuildMode": {
+                    "description": "ImageBuildMode 镜像构建方式：repositoryDockerfile 表示使用仓库 Dockerfile，platform 表示平台通用构建",
+                    "type": "string",
+                    "enum": [
+                        "platform",
+                        "repositoryDockerfile"
+                    ]
+                },
+                "platformBuildConfig": {
+                    "description": "PlatformBuildConfig 平台通用构建配置，仅 imageBuildMode=platform 时有效；Dockerfile 是流水线内部中间产物",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/github_com_TencentBlueKing_blueking-service-governance_bkms-server_pkg_build_build_serializer.PlatformBuildConfigInput"
+                        }
+                    ]
+                },
+                "sourceDir": {
+                    "description": "构建目录，空表示仓库根目录；非空时必须是仓库内相对路径，不能以 / 开头，也不能包含 .. 路径段",
+                    "type": "string",
+                    "maxLength": 64
                 }
             }
         },
@@ -36988,6 +39845,22 @@
                 }
             }
         },
+        "serializer.RoleAppScopeOutputObj": {
+            "type": "object",
+            "properties": {
+                "apps": {
+                    "description": "指定的应用，已删除的应用不再返回",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.RoleResourceOutputObj"
+                    }
+                },
+                "mode": {
+                    "description": "范围类型：all、apps",
+                    "type": "string"
+                }
+            }
+        },
         "serializer.RoleBindingOutput": {
             "type": "object",
             "properties": {
@@ -37021,32 +39894,26 @@
                 }
             }
         },
-        "serializer.RoleMemberGroupOutputObj": {
+        "serializer.RoleEnvScopeOutputObj": {
             "type": "object",
             "properties": {
-                "members": {
-                    "description": "用户组成员",
+                "envTypes": {
+                    "description": "环境类型",
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
                 },
-                "roleCode": {
-                    "description": "角色 Code",
-                    "type": "string"
+                "envs": {
+                    "description": "指定的标准环境，已删除的环境不再返回",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.RoleResourceOutputObj"
+                    }
                 },
-                "roleID": {
-                    "description": "角色 ID",
+                "mode": {
+                    "description": "范围类型：all、types、envs",
                     "type": "string"
-                },
-                "roleName": {
-                    "description": "角色名称",
-                    "type": "string"
-                },
-                "userGroupID": {
-                    "description": "用户组 ID",
-                    "type": "string",
-                    "example": "0"
                 }
             }
         },
@@ -37064,6 +39931,82 @@
                             "$ref": "#/definitions/admin.RoleCode"
                         }
                     ]
+                }
+            }
+        },
+        "serializer.RoleOutputObj": {
+            "type": "object",
+            "properties": {
+                "appScope": {
+                    "description": "应用范围",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/serializer.RoleAppScopeOutputObj"
+                        }
+                    ]
+                },
+                "builtin": {
+                    "description": "是否为内置角色；内置角色只能管理成员和克隆",
+                    "type": "boolean"
+                },
+                "description": {
+                    "description": "角色描述",
+                    "type": "string"
+                },
+                "envScope": {
+                    "description": "环境范围",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/serializer.RoleEnvScopeOutputObj"
+                        }
+                    ]
+                },
+                "id": {
+                    "description": "角色 ID",
+                    "type": "string"
+                },
+                "memberCount": {
+                    "description": "成员数量",
+                    "type": "integer"
+                },
+                "members": {
+                    "description": "成员的用户名",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "name": {
+                    "description": "角色名称",
+                    "type": "string"
+                },
+                "permissions": {
+                    "description": "权限项",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "roleCode": {
+                    "description": "角色 Code，内置角色为 admin / developer / sre / operator，自定义角色为 custom-\u003cxxxxxx\u003e",
+                    "type": "string"
+                }
+            }
+        },
+        "serializer.RoleResourceOutputObj": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "description": "资源 ID",
+                    "type": "string"
+                },
+                "name": {
+                    "description": "展示名称",
+                    "type": "string"
+                },
+                "type": {
+                    "description": "环境类型，仅环境有值",
+                    "type": "string"
                 }
             }
         },
@@ -37165,6 +40108,35 @@
                     "items": {
                         "$ref": "#/definitions/serializer.RuntimeImageOutputObj"
                     }
+                }
+            }
+        },
+        "serializer.SaveBuildConfigInput": {
+            "type": "object",
+            "required": [
+                "name"
+            ],
+            "properties": {
+                "codeRepo": {
+                    "description": "构建选项",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/serializer.RepositoryBuildOptionsInput"
+                        }
+                    ]
+                },
+                "name": {
+                    "description": "配置名称（未删除间唯一，最长 32）",
+                    "type": "string",
+                    "maxLength": 32
+                },
+                "tagConfig": {
+                    "description": "镜像 Tag 配置",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/serializer.TagConfigInput"
+                        }
+                    ]
                 }
             }
         },
@@ -37515,6 +40487,14 @@
                 "state"
             ],
             "properties": {
+                "linkedSystemResources": {
+                    "description": "停用空间时一并停用的关联资源所属平台，可选值：bkci、bkmonitor。\n启用空间时忽略该字段，已停用的关联资源会全部一并启用",
+                    "type": "array",
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "state": {
                     "description": "工作空间状态",
                     "type": "string",
@@ -37522,6 +40502,30 @@
                         "Ready",
                         "Disabled"
                     ]
+                }
+            }
+        },
+        "serializer.SetWorkspaceStateOutput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/serializer.SetWorkspaceStateOutputObj"
+                }
+            }
+        },
+        "serializer.SetWorkspaceStateOutputObj": {
+            "type": "object",
+            "properties": {
+                "linkedSystemResources": {
+                    "description": "本次一并启停的关联资源结果。启用时任一资源启用失败会返回错误，不会返回该结果",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.LinkedSystemResResultOutputObj"
+                    }
+                },
+                "state": {
+                    "description": "操作后的工作空间状态",
+                    "type": "string"
                 }
             }
         },
@@ -37889,6 +40893,75 @@
                     "items": {
                         "type": "number"
                     }
+                }
+            }
+        },
+        "serializer.TkeRouteEniRuleInput": {
+            "type": "object",
+            "required": [
+                "envTypes",
+                "spec"
+            ],
+            "properties": {
+                "envTypes": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "spec": {
+                    "$ref": "#/definitions/serializer.TkeRouteEniSpecInput"
+                }
+            }
+        },
+        "serializer.TkeRouteEniRuleOutput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/serializer.TkeRouteEniRuleOutputObj"
+                }
+            }
+        },
+        "serializer.TkeRouteEniRuleOutputObj": {
+            "type": "object",
+            "properties": {
+                "createdAt": {
+                    "type": "string"
+                },
+                "envTypes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "spec": {
+                    "$ref": "#/definitions/serializer.TkeRouteEniSpecOutput"
+                },
+                "updatedAt": {
+                    "type": "string"
+                }
+            }
+        },
+        "serializer.TkeRouteEniSpecInput": {
+            "type": "object",
+            "required": [
+                "enabled"
+            ],
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "serializer.TkeRouteEniSpecOutput": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
                 }
             }
         },
@@ -38299,8 +41372,7 @@
                     "type": "string",
                     "enum": [
                         "go",
-                        "cpp",
-                        "python"
+                        "cpp"
                     ]
                 }
             }
@@ -38667,7 +41739,14 @@
                     "type": "string"
                 },
                 "envInstanceMap": {
-                    "description": "环境名 → 实例 ID；省略或空表示清空映射",
+                    "description": "环境名 → 实例 ID，优先于环境类型映射。省略或空表示清空",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "envTypeInstanceMap": {
+                    "description": "环境类型 → 默认实例 ID，对该类型的现有和新增环境生效。省略或空表示清空",
                     "type": "object",
                     "additionalProperties": {
                         "type": "string"
@@ -38741,6 +41820,78 @@
                             "$ref": "#/definitions/github_com_TencentBlueKing_blueking-service-governance_bkms-server_pkg_build_build_serializer.BuildConfigOutputObj"
                         }
                     ]
+                }
+            }
+        },
+        "serializer.UpdateBuildSourceInput": {
+            "type": "object",
+            "required": [
+                "codeRepo"
+            ],
+            "properties": {
+                "codeRepo": {
+                    "description": "代码库",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/serializer.CodeRepoInput"
+                        }
+                    ]
+                }
+            }
+        },
+        "serializer.UpdateEnvApmTelemetryInput": {
+            "type": "object",
+            "required": [
+                "enabled",
+                "type"
+            ],
+            "properties": {
+                "enabled": {
+                    "description": "Enabled 目标状态：true 开启，false 停用",
+                    "type": "boolean"
+                },
+                "type": {
+                    "description": "Type 数据类型：metric | log | trace | profiling",
+                    "type": "string",
+                    "enum": [
+                        "metric",
+                        "log",
+                        "trace",
+                        "profiling"
+                    ]
+                }
+            }
+        },
+        "serializer.UpdateEnvApmTelemetryOutput": {
+            "type": "object",
+            "properties": {
+                "changed": {
+                    "description": "Changed 是否实际调用了监控接口变更状态；已处于目标状态时为 false",
+                    "type": "boolean"
+                },
+                "enabled": {
+                    "description": "Enabled 目标状态",
+                    "type": "boolean"
+                },
+                "telemetry": {
+                    "description": "Telemetry 变更后（或当前）的数据上报开关状态",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/serializer.ApmTelemetryOutput"
+                        }
+                    ]
+                },
+                "type": {
+                    "description": "Type 变更的数据类型",
+                    "type": "string"
+                }
+            }
+        },
+        "serializer.UpdateEnvApmTelemetryResp": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/serializer.UpdateEnvApmTelemetryOutput"
                 }
             }
         },
@@ -38875,6 +42026,14 @@
                 }
             }
         },
+        "serializer.UpdatePlatRuntimeImageInput": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                }
+            }
+        },
         "serializer.UpdatePortPoolInput": {
             "type": "object",
             "required": [
@@ -38951,7 +42110,7 @@
                     "type": "boolean"
                 },
                 "name": {
-                    "description": "模板名称，同一框架、同一语言下不能重复，不能为「平台默认」",
+                    "description": "模板名称，同一框架、同一语言下不能重复，不能与任一语言下的平台内置模板名称相同",
                     "type": "string"
                 }
             }
@@ -38972,6 +42131,49 @@
                     "type": "string",
                     "maxLength": 32,
                     "minLength": 1
+                }
+            }
+        },
+        "serializer.UpdateWorkspaceRoleInput": {
+            "type": "object",
+            "required": [
+                "appScope",
+                "envScope",
+                "name"
+            ],
+            "properties": {
+                "appScope": {
+                    "description": "应用范围",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/serializer.AppScopeInput"
+                        }
+                    ]
+                },
+                "description": {
+                    "description": "角色描述",
+                    "type": "string",
+                    "maxLength": 256
+                },
+                "envScope": {
+                    "description": "环境范围（用于环境查看/编辑/删除、部署管理查看、应用部署与观测数据查看）",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/serializer.EnvScopeInput"
+                        }
+                    ]
+                },
+                "name": {
+                    "description": "角色名称，空间内唯一",
+                    "type": "string",
+                    "maxLength": 64
+                },
+                "permissions": {
+                    "description": "权限项",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -39031,6 +42233,27 @@
                     "items": {
                         "$ref": "#/definitions/serializer.GPATimeRangeInput"
                     }
+                }
+            }
+        },
+        "serializer.UserRoleOutputObj": {
+            "type": "object",
+            "properties": {
+                "builtin": {
+                    "description": "是否为内置角色",
+                    "type": "boolean"
+                },
+                "id": {
+                    "description": "角色 ID",
+                    "type": "string"
+                },
+                "name": {
+                    "description": "角色名称",
+                    "type": "string"
+                },
+                "roleCode": {
+                    "description": "角色 Code",
+                    "type": "string"
                 }
             }
         },
@@ -39227,6 +42450,23 @@
                 }
             }
         },
+        "serializer.WorkspaceClusterEnvOutput": {
+            "type": "object",
+            "properties": {
+                "displayName": {
+                    "description": "环境展示名称",
+                    "type": "string"
+                },
+                "id": {
+                    "description": "环境 ID",
+                    "type": "string"
+                },
+                "name": {
+                    "description": "环境名称",
+                    "type": "string"
+                }
+            }
+        },
         "serializer.WorkspaceClusterListResponse": {
             "type": "object",
             "properties": {
@@ -39265,9 +42505,12 @@
                     "description": "接入人",
                     "type": "string"
                 },
-                "envCount": {
-                    "description": "使用该集群的环境数量（含特性环境）",
-                    "type": "integer"
+                "envs": {
+                    "description": "使用该集群的环境（含特性环境），按创建时间排序；没有环境时为空数组",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.WorkspaceClusterEnvOutput"
+                    }
                 },
                 "isFederation": {
                     "description": "是否为联邦 Host 集群，按配置 bcs.federationClusterIDs 判断",
@@ -39399,6 +42642,10 @@
                     "description": "创建人",
                     "type": "string"
                 },
+                "currentUserIsSpaceAdmin": {
+                    "description": "当前用户是否为空间管理员，只有空间管理员能管理角色和成员",
+                    "type": "boolean"
+                },
                 "description": {
                     "description": "描述信息",
                     "type": "string"
@@ -39523,6 +42770,27 @@
                 }
             }
         },
+        "serializer.WorkspaceRefOutputObj": {
+            "type": "object",
+            "properties": {
+                "displayName": {
+                    "description": "空间名称",
+                    "type": "string"
+                },
+                "id": {
+                    "description": "空间 ID",
+                    "type": "string"
+                }
+            }
+        },
+        "serializer.WorkspaceRoleOutput": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/serializer.RoleOutputObj"
+                }
+            }
+        },
         "serializer.WorkspaceStatsOutput": {
             "type": "object",
             "properties": {
@@ -39553,6 +42821,42 @@
             "properties": {
                 "data": {
                     "$ref": "#/definitions/serializer.WorkspaceStatsOutput"
+                }
+            }
+        },
+        "serializer.WorkspaceUserOutputObj": {
+            "type": "object",
+            "properties": {
+                "appScope": {
+                    "description": "各角色应用范围的合并结果，仅用于展示；实际权限按单个角色判断，不会跨角色拼接",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/serializer.MergedAppScopeOutputObj"
+                        }
+                    ]
+                },
+                "canDeploy": {
+                    "description": "是否有角色带部署到环境的权限",
+                    "type": "boolean"
+                },
+                "envScope": {
+                    "description": "各角色环境范围的合并结果，仅用于展示",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/serializer.MergedEnvScopeOutputObj"
+                        }
+                    ]
+                },
+                "roles": {
+                    "description": "用户在空间内的全部角色",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/serializer.UserRoleOutputObj"
+                    }
+                },
+                "username": {
+                    "description": "用户名",
+                    "type": "string"
                 }
             }
         },

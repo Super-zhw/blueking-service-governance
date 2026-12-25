@@ -21,11 +21,29 @@ package auth
 import (
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/testutil"
+	bkmsredis "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/redis"
 )
 
 func TestUserAuth(t *testing.T) {
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "User Auth Suite")
 }
+
+var _ = BeforeSuite(func() {
+	gin.SetMode(gin.TestMode)
+	if err := testutil.SetUpGlobalDatabase(); err != nil {
+		panic("failed to set up global database: " + err.Error())
+	}
+	bkmsredis.InitClientForTest()
+})
+
+var _ = AfterSuite(func() {
+	if err := testutil.TeardownGlobalDatabase(); err != nil {
+		panic("failed to teardown global database: " + err.Error())
+	}
+})

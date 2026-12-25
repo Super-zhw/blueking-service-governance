@@ -205,7 +205,7 @@ svcConf:
     # BackendType 是用户认证使用的后端类型，比如 bk_ticket 或 bk_token，默认值为 "bk_token"
     # backendType: bk_token
     # SSMBaseURL 是蓝鲸 SSM 服务地址（只能直连，不能走网关）。backendType 为 bk_token 时，
-    # 配置后 usertoken 令牌相关功能改用 SSM，适用于多租户版和社区版；未配置时仍使用 authBaseURL。
+    # 配置后 usertoken 令牌相关功能改用 SSM，适用于多租户版和社区版；单租户模式下未配置时仍使用 authBaseURL，多租户模式下必填。
     # 注意：切换后之前签发的 access token / refresh token 全部失效，CLI 等调用方需重新获取
     # ssmBaseURL: http://bkssm.example.com
   # 蓝鲸平台地址配置
@@ -271,8 +271,8 @@ svcConf:
   # 蓝盾制品库配置，用于项目 & 仓库初始化
   bkrepo:
     baseUrl: https://bkrepo.example.com
-    # 管理账号配置，需由制品库管理员提供：默认为平台账号（AccessKey / SecretKey），
-    # 开启 featureIntegrations.enableIndependentBkRepo 时为制品库管理员的用户名 / 密码
+    # 管理账号配置，需由制品库管理员提供：默认为制品库管理员的用户名 / 密码，
+    # featureIntegrations.disableIndependentBkRepo 为 true 时为平台账号（AccessKey / SecretKey）
     username: bkms
     password: <masked>
     # 仓库初始化配置
@@ -287,19 +287,27 @@ svcConf:
         isPublic: false
         description: "蓝鲸服务治理 helm charts 仓库"
         endpointTmpl: "http://helm.bkrepo.example.com/api/%s/%s/charts"
-  # 蓝鲸监控 APM 配置，供 Gin/HTTP APM 上报以及绑定 APM 时向业务应用下发环境变量使用
+  # 蓝鲸监控配置：bkms-server 自身上报与下发给业务应用的采集地址相互独立
   bkMonitor:
-    # bk-monitor 统一网关地址
+    # bk-monitor 统一网关地址，仅供 bk-monitor API client 使用
     gatewayEndpoint: ""
-    # bkms-server 自身上报 trace 使用的 APM Endpoint：值带 http/https scheme 时按 HTTP OTLP 处理，
+    # 是否启用 bkms-server 自身 APM 上报（Trace/Log），默认 false 表示关闭
+    enableAPM: false
+    # ---- bkms-server 自身上报 ----
+    # 自身 trace 上报的 APM Endpoint：值带 http/https scheme 时按 HTTP OTLP 处理，
     # 否则按 gRPC OTLP 处理
     apmEndpoint: 127.0.0.1:11800
-    # apmHttpEndpoint 仅通过环境变量下发给业务应用（BKMS_BKAPM_HTTP_API），bkms-server 自身不消费
+    # 自身 trace 上报的 APM HTTP Endpoint，优先于 apmEndpoint
     apmHttpEndpoint: ""
-    # 蓝鲸监控 APM 采集 Token
+    # 自身 APM 上报 Token
     apmToken: masked
-    # apmServiceName 为空时默认使用 bkms.${cobra 子命令名}，如 bkms.webserver、bkms.worker
+    # 自身 APM 服务名称，为空时默认使用 bkms.${cobra 子命令名}，如 bkms.webserver、bkms.worker
     apmServiceName: ""
+    # ---- 绑定 APM 时下发给业务应用 ----
+    # 下发给业务应用的 APM gRPC 采集地址（BKMS_BKAPM_API），需为业务应用所在集群可访问的地址
+    appApmEndpoint: 127.0.0.1:11800
+    # 下发给业务应用的 APM HTTP 采集地址（BKMS_BKAPM_HTTP_API），需为业务应用所在集群可访问的地址
+    appApmHttpEndpoint: ""
   # BSCP 服务配置，用于应用配置管理功能
   bscp:
     # BSCP Feed Server 地址
@@ -411,6 +419,14 @@ svcConf:
   imageBuild:
     # 镜像构建工具链下载基础 URL（流水线中使用，需拼接具体工具名称）
     toolchainBaseURL: ""
+    # 官方构建 / 运行镜像所在仓库。host 固定，具体镜像用 命名空间/镜像名 区分
+    # 仓库需要登录时同时填写 host、username、password；三项都留空表示仓库公开可读，同步标签时匿名访问
+    # 这里配置的是只读凭证，账号只需具备官方镜像的标签查询和拉取权限
+    baseImageRegistry:
+      # 仅填写 host[:port]，例如 registry.example.com:5000，不含协议或路径
+      host: ""
+      username: ""
+      password: ""
   # 轮询相关配置
   taskPoller:
     # 部署状态
@@ -419,25 +435,42 @@ svcConf:
       timeout: 1200
       # 轮询间隔（单位：秒）
       interval: 15
-  # 可选平台集成与功能特性开关
+  # 可选平台集成与功能特性开关，默认均为 false
   featureIntegrations:
-    # bk_token 走 bk-login 网关 userinfo
-    enableBkLoginUserinfoAuth: false
-    # 用 bk-user 校验用户所属租户/状态
-    enableBkUserTenantVerify: false
-    # 制品库为独立部署：不接入权限中心，接口使用制品库账号 Basic 认证，制品库成员需在制品库侧自行管理
-    enableIndependentBkRepo: false
-    # 是否让 BCS 项目与蓝盾项目解耦。
-    # true：蓝盾始终新建；新建容器则创建 BCS 项目，绑定已有容器则绑定已有 BCS 项目
+    # 关闭单租户模式下的 bk-login 网关 userinfo 链路，bk_token 认证改为直连 account.loginURL 校验；
+    # 默认 false 时需配置 bkPlatUrls.bkApiUrlTmpl 与 bkApp；多租户模式下始终自动启用网关 userinfo 链路
+    disableBkLoginUserinfoAuth: false
+    # 制品库是否接入权限中心。
+    # false：制品库为独立部署，不接入权限中心，接口使用制品库账号 Basic 认证，制品库成员需在制品库侧自行管理。
+    # true：制品库接入权限中心，接口使用平台账号认证。
+    disableIndependentBkRepo: false
+    # 是否让 BCS 项目复用蓝盾项目。
+    # false：蓝盾始终新建；新建容器则创建 BCS 项目，绑定已有容器则绑定已有 BCS 项目
     #     （绑定已有项目时只会拉取 BCS 授权的项目）。
-    # false：新建/绑定都按蓝盾项目处理，BCS ID/Code 复用蓝盾项目
+    # true：新建/绑定都按蓝盾项目处理，BCS ID/Code 复用蓝盾项目
     #     （绑定已有项目时拉取 BCS 和蓝盾授权项目的交集）。
-    enableIndependentBCSProject: false
+    disableIndependentBCSProject: false
     # 启用 Go 模块代理（GOPROXY）构建参数提示，默认为 false（不展示）；
     # 显式设为 true 后前端展示参数占位提示，若前端同时配置 BK_GOLANG_PROXY_URL 则展示代理指引卡片
     enableGoProxyBuildArgsTips: false
-    # 关闭 BSCP 对接，未部署 BSCP 的环境设为 true
-    # 关闭期间创建的工作空间没有 BSCP 绑定，重新启用后需逐个执行 bind-bscp-project 命令补绑
-    disableBSCP: false
-    # 关闭 KubeInsight（集群诊断）对接，不支持集群诊断的环境设为 true
-    disableKubeInsight: false
+    # 启用 BSCP 对接，部署了 BSCP 的环境设为 true
+    # 未启用期间创建的工作空间没有 BSCP 绑定，启用后需逐个执行 bind-bscp-project 命令补绑
+    enableBSCP: false
+    # 启用 KubeInsight（集群诊断）对接，支持集群诊断的环境设为 true
+    enableKubeInsight: false
+    # 启用工作空间启停时联动启停关联平台资源（蓝盾、监控）
+    # 多租户或社区版等监控/蓝盾启停接口尚未完善的环境保持 false
+    enableLinkedSystemResStateChange: false
+  # 平台级账号，启用时按当前请求的租户选取对应账号调用外部系统，未启用或当前租户未配置时则直接使用请求用户身份。可以配置为虚拟账号。
+  # 单租户模式配置 tenantID: default，多租户模式按实际租户 ID 分别配置。
+  # 启用前须先用开启了该账号的配置执行 grant_platform_account 命令为存量空间补发权限
+  platformAccount:
+    enabled: false
+    # 按租户配置的平台账号列表；启用时至少配置一项且 tenantID 不能重复
+    # 示例：
+    # accounts:
+    #   - tenantID: default
+    #     username: ""
+    #     # 平台账号的 access_token
+    #     accessToken: ""
+    accounts: []

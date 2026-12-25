@@ -41,6 +41,30 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/kubernetes/cluster"
 )
 
+var _ = Describe("image pull credentials", func() {
+	It("selects the app secret only for a custom username and password", func() {
+		image := &build.ImageConfig{Name: "registry.example.com/team/demo", UseWorkspaceCredential: true}
+		cfg := &build.AppBuildConfig{Image: image}
+		shared := ResolveImagePullSecretName("demo", "", nil)
+		Expect(ResolveImagePullSecretName("demo", "app", cfg)).To(Equal(shared))
+		image.UseWorkspaceCredential = false
+		Expect(ResolveImagePullSecretName("demo", "app", cfg)).To(Equal(shared))
+
+		image.Username, image.Password = "reader", "example"
+		Expect(ResolveImagePullSecretName("demo", "app", cfg)).To(Equal(shared + "-app"))
+	})
+
+	It("normalizes Docker Hub short names without widening credential scope", func() {
+		auths := map[string]any{}
+		addImageConfigAuth(auths, &build.AppBuildConfig{
+			Image: &build.ImageConfig{Name: "team/demo", Username: "reader", Password: "secret"},
+		})
+		Expect(auths).To(Equal(map[string]any{
+			"docker.io/team/demo": map[string]any{"username": "reader", "password": "secret"},
+		}))
+	})
+})
+
 var _ = Describe("imagePullSecretSyncer", func() {
 	var (
 		ctx         context.Context
@@ -228,7 +252,7 @@ var _ = Describe("imagePullSecretSyncer", func() {
 
 	Describe("addImageConfigAuth", func() {
 		It("should add auth from image build config", func() {
-			addImageConfigAuth(auths, &build.Config{
+			addImageConfigAuth(auths, &build.AppBuildConfig{
 				AppID: "app-a",
 				Image: &build.ImageConfig{
 					Name:     "registry.example.com/group/app-a",
@@ -244,7 +268,7 @@ var _ = Describe("imagePullSecretSyncer", func() {
 		})
 
 		It("should skip image config without credential", func() {
-			addImageConfigAuth(auths, &build.Config{
+			addImageConfigAuth(auths, &build.AppBuildConfig{
 				AppID: "app-b",
 				Image: &build.ImageConfig{Name: "registry.example.com/group/app-b"},
 			})
@@ -253,7 +277,7 @@ var _ = Describe("imagePullSecretSyncer", func() {
 		})
 
 		It("should overwrite workspace auth when keys conflict", func() {
-			addImageConfigAuth(auths, &build.Config{
+			addImageConfigAuth(auths, &build.AppBuildConfig{
 				AppID: "app-a",
 				Image: &build.ImageConfig{
 					Name:     "https://mirrors.example.com",

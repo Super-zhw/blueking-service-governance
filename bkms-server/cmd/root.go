@@ -46,11 +46,15 @@ func init() {
 	rootCmd.AddCommand(migration.NewRepairTrpcTafFrameworkDefsCmd())
 	rootCmd.AddCommand(migration.NewUpsertRuntimeImageCmd())
 	rootCmd.AddCommand(migration.NewRefreshWorkspaceBkmonitorPermsCmd())
+	rootCmd.AddCommand(migration.NewActivateWorkspaceCmd())
 	rootCmd.AddCommand(migration.NewRefreshWorkspaceAppEnvPermsCmd())
 	rootCmd.AddCommand(migration.NewAppBscpCfgMgrCmd())
 	rootCmd.AddCommand(migration.NewBindBscpProjectCmd())
 	rootCmd.AddCommand(migration.NewListBscpProjectsCmd())
-	rootCmd.AddCommand(migration.NewScanAppRuntimeModelCmd())
+	rootCmd.AddCommand(migration.NewCheckBuildSourcesCmd())
+	// TODO: 完成所有历史数据迁移后，删除此命令已经相关联的功能代码
+	rootCmd.AddCommand(migration.NewAppRuntimeMigrateCmd())
+	rootCmd.AddCommand(migration.NewGrantPlatformAccountCmd())
 }
 
 // Execute ...

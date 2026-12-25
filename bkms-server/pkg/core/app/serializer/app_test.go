@@ -31,6 +31,7 @@ import (
 	build "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/image"
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app/serializer"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/overview"
 	deploystatus "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/status"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appmodel"
@@ -222,7 +223,7 @@ var _ = Describe("App serializers", func() {
 			DisplayName: "Demo App",
 			Creator:     "tester",
 		}
-		buildConfig := &build.Config{
+		buildConfig := &build.AppBuildConfig{
 			SourceType: build.SourceTypePipeline,
 			TagConfig: build.TagConfig{
 				Type: build.VersionTypeCustom,
@@ -259,7 +260,13 @@ var _ = Describe("App serializers", func() {
 			ScopeEnvNames:        []string{"prod"},
 		}}
 
-		output := new(serializer.AppDetailOutputObj).FromModel(app, buildConfig, appModel, components, "", "")
+		output := new(serializer.AppDetailOutputObj).FromModel(
+			app, buildConfig, appModel, components, serializer.FrameworkSpecView{
+				Framework:   appruntime.FrameworkTRPC,
+				Language:    "go",
+				FileContent: "content",
+			},
+		)
 
 		Expect(output).To(Equal(&serializer.AppDetailOutputObj{
 			ID:              "app-id",
@@ -316,7 +323,7 @@ var _ = Describe("App serializers", func() {
 			Creator:     "tester",
 		}
 
-		output := new(serializer.AppDetailOutputObj).FromModel(app, nil, nil, nil, "", "")
+		output := new(serializer.AppDetailOutputObj).FromModel(app, nil, nil, nil, serializer.FrameworkSpecView{})
 
 		Expect(output.BuildConfig).To(BeNil())
 		Expect(output.HelmSpec).To(BeNil())
@@ -333,25 +340,29 @@ var _ = Describe("App serializers", func() {
 			VisibleEnvNames: []string{"test", "stag"},
 		}
 
-		output := new(serializer.AppDetailOutputObj).FromModel(app, nil, nil, nil, "", "")
+		output := new(serializer.AppDetailOutputObj).FromModel(app, nil, nil, nil, serializer.FrameworkSpecView{})
 
 		Expect(output.VisibleEnvNames).To(Equal([]string{"test", "stag"}))
 	})
 
 	It("maps build config output from code repository source", func() {
-		output := new(serializer.BuildConfigOutputObj).FromModel(&build.Config{
+		output := new(serializer.BuildConfigOutputObj).FromModel(&build.AppBuildConfig{
 			SourceType: build.SourceTypeCodeRepository,
 			TagConfig: build.TagConfig{
 				Type: build.VersionTypeCustom,
 			},
-			CodeRepo: &build.RepositoryConfig{
-				Type:            build.RepositoryTypeTGit,
-				RepoAlias:       "demo-repo",
-				RepoURL:         "https://example.com/repo.git",
-				DefaultBranch:   "main",
-				SourceDir:       "cmd/server",
-				Dockerfile:      "build/Dockerfile",
-				DockerBuildArgs: map[string]string{"GO_ENV": "prod"},
+			CodeRepo: &build.CodeRepoConfig{
+				CodeRepo: build.CodeRepo{
+					Type:      build.RepositoryTypeTGit,
+					RepoAlias: "demo-repo",
+					RepoURL:   "https://example.com/repo.git",
+				},
+				CodeRepoBuildConfig: build.CodeRepoBuildConfig{
+					DefaultBranch:   "main",
+					SourceDir:       "cmd/server",
+					Dockerfile:      "build/Dockerfile",
+					DockerBuildArgs: map[string]string{"GO_ENV": "prod"},
+				},
 			},
 		})
 
@@ -374,22 +385,26 @@ var _ = Describe("App serializers", func() {
 	})
 
 	It("maps platform build config output", func() {
-		output := new(serializer.BuildConfigOutputObj).FromModel(&build.Config{
+		output := new(serializer.BuildConfigOutputObj).FromModel(&build.AppBuildConfig{
 			SourceType: build.SourceTypeCodeRepository,
 			TagConfig:  build.TagConfig{Type: build.VersionTypeCustom},
-			CodeRepo: &build.RepositoryConfig{
-				Type:           build.RepositoryTypeTGit,
-				ImageBuildMode: build.ImageBuildModePlatform,
-				PlatformBuildConfig: &build.PlatformBuildConfig{
-					BuilderImage: "golang:1.24",
-					RunnerImage:  "debian:12",
-					Commands: &build.BuildCommands{
-						PreBuild:   []string{"go mod download"},
-						Build:      []string{"go build -o app ./cmd/server"},
-						RuntimeEnv: []string{"apt-get update"},
-						Start:      "./app",
+			CodeRepo: &build.CodeRepoConfig{
+				CodeRepo: build.CodeRepo{
+					Type: build.RepositoryTypeTGit,
+				},
+				CodeRepoBuildConfig: build.CodeRepoBuildConfig{
+					ImageBuildMode: build.ImageBuildModePlatform,
+					PlatformBuildConfig: &build.PlatformBuildConfig{
+						BuilderImage: "golang:1.24",
+						RunnerImage:  "debian:12",
+						Commands: &build.BuildCommands{
+							PreBuild:   []string{"go mod download"},
+							Build:      []string{"go build -o app ./cmd/server"},
+							RuntimeEnv: []string{"apt-get update"},
+							Start:      "./app",
+						},
+						ExtraFiles: []string{"data/key.pem", "certs"},
 					},
-					ExtraFiles: []string{"data/key.pem", "certs"},
 				},
 			},
 		})
@@ -445,7 +460,7 @@ var _ = Describe("App serializers", func() {
 			ScopeType: "global",
 		}}
 
-		output := new(serializer.AppModelSpecOutputObj).FromModel(appModel, components, "", "")
+		output := new(serializer.AppModelSpecOutputObj).FromModel(appModel, components, serializer.FrameworkSpecView{})
 
 		Expect(output.Command).To(Equal([]string{}))
 		Expect(output.Args).To(Equal([]string{}))
@@ -480,7 +495,10 @@ var _ = Describe("App serializers", func() {
 			},
 		}
 
-		output := new(serializer.AppModelSpecOutputObj).FromModel(appModel, nil, "", "")
+		output := new(serializer.AppModelSpecOutputObj).FromModel(appModel, nil, serializer.FrameworkSpecView{
+			Framework:   appruntime.FrameworkTAF,
+			FileContent: "taf-content",
+		})
 
 		Expect(output).To(Equal(&serializer.AppModelSpecOutputObj{
 			Command:    []string{"run"},
@@ -493,21 +511,38 @@ var _ = Describe("App serializers", func() {
 		}))
 	})
 
-	It("fills framework file name and path from def", func() {
+	It("fills framework spec from FrameworkSpecView for bkmsApp without legacy Workload.Type", func() {
 		appModel := &appmodel.AppModel{
 			Workload: appmodel.Workload{
-				Type:       appmodel.WorkloadTypeTrpc,
-				TrpcConfig: appmodel.TrpcConfig{Language: "go"},
+				Command: []string{"./server"},
 			},
 		}
 
 		output := new(serializer.AppModelSpecOutputObj).FromModel(
-			appModel, nil, "trpc_go.yaml", "/usr/local/trpc/bin",
+			appModel, nil, serializer.FrameworkSpecView{
+				Framework:   appruntime.FrameworkTRPC,
+				Language:    "go",
+				FileName:    "trpc_go.yaml",
+				FilePath:    "/usr/local/trpc/bin",
+				FileContent: "server:\n  port: 8080\n",
+			},
 		)
 
-		Expect(output.TrpcSpec.FileName).To(Equal("trpc_go.yaml"))
-		Expect(output.TrpcSpec.FilePath).To(Equal("/usr/local/trpc/bin"))
-		Expect(output.TrpcSpec.Language).To(Equal("go"))
+		Expect(output.TrpcSpec).To(Equal(&serializer.TrpcSpecOutputObj{
+			Language:    "go",
+			FileName:    "trpc_go.yaml",
+			FilePath:    "/usr/local/trpc/bin",
+			FileContent: "server:\n  port: 8080\n",
+		}))
+		Expect(output.TafSpec).To(BeNil())
+	})
+
+	It("rejects python language in TrpcSpecInput", func() {
+		err := binding.Validator.ValidateStruct(serializer.TrpcSpecInput{
+			Language: "python",
+		})
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("failed on the 'oneof' tag"))
 	})
 
 	DescribeTable(
@@ -864,6 +899,48 @@ var _ = Describe("App serializers", func() {
 		),
 	)
 
+	It("rejects tags and digests in the image repository name", func() {
+		for _, suffix := range []string{":v1", "@sha256:" + strings.Repeat("a", 64)} {
+			image := &serializer.ImageBuildConfigInput{Name: "registry.example.com:5000/team/service" + suffix}
+			_, err := image.ToModel(nil)
+			Expect(err).To(MatchError(ContainSubstring("tag or digest")))
+		}
+	})
+
+	It("accepts mixed-case image repository paths", func() {
+		image := &serializer.ImageBuildConfigInput{Name: "registry.example.com:5000/Team/App"}
+		cfg, err := image.ToModel(nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg).To(Equal(&build.ImageConfig{Name: image.Name}))
+	})
+
+	It("accepts anonymous or paired credentials for a prebuilt image", func() {
+		image := &serializer.ImageBuildConfigInput{Name: "registry.example.com:5000/team/service"}
+		input := &serializer.BuildConfigInput{SourceType: "imageRegistry", ImageBuildConfig: image}
+		cfg, err := input.ToModel("demo")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Image).To(Equal(&build.ImageConfig{Name: image.Name}))
+
+		image.Username = lo.ToPtr("reader")
+		_, err = input.ToModel("demo")
+		Expect(err).To(MatchError(ContainSubstring("username and password")))
+
+		image.Password = lo.ToPtr("test-password")
+		cfg, err = input.ToModel("demo")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(
+			cfg.Image,
+		).To(Equal(&build.ImageConfig{Name: image.Name, Username: "reader", Password: "test-password"}))
+
+		image.UseWorkspaceCredential = true
+		cfg, err = input.ToModel("demo")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Image).To(Equal(&build.ImageConfig{Name: image.Name, UseWorkspaceCredential: true}))
+		Expect(
+			new(serializer.BuildConfigOutputObj).FromModel(cfg).ImageBuildConfig.UseWorkspaceCredential,
+		).To(BeTrue())
+	})
+
 	It("converts build config input to model for code repository source", func() {
 		output, err := (&serializer.BuildConfigInput{
 			SourceType: "codeRepository",
@@ -881,10 +958,9 @@ var _ = Describe("App serializers", func() {
 		}).ToModel("app-id")
 
 		Expect(err).NotTo(HaveOccurred())
-		Expect(output).To(Equal(&build.Config{
-			AppID:        "app-id",
-			SourceType:   build.SourceTypeCodeRepository,
-			PipelineType: "dockerfile",
+		Expect(output).To(Equal(&build.AppBuildConfig{
+			AppID:      "app-id",
+			SourceType: build.SourceTypeCodeRepository,
 			TagConfig: build.TagConfig{
 				Type: build.VersionTypeCustom,
 				CustomOpts: &build.CustomTagOpts{
@@ -893,17 +969,21 @@ var _ = Describe("App serializers", func() {
 					WithBuildTime: true,
 				},
 			},
-			CodeRepo: &build.RepositoryConfig{
-				Type:          build.RepositoryTypeTGit,
-				RepoAlias:     "demo",
-				RepoURL:       "https://example.com/repo.git",
-				DefaultBranch: "main",
-				SourceDir:     "cmd/server",
-				Dockerfile:    "build/Dockerfile",
-				DockerBuildArgs: map[string]string{
-					"GO_ENV": "prod",
+			CodeRepo: &build.CodeRepoConfig{
+				CodeRepo: build.CodeRepo{
+					Type:      build.RepositoryTypeTGit,
+					RepoAlias: "demo",
+					RepoURL:   "https://example.com/repo.git",
 				},
-				ImageBuildMode: build.ImageBuildModeRepositoryDockerfile,
+				CodeRepoBuildConfig: build.CodeRepoBuildConfig{
+					DefaultBranch: "main",
+					SourceDir:     "cmd/server",
+					Dockerfile:    "build/Dockerfile",
+					DockerBuildArgs: map[string]string{
+						"GO_ENV": "prod",
+					},
+					ImageBuildMode: build.ImageBuildModeRepositoryDockerfile,
+				},
 			},
 		}))
 	})

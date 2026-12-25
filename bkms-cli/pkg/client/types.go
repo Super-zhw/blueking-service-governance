@@ -82,6 +82,14 @@ type Client interface {
 	UpdateEnvBasicInfo(ctx context.Context, envID string, body UpdateEnvBasicInfoBody) error
 	// DeleteEnv 删除环境
 	DeleteEnv(ctx context.Context, envID string) error
+	// ListWorkspaceApms 获取工作空间下的 APM 列表及环境绑定关系
+	ListWorkspaceApms(ctx context.Context, workspaceID string) ([]WorkspaceApm, error)
+	// GetEnvApmTelemetry 查询环境绑定 APM 的数据上报开关状态
+	GetEnvApmTelemetry(ctx context.Context, envID string) (*EnvApmTelemetry, error)
+	// UpdateEnvApmTelemetry 变更环境绑定 APM 的数据上报开关状态
+	UpdateEnvApmTelemetry(
+		ctx context.Context, envID string, body UpdateEnvApmTelemetryBody,
+	) (*UpdateEnvApmTelemetryResult, error)
 
 	// ---------- 应用 ----------
 
@@ -161,15 +169,28 @@ type Client interface {
 	DeleteHelmDeploy(ctx context.Context, appID, envName, deployID string) error
 
 	// CreateBKMSAppDeploy 部署 bkmsApp 应用
-	CreateBKMSAppDeploy(ctx context.Context, appID, envName string, opts AppModelDeployOptions) error
+	CreateBKMSAppDeploy(ctx context.Context, appID, envName string, opts BKMSAppDeployOptions) error
 	// ListBKMSAppDeployRecords 获取 bkmsApp 应用部署记录列表
 	ListBKMSAppDeployRecords(
 		ctx context.Context, appID, envName, keyword, trafficLaneName string,
-	) ([]AppModelDeployRecord, error)
+	) ([]BKMSAppDeployRecord, error)
 	// DeleteBKMSAppDeploy 删除 bkmsApp 应用部署
 	DeleteBKMSAppDeploy(ctx context.Context, appID, envName string) error
 	// PreCheckBKMSAppDeploy bkmsApp 应用部署前检查
 	PreCheckBKMSAppDeploy(ctx context.Context, appID, envName string) (*DeployPrecheckResult, error)
+	// GetRolloutProgress 获取应用环境/泳道最新部署的 rollout 进度
+	GetRolloutProgress(
+		ctx context.Context, appID, envName, trafficLaneName string,
+	) (*RolloutProgress, error)
+	// OperateRollout 对进行中的 rollout 执行操作
+	OperateRollout(ctx context.Context, appID, envName, trafficLaneName, action string) error
+
+	// ---------- rollout 策略 ----------
+
+	// ListRolloutStrategies 获取工作空间可用的 rollout 策略列表
+	ListRolloutStrategies(ctx context.Context, workspaceID string) ([]RolloutStrategy, error)
+	// GetRolloutStrategy 获取 rollout 策略详情
+	GetRolloutStrategy(ctx context.Context, workspaceID, strategyID string) (*RolloutStrategy, error)
 
 	// --- 通用 ---
 
@@ -188,6 +209,24 @@ type Client interface {
 	UpdateInstancePolaris(ctx context.Context, appID, envName string, opts UpdateInstancePolarisOptions) error
 	// BatchDeleteInstances 批量删除实例
 	BatchDeleteInstances(ctx context.Context, appID, envName string, opts BatchDeleteInstancesOptions) error
+	// ListAppInstanceLogs 获取应用实例（Pod）日志
+	ListAppInstanceLogs(
+		ctx context.Context,
+		appID, envName, instanceID string,
+		opts ListAppInstanceLogsOptions,
+	) ([]LogEntry, error)
+	// DownloadAppInstanceLogs 下载应用实例（Pod）日志
+	DownloadAppInstanceLogs(
+		ctx context.Context,
+		appID, envName, instanceID string,
+		opts DownloadAppInstanceLogsOptions,
+	) (*DownloadAppInstanceLogsOutput, error)
+	// ListEvents 获取应用环境事件列表
+	ListEvents(
+		ctx context.Context,
+		appID, envName string,
+		opts ListEventsOptions,
+	) (*ListEventsOutput, error)
 
 	// --- 管理命令 ---
 
@@ -218,6 +257,11 @@ type Client interface {
 	PatchAppPolarisConfig(ctx context.Context, appID, configName string, body any) error
 	// UpdatePolarisConfigEnvWeight 更新北极星配置在指定环境下的全局默认权重（对该环境所有实例生效）
 	UpdatePolarisConfigEnvWeight(ctx context.Context, appID, configName, envName string, weight int32) error
+
+	// ---------- 自动扩缩容（GPA） ----------
+
+	// GetAppEnvGPAConfig 获取应用在指定环境的 GPA 配置（含运行状态），未配置时返回 ErrGPAConfigNotFound
+	GetAppEnvGPAConfig(ctx context.Context, appID, envName string) (*GPAConfig, error)
 
 	// ---------- 应用 / 空间组件 ----------
 

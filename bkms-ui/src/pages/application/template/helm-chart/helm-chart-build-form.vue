@@ -28,7 +28,7 @@
       @change="handleSourceTypeChange"
     >
       <Radio.Button
-        v-if="!features.sourceProvidersUnavailable"
+        v-if="!sourceProviders.unavailable"
         v-bk-tooltips="{
           content: $t('Agones 应用不支持该功能'),
           disabled: !forceDisableCodeRepo,
@@ -47,7 +47,7 @@
     </Radio.Group>
   </Form.FormItem>
   <!-- 代码仓库 -->
-  <template v-if="buildConfigData.sourceType === 'codeRepository' && !features.sourceProvidersUnavailable">
+  <template v-if="buildConfigData.sourceType === 'codeRepository' && !sourceProviders.unavailable">
     <div data-test-id="helm-build-git-repository">
       <GitRepositoryForm
         ref="gitRepositoryRef"
@@ -104,45 +104,14 @@
       :property="`${prefix}tagConfig`"
     />
   </template>
-  <template v-else-if="buildConfigData.sourceType === 'imageRegistry'">
-    <Form.FormItem
-      class="col-span-2"
-      :label="$t('镜像仓库')"
-      :property="`${prefix}imageBuildConfig.name`"
-      required
-    >
-      <Input
-        v-model.trim="buildConfigData.imageBuildConfig!.name"
-        clearable
-        :placeholder="$t('请输入镜像仓库，如：{0}', ['mirrors.tencent.com/blueking/helloworld'])"
-      />
-      <div class="bkms-text-secondary text-[12px] leading-[20px]">{{ $t('镜像仓库地址，无需包含 tag') }}</div>
-    </Form.FormItem>
-    <Form.FormItem
-      :label="$t('镜像凭证')"
-      :property="`${prefix}imageBuildConfig.username`"
-    >
-      <div class="flex items-center gap-[8px]">
-        <Input
-          v-model.trim="buildConfigData.imageBuildConfig!.username"
-          class="flex-1"
-          clearable
-          :placeholder="$t('请输入账号')"
-        />
-        <!-- 构建配置 -->
-        <PasswordInput
-          v-model="buildConfigData.imageBuildConfig!.password"
-          v-model:modified="passwordModified"
-          class="flex-1"
-          :has-credential="hasInitialCredential"
-          :is-edit-mode="isEditMode"
-        />
-      </div>
-      <div class="bkms-text-secondary text-[12px] leading-[20px]">
-        {{ $t('私有镜像需要填写镜像凭证才能拉去镜像') }}
-      </div>
-    </Form.FormItem>
-  </template>
+  <ImageRegistryConfigForm
+    v-else-if="buildConfigData.sourceType === 'imageRegistry'"
+    v-model="buildConfigData.imageBuildConfig!"
+    :editing="isEditMode"
+    :original-name="originalName"
+    :original-username="originalUsername"
+    :prefix="`${prefix}imageBuildConfig`"
+  />
 </template>
 <script lang="ts" setup>
   import { computed, onBeforeUnmount, ref, watch } from 'vue';
@@ -155,7 +124,9 @@
     serializeGitRepository,
   } from '~/composables/use-git-repository-credentials';
   import GitRepositoryForm from '~/pages/application/components/git-repository-form.vue';
-  import { useFrontendFeaturesStore } from '~/stores/frontend-features';
+  import ImageRegistryConfigForm from '~/pages/application/components/image-registry-config-form.vue';
+  import { createImageBuildConfig, serializeImageBuildConfig } from '~/pages/application/image-build-config';
+  import { useSourceProvidersStore } from '~/stores/source-providers';
   import { useSpaceStore } from '~/stores/space';
 
   import type { BuildConfigInput, RepoBuildConfigInput, TagConfigOutputObj } from '~/@types/v1/app';
@@ -184,19 +155,18 @@
   const emits = defineEmits<IEmit>();
 
   const spaceStore = useSpaceStore();
-  const features = useFrontendFeaturesStore();
+  const sourceProviders = useSourceProvidersStore();
 
   const buildConfigData = ref(props.modelValue);
   const gitRepositoryRef = ref<InstanceType<typeof GitRepositoryForm> | null>(null);
-  const passwordModified = defineModel<boolean>('passwordModified', { default: false });
   const prefix = computed(() => (props.validatePrefix ? `${props.validatePrefix}.` : ''));
 
   // 推荐版本号配置
   const tagConfig = ref<null | TagConfigOutputObj>(props.modelValue?.tagConfig || null);
   // 保存初始 tagConfig 值，用于切换镜像来源时重置
   let initialTagConfig: null | TagConfigOutputObj = cloneDeep(props.modelValue?.tagConfig) || null;
-  /** 记录是否有凭证（username 有值），用于控制 PasswordInput 占位符显示 */
-  const hasInitialCredential = ref(false);
+  const originalName = ref('');
+  const originalUsername = ref('');
 
   watch(
     () => props.modelValue,
@@ -211,10 +181,10 @@
         buildConfigData.value = cloneDeep(newVal);
       }
 
-      // 根据 API 返回的 username 判断是否有凭证（username 有值才显示小圆点占位）
-      const username = buildConfigData.value?.imageBuildConfig?.username;
-      hasInitialCredential.value = typeof username === 'string' && username.length > 0;
-      passwordModified.value = false;
+      // 只有编辑已保存的自定义凭证才允许复用密码，创建重试时不能把草稿当成原凭证。
+      const image = props.isEditMode ? newVal.imageBuildConfig : undefined;
+      originalName.value = image?.name ?? '';
+      originalUsername.value = image?.useWorkspaceCredential ? '' : (image?.username ?? '');
     },
     { immediate: true },
   );
@@ -240,12 +210,7 @@
       };
     } else if (buildConfigData.value.sourceType === 'imageRegistry') {
       (buildConfigData.value as Partial<BuildConfigInput>).repoBuildConfig = undefined;
-      buildConfigData.value.imageBuildConfig = {
-        name: '',
-        username: '',
-        password: '',
-      };
-      passwordModified.value = false;
+      buildConfigData.value.imageBuildConfig = createImageBuildConfig();
     }
     tagConfig.value = cloneDeep(initialTagConfig);
   }
@@ -271,10 +236,13 @@
     if (value.sourceType === 'codeRepository' && value.repoBuildConfig) {
       value.repoBuildConfig = serializeGitRepository(
         value.repoBuildConfig,
-        features.sourceProviders,
+        sourceProviders.providers,
         gitRepositoryRef.value?.username,
       );
+    } else if (value.sourceType === 'imageRegistry' && value.imageBuildConfig) {
+      value.imageBuildConfig = serializeImageBuildConfig(value.imageBuildConfig, originalUsername.value);
     }
+
     return value;
   }
 

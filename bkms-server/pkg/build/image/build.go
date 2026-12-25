@@ -41,6 +41,7 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/coderepo"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/platformaccount"
 	bkciapi "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/cloudapi/bkci"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 	bkmsreg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/image/registry"
@@ -63,7 +64,7 @@ func ExecuteBKCIPipelineBuild(
 	ctx context.Context,
 	db *mongo.Database,
 	app *bkmsapp.Application,
-	cfg *Config,
+	cfg *AppBuildConfig,
 	rev revision.CodeRevision,
 	imageTag string,
 ) (*bkciapi.PipelineBuildState, map[string]string, error) {
@@ -76,7 +77,7 @@ func ExecuteBKCIPipelineBuild(
 		if cfg.CodeRepo == nil {
 			return nil, nil, errors.Errorf("code repo config not found")
 		}
-		// 确保代码库已登记到蓝盾
+		// 确保代码库已登记到蓝盾（用本人身份，OAuth 代码库依赖调用者的 Git 授权，不能用虚拟账号）
 		_, err := coderepo.EnsureBkCIRepository(ctx, db, coderepo.RepoRef{
 			WorkspaceID: app.WorkspaceID,
 			Provider:    string(cfg.CodeRepo.Type),
@@ -87,7 +88,9 @@ func ExecuteBKCIPipelineBuild(
 			return nil, nil, errors.Wrapf(err, "ensure bkci repository %s", cfg.CodeRepo.RepoAlias)
 		}
 		// 虽然工作空间创建时候就会初始化 dockerfile 通用构建流水线，但是这里还是需要重新初始化，因为可能会有模板版本更新
-		_, err = bkci.NewPipelineManager(db, app.WorkspaceID).Initialize(ctx, string(bkci.PipelineTypeDockerfile))
+		_, err = bkci.NewPipelineManager(db, app.WorkspaceID).
+			WithCaller(platformaccount.MustGetCaller(ctx)).
+			Initialize(ctx, string(bkci.PipelineTypeDockerfile))
 		if err != nil {
 			return nil, nil, errors.Wrap(err, "init builtin dockerfile pipeline")
 		}
@@ -124,12 +127,12 @@ func ExecuteBKCIPipelineBuild(
 
 	// 获取流水线
 	pipeline, err := store.Of(db, bkci.PipelineMeta).
-		Get(ctx, bkci.ByWorkspaceAndType(app.WorkspaceID, cfg.PipelineType))
+		Get(ctx, bkci.ByWorkspaceAndType(app.WorkspaceID, cfg.PipelineType()))
 	if err != nil {
-		return nil, nil, errors.Wrapf(err, "get workspace %s type %s pipeline", app.WorkspaceID, cfg.PipelineType)
+		return nil, nil, errors.Wrapf(err, "get workspace %s type %s pipeline", app.WorkspaceID, cfg.PipelineType())
 	}
 
-	client, err := bkciapi.New(auth.MustGetUser(ctx))
+	client, err := bkciapi.New(pipelineBuildCaller(ctx, cfg.SourceType))
 	if err != nil {
 		return nil, nil, errors.Wrapf(err, "init bkci client")
 	}
@@ -146,12 +149,20 @@ func ExecuteBKCIPipelineBuild(
 	return buildState, params, nil
 }
 
+// pipelineBuildCaller 返回执行流水线构建的身份：内置流水线由虚拟账号执行，自定义流水线由请求用户执行
+func pipelineBuildCaller(ctx context.Context, sourceType SourceType) auth.User {
+	if sourceType == SourceTypePipeline {
+		return auth.MustGetUser(ctx)
+	}
+	return platformaccount.MustGetCaller(ctx)
+}
+
 // genPipelineBuildParams 生成蓝盾流水线构建参数
 func genPipelineBuildParams(
 	ctx context.Context,
 	db *mongo.Database,
 	app *bkmsapp.Application,
-	cfg *Config,
+	cfg *AppBuildConfig,
 	rev revision.CodeRevision,
 	imageTag string,
 ) (map[string]string, error) {
@@ -191,6 +202,13 @@ func genPipelineBuildParams(
 	if err != nil {
 		return nil, errors.Wrapf(err, "generate pipeline build image params for %s", app.ID)
 	}
+
+	// 内置 Dockerfile 流水线才注入官方源参数，平台生成和仓库自带 Dockerfile 都走这里；自定义流水线不经过本函数
+	if host := config.G.ImageBuild.BaseImageRegistry.Host; host != "" {
+		params[pipelineparam.BaseImageRegistryHost] = host
+		params[pipelineparam.BaseImageCredential] = bkci.BuildBaseImageCredentialID(host)
+	}
+
 	// 代码库相关参数（代码库信息部分）
 	params[pipelineparam.RepoURL] = cfg.CodeRepo.RepoURL
 	params[pipelineparam.RepoAlias] = cfg.CodeRepo.RepoAlias
@@ -213,7 +231,7 @@ func genPipelineBuildParams(
 //
 // 该路径始终相对于流水线工作空间：repositoryDockerfile 模式使用用户仓库中的 Dockerfile；
 // platform 模式使用构建目录下的 .bkms/Dockerfile.generated，避免覆盖用户已有 Dockerfile。
-func genDockerfilePath(cfg *RepositoryConfig, buildDir string) string {
+func genDockerfilePath(cfg *CodeRepoConfig, buildDir string) string {
 	if cfg.EffectiveImageBuildMode() == ImageBuildModePlatform {
 		return filepath.Join(buildDir, generatedDockerfileDir, generatedDockerfileName)
 	}
@@ -229,7 +247,7 @@ func genDockerfilePath(cfg *RepositoryConfig, buildDir string) string {
 // 各命令数组 / start / extraFiles。
 //
 // 命令数组以 JSON 字符串数组传递，避免流水线环境变量注入吞掉真实换行
-func genPlatformBuildParams(cfg *RepositoryConfig, app *bkmsapp.Application) (map[string]string, error) {
+func genPlatformBuildParams(cfg *CodeRepoConfig, app *bkmsapp.Application) (map[string]string, error) {
 	// 注意：ImageBuildToolchainBaseURL 在蓝盾流水线模板中被标记为 valueNotEmpty（必填），
 	// 即使 repositoryDockerfile 模式下脚本会跳过使用它，蓝盾参数校验仍要求非空，因此始终传入有效值。
 	params := map[string]string{

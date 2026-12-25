@@ -61,7 +61,9 @@
           class="info-title shadow-[0_2px_4px_0_var(--bkms-shadow-card)]"
           :title="$t('基础信息')"
         >
-          <div class="grid grid-cols-[minmax(0,40%)_minmax(0,60%)] gap-[12px] gap-y-2 text-[12px] py-[16px] bkms-bg-card">
+          <div
+            class="grid grid-cols-[minmax(0,40%)_minmax(0,60%)] gap-[12px] gap-y-2 text-[12px] py-[16px] bkms-bg-card"
+          >
             <DetailItem
               class="!h-[20px]"
               :label="$t('类型')"
@@ -104,7 +106,9 @@
           :title="$t('Helm chart 配置')"
           @edit="showSourceConfig = true"
         >
-          <div class="grid grid-cols-[minmax(0,40%)_minmax(0,60%)] gap-[12px] gap-y-2 text-[12px] py-[16px] bkms-bg-card">
+          <div
+            class="grid grid-cols-[minmax(0,40%)_minmax(0,60%)] gap-[12px] gap-y-2 text-[12px] py-[16px] bkms-bg-card"
+          >
             <DetailItem
               class="!h-[20px]"
               :label="$t('Helm Chart 来源')"
@@ -189,7 +193,9 @@
           :title="$t('构建配置')"
           @edit="showBuildConfig = true"
         >
-          <div class="grid grid-cols-[minmax(0,40%)_minmax(0,60%)] gap-[12px] gap-y-2 text-[12px] py-[16px] bkms-bg-card">
+          <div
+            class="grid grid-cols-[minmax(0,40%)_minmax(0,60%)] gap-[12px] gap-y-2 text-[12px] py-[16px] bkms-bg-card"
+          >
             <DetailItem
               class="!h-[20px]"
               :label="$t('应用镜像来源')"
@@ -198,29 +204,42 @@
               {{ appData?.buildConfig?.sourceType === 'imageRegistry' ? $t('镜像仓库') : $t('代码仓库') }}
             </DetailItem>
             <DetailItem
-              class="!h-[20px]"
-              :label="appData?.buildConfig?.sourceType === 'imageRegistry' ? $t('镜像仓库') : $t('代码仓库')"
+              class="!h-auto min-h-[20px]"
+              :label="appData?.buildConfig?.sourceType === 'imageRegistry' ? $t('镜像仓库地址') : $t('代码仓库')"
               :label-width="100"
             >
               <div
                 v-if="repoURL"
                 class="flex items-center"
               >
-                <span>{{ repoURL }}</span>
+                <span class="min-w-0">{{ repoURL }}</span>
                 <Button
-                  class="ml-[6px]"
+                  class="ml-[6px] shrink-0"
                   text
+                  :title="$t('复制')"
                   @click="copyText(repoURL)"
                 >
-                  <Copy
-                    class="hover:bkms-text-brand"
-                    :title="$t('复制')"
-                  />
+                  <Copy class="hover:bkms-text-brand" />
                 </Button>
               </div>
               <span v-else>{{ appData?.buildConfig?.sourceType === 'codeRepository' ? $t('未填写') : '--' }}</span>
             </DetailItem>
-            <template v-if="appData?.buildConfig?.sourceType === 'codeRepository'">
+            <template v-if="appData?.buildConfig?.sourceType === 'imageRegistry'">
+              <DetailItem
+                class="!h-auto min-h-[20px]"
+                :label="$t('镜像凭证')"
+                :label-width="160"
+                :value="imageConfig.credential"
+              />
+              <DetailItem
+                v-if="imageConfig.username"
+                class="!h-auto min-h-[20px]"
+                :label="$t('仓库账号')"
+                :label-width="100"
+                :value="imageConfig.username"
+              />
+            </template>
+            <template v-else-if="appData?.buildConfig?.sourceType === 'codeRepository'">
               <DetailItem
                 class="!h-[20px]"
                 :label="$t('默认分支')"
@@ -324,8 +343,9 @@
   import { getTagConfigDisplayText } from '~/composables/use-tag-config';
   import DeleteAppDialog from '~/pages/application/components/delete-app-dialog.vue';
   import TypeIcon from '~/pages/application/components/type-icon.vue';
+  import { getImageRegistryDisplay } from '~/pages/application/image-build-config';
   import { useAppDetail } from '~/stores/app-detail';
-  import { useFrontendFeaturesStore } from '~/stores/frontend-features';
+  import { useSourceProvidersStore } from '~/stores/source-providers';
 
   import HelmBuildConfigSideslider from './helm-build-config.vue';
   import HelmSourceConfigSideslider from './helm-source-config.vue';
@@ -334,7 +354,7 @@
   const appDetailStore = useAppDetail();
 
   const appData = ref<AppDetailOutputObj>({} as AppDetailOutputObj);
-  const features = useFrontendFeaturesStore();
+  const sourceProviders = useSourceProvidersStore();
   const chartGitConfig = computed(() => {
     const source = appData.value?.helmSpec?.helmSource;
     return source?.repoType === 'GitRepo' ? source.gitRepoConfig : undefined;
@@ -344,10 +364,10 @@
     return build?.sourceType === 'codeRepository' ? build.repoBuildConfig : undefined;
   });
   const chartGitProvider = computed(() =>
-    resolveGitRepositoryProvider(chartGitConfig.value?.type, features.sourceProviders),
+    resolveGitRepositoryProvider(chartGitConfig.value?.type, sourceProviders.providers),
   );
   const buildGitProvider = computed(() =>
-    resolveGitRepositoryProvider(buildGitConfig.value?.type, features.sourceProviders),
+    resolveGitRepositoryProvider(buildGitConfig.value?.type, sourceProviders.providers),
   );
   const { repository: savedChartRepository } = useSavedGitRepository(
     () => appData.value?.workspaceID,
@@ -363,9 +383,10 @@
   const isLoading = ref(false);
 
   // 来源信息
+  const imageConfig = computed(() => getImageRegistryDisplay(appData.value?.buildConfig?.imageBuildConfig, t));
   const repoURL = computed(() => {
     if (appData.value?.buildConfig?.sourceType === 'imageRegistry') {
-      return appData.value?.buildConfig?.imageBuildConfig?.name;
+      return imageConfig.value.name;
     }
     if (appData.value?.buildConfig?.sourceType === 'codeRepository') {
       return appData.value?.buildConfig?.repoBuildConfig?.repoURL;

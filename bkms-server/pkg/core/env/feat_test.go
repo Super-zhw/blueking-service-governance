@@ -29,6 +29,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/samber/lo"
+	"github.com/stretchr/testify/mock"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
@@ -43,6 +44,9 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace/cluster"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/trafficmanager"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appdefaults"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appspec"
+	appspechooks "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appspec/hooks"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/envvars"
 	envvarhooks "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/envvars/hooks"
 	envvartypes "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/envvars/types"
@@ -69,6 +73,7 @@ var _ = Describe("FeatureEnvService", func() {
 			GinkgoT(),
 			bkmsenv.FxModule,
 			envvars.FxModule,
+			appdefaults.FxModule,
 			fxtest.WithTestLogger(GinkgoT()),
 			fx.Replace(fx.Annotate(
 				nsInitializer,
@@ -88,6 +93,8 @@ var _ = Describe("FeatureEnvService", func() {
 		Expect(testutil.CleanupCollection("environments")).To(Succeed())
 		Expect(testutil.CleanupCollection(model.FeatureEnvCounterCollection)).To(Succeed())
 		Expect(testutil.CleanupMetaColl(envvars.ScopedEnvVarMeta)).To(Succeed())
+		Expect(testutil.CleanupMetaColl(appdefaults.RuleMeta)).To(Succeed())
+		Expect(testutil.CleanupMetaColl(appspec.AppSpecMeta)).To(Succeed())
 		diApp.RequireStop()
 	})
 
@@ -115,6 +122,113 @@ var _ = Describe("FeatureEnvService", func() {
 		Expect(sourceEnvByFeatEnvName).To(HaveKey(firstFeatureEnv.Name))
 		Expect(sourceEnvByFeatEnvName[firstFeatureEnv.Name].ID).To(Equal(sourceEnv.ID))
 		Expect(sourceEnvByFeatEnvName).NotTo(HaveKey(secondFeatureEnv.Name))
+	})
+
+	It("initializes the feature environment AppSpec from matching workspace rules", func() {
+		app := dbfactory.ApplicationWithOpts(ctx, appStore, &dbfactory.ApplicationOpts{Type: bkmsapp.AppTypeTRPC})
+		sourceEnv := dbfactory.EnvWithOpts(ctx, envSvc, &dbfactory.EnvOpts{
+			WorkspaceID: app.WorkspaceID,
+			Type:        "development",
+		})
+		ruleStore := store.Of(db, appdefaults.RuleMeta)
+		dbfactory.ResourcesRule(ctx, ruleStore, app.WorkspaceID, "development")
+		dbfactory.DevModeRule(ctx, ruleStore, app.WorkspaceID, "development", true)
+		dbfactory.TkeRouteEniRule(ctx, ruleStore, app.WorkspaceID, true, "development")
+		namespace := fmt.Sprintf("feat-%s-1", app.ID)
+		nsInitializer.EXPECT().Initialize(
+			ctx, app.WorkspaceID, sourceEnv.Cluster.ClusterID, namespace, expectedOwnerLabels(app, namespace),
+		).Return(nil).Once()
+
+		featEnv, err := service.Create(ctx, bkmsenv.CreateFeatureEnvInput{
+			App:         app,
+			SourceEnv:   sourceEnv,
+			DisplayName: "appspec init",
+			NsType:      bkmsenv.NsTypeIndependent,
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		spec, err := store.Of(db, appspec.AppSpecMeta).Get(ctx, appspec.ByAppEnv(app.ID, featEnv.Name))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(*spec.Resources.Replicas).To(Equal(int32(2)))
+		Expect(*spec.Resources.CPURequests).To(Equal("500m"))
+		Expect(*spec.Resources.CPULimits).To(Equal("1"))
+		Expect(*spec.Resources.MemoryRequests).To(Equal("1Gi"))
+		Expect(*spec.Resources.MemoryLimits).To(Equal("2Gi"))
+		Expect(*spec.DevMode.Enabled).To(BeTrue())
+		Expect(*spec.TkeRouteEni.Enabled).To(BeTrue())
+	})
+
+	It("writes no AppSpec for a feature environment without matching rules", func() {
+		app := dbfactory.ApplicationWithOpts(ctx, appStore, &dbfactory.ApplicationOpts{Type: bkmsapp.AppTypeTRPC})
+		sourceEnv := dbfactory.EnvWithOpts(ctx, envSvc, &dbfactory.EnvOpts{
+			WorkspaceID: app.WorkspaceID,
+			Type:        "development",
+		})
+		namespace := fmt.Sprintf("feat-%s-1", app.ID)
+		nsInitializer.EXPECT().Initialize(
+			ctx, app.WorkspaceID, sourceEnv.Cluster.ClusterID, namespace, expectedOwnerLabels(app, namespace),
+		).Return(nil).Once()
+
+		featEnv, err := service.Create(ctx, bkmsenv.CreateFeatureEnvInput{
+			App:         app,
+			SourceEnv:   sourceEnv,
+			DisplayName: "no matching rules",
+			NsType:      bkmsenv.NsTypeIndependent,
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		_, err = store.Of(db, appspec.AppSpecMeta).Get(ctx, appspec.ByAppEnv(app.ID, featEnv.Name))
+		Expect(errors.Is(err, appspec.ErrAppSpecNotFound)).To(BeTrue())
+	})
+
+	It("cleans up the environment when AppSpec initialization fails", func() {
+		app := dbfactory.ApplicationWithOpts(ctx, appStore, &dbfactory.ApplicationOpts{Type: bkmsapp.AppTypeTRPC})
+		sourceEnv := dbfactory.EnvWithOpts(ctx, envSvc, &dbfactory.EnvOpts{
+			WorkspaceID: app.WorkspaceID,
+			Type:        "development",
+		})
+		appspechooks.RegisterDeleteHooks(db)
+
+		failingInitializer := NewMockFeatureEnvAppSpecInitializer(GinkgoT())
+		failingInitializer.EXPECT().Initialize(mock.Anything, mock.Anything, mock.Anything).
+			Return(errors.New("boom")).Once()
+		var failingSvc *bkmsenv.FeatureEnvService
+		failingApp := fxtest.New(
+			GinkgoT(),
+			bkmsenv.FxModule,
+			envvars.FxModule,
+			appdefaults.FxModule,
+			fxtest.WithTestLogger(GinkgoT()),
+			fx.Replace(fx.Annotate(
+				nsInitializer,
+				fx.As(new(bkmsenv.FeatureEnvNamespaceInitializer)),
+			)),
+			fx.Replace(fx.Annotate(
+				failingInitializer,
+				fx.As(new(bkmsenv.FeatureEnvAppSpecInitializer)),
+			)),
+			fx.Populate(&failingSvc),
+		)
+		failingApp.RequireStart()
+		defer failingApp.RequireStop()
+
+		_, err := failingSvc.Create(ctx, bkmsenv.CreateFeatureEnvInput{
+			App:         app,
+			SourceEnv:   sourceEnv,
+			DisplayName: "init fails",
+			NsType:      bkmsenv.NsTypeIndependent,
+		})
+		Expect(err).To(HaveOccurred())
+
+		featEnvs, err := store.Of(db, model.EnvMeta).List(ctx, model.FeatEnvsOf(app.ID))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(featEnvs).To(BeEmpty())
+	})
+
+	It("registers the AppSpec cleanup hook for environment deletion", func() {
+		Expect(bkmsenv.IsDeleteHookRegistered(appspechooks.CleanupEnvSpecHookName)).To(BeFalse())
+		appspechooks.RegisterDeleteHooks(db)
+		Expect(bkmsenv.IsDeleteHookRegistered(appspechooks.CleanupEnvSpecHookName)).To(BeTrue())
 	})
 
 	It("creates feature environments from a visible standard source environment", func() {
@@ -362,7 +476,7 @@ var _ = Describe("FeatureEnvService", func() {
 		Expect(remaining).To(BeEmpty())
 	})
 
-	It("still persists the feature environment when namespace creation fails", func() {
+	It("returns the error and removes the environment when namespace creation fails", func() {
 		app := dbfactory.Application(ctx, appStore)
 		sourceEnv := dbfactory.Env(ctx, envSvc, app.WorkspaceID)
 		_, err := envvars.CreateSimpleEnvScopeVar(ctx, db, *sourceEnv, "CONFIG_KEY", "source-value", "")
@@ -381,16 +495,56 @@ var _ = Describe("FeatureEnvService", func() {
 			CopyEnvVars: true,
 			NsType:      bkmsenv.NsTypeIndependent,
 		})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(featEnv.Name).To(Equal(namespace))
+		Expect(featEnv).To(BeNil())
+		Expect(errors.Is(err, initErr)).To(BeTrue())
+		Expect(err.Error()).To(ContainSubstring(namespace))
 
-		storedEnv, err := envStore.Get(ctx, model.AppEnvByName(app.WorkspaceID, app.ID, namespace))
+		_, err = envStore.Get(ctx, model.AppEnvByName(app.WorkspaceID, app.ID, namespace))
+		Expect(err).To(MatchError(model.ErrEnvNotFound))
+		copied, err := envvars.List(ctx, db, app.WorkspaceID, envvars.WithScopes(envvartypes.ScopeEnv(namespace)))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(storedEnv.ID).To(Equal(featEnv.ID))
-		copied, err := envvars.List(ctx, db, app.WorkspaceID, envvars.WithScopes(envvartypes.ScopeEnv(featEnv.Name)))
+		Expect(copied).To(BeEmpty())
+		sourceVars, err := envvars.List(
+			ctx, db,
+			app.WorkspaceID,
+			envvars.WithScopes(envvartypes.ScopeEnv(sourceEnv.Name)),
+		)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(copied).To(HaveLen(1))
-		Expect(copied[0].Value).To(Equal("source-value"))
+		Expect(sourceVars).To(HaveLen(1))
+	})
+
+	It("keeps the environment for retried deletion when cleanup after namespace failure fails", func() {
+		app := dbfactory.Application(ctx, appStore)
+		sourceEnv := dbfactory.Env(ctx, envSvc, app.WorkspaceID)
+		namespace := fmt.Sprintf("feat-%s-1", app.ID)
+		initErr := errors.New("namespace initialization failed")
+		nsInitializer.EXPECT().Initialize(
+			ctx, app.WorkspaceID, sourceEnv.Cluster.ClusterID, namespace, expectedOwnerLabels(app, namespace),
+		).Return(initErr).Once()
+
+		bkmsenv.ResetHooksForTest()
+		allowCleanup := false
+		cleanupErr := errors.New("cleanup failed")
+		Expect(bkmsenv.RegisterDeleteHook("test.cleanup_failure", func(context.Context, model.Environment) error {
+			if !allowCleanup {
+				return cleanupErr
+			}
+			return nil
+		})).To(BeTrue())
+
+		_, err := service.Create(ctx, bkmsenv.CreateFeatureEnvInput{
+			App: app, SourceEnv: sourceEnv, DisplayName: "cleanup failure", NsType: bkmsenv.NsTypeIndependent,
+		})
+		Expect(errors.Is(err, cleanupErr)).To(BeTrue())
+		Expect(err.Error()).To(ContainSubstring(initErr.Error()))
+		Expect(err.Error()).To(ContainSubstring("delete this environment before retrying"))
+		retainedEnv, getErr := envStore.Get(ctx, model.ByName(app.WorkspaceID, namespace))
+		Expect(getErr).NotTo(HaveOccurred())
+
+		allowCleanup = true
+		Expect(envSvc.Delete(ctx, retainedEnv.ID)).To(Succeed())
+		_, err = envStore.GetByID(ctx, retainedEnv.ID)
+		Expect(err).To(MatchError(model.ErrEnvNotFound))
 	})
 
 	It("returns domain conflict error when creating a feature env with an occupied cluster namespace", func() {
@@ -552,8 +706,9 @@ var _ = Describe("FeatureEnvService", func() {
 
 		It("rejects independent namespaces when the source cluster is not registered", func() {
 			_, err := createWithNsType(bkmsenv.NsTypeIndependent)
-			Expect(errors.Is(err, bkmsenv.ErrInvalidFeatureEnvInput)).To(BeTrue())
-			Expect(err).To(MatchError(ContainSubstring(cluster.ErrClusterNotRegistered.Error())))
+			Expect(errors.Is(err, cluster.ErrClusterNotRegistered)).To(BeTrue())
+			_, err = envStore.Get(ctx, model.ByName(app.WorkspaceID, fmt.Sprintf("feat-%s-1", app.ID)))
+			Expect(err).To(MatchError(model.ErrEnvNotFound))
 		})
 	})
 

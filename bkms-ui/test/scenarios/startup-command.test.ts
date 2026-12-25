@@ -36,6 +36,7 @@ import { installVxeShims } from '../helpers/mock-table';
 
 import type { AppModelSpecInput } from '~/@types/v1/app';
 
+/* eslint-disable vue/one-component-per-file -- 场景测试需多个 defineComponent 桩组件分别 stub 重型子件 */
 const mocks = vi.hoisted(() => ({
   updateTrpc: vi.fn(),
   updateTaf: vi.fn(),
@@ -61,9 +62,9 @@ vi.mock('~/api/modules/v1', () => ({
   },
 }));
 vi.mock('~/api/modules/v1/app', () => ({ AppService: {} }));
-vi.mock('~/api/modules/v1/frontend-features', () => ({
-  FrontendFeaturesService: {
-    getFrontendFeatures: vi.fn().mockResolvedValue({ sourceProviders: [{ name: 'TGit', spec: 'bkci_git' }] }),
+vi.mock('~/api/modules/v1/code-repositories', () => ({
+  CodeRepositoriesService: {
+    listSourceProviders: vi.fn().mockResolvedValue([{ name: 'TGit', spec: 'bkci_git' }]),
   },
 }));
 vi.mock('~/api/modules/bkmsserver', () => ({ ApiServerService: { GetApp: mocks.getApp } }));

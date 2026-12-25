@@ -23,6 +23,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
+	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -35,6 +39,7 @@ import (
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/config"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/constant"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/deviceid"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/pkg/version"
 )
 
@@ -43,8 +48,19 @@ const (
 	DefaultListAppConfigFileVersionsPageSize = 100
 	// DefaultListAppInstancesPageSize 获取应用实例列表时的每页默认数量。
 	DefaultListAppInstancesPageSize = 100
-	// writeRequestTimeout 非幂等写请求（如提交异步重启）的超时时间
+	// bizRequestTimeout 正常请求的超时时间
+	bizRequestTimeout = 30 * time.Second
+	// writeRequestTimeout 非幂等写请求的超时时间
 	writeRequestTimeout = 30 * time.Second
+	// downloadRequestTimeout 日志下载请求的超时时间（下载上限 30MB）
+	downloadRequestTimeout = 10 * time.Minute
+	// eventsRequestTimeout 事件查询请求的超时时间（后端需列出环境全部 Pod 并调用 BCS API，较慢）
+	eventsRequestTimeout = 60 * time.Second
+
+	// headerDeviceID 上报设备 ID 的请求头，bkms-server 据此统计 CLI 使用情况
+	headerDeviceID = "X-Bkms-Device-Id"
+	// headerTraceID bkms-server 在响应中返回的 trace id
+	headerTraceID = "X-Trace-Id"
 )
 
 // 接口兼容性断言
@@ -59,6 +75,10 @@ type SvcBasedClient struct {
 	authCli *resty.Client
 	// noRetryCli 用于非幂等写请求：不自动重试，避免请求被重复提交
 	noRetryCli *resty.Client
+	// downloadCli 用于日志下载等大响应流式请求：超时更长且不自动重试
+	downloadCli *resty.Client
+	// eventsCli 用于事件查询
+	eventsCli *resty.Client
 }
 
 // New 新建 SvcBasedClient 实例
@@ -70,11 +90,29 @@ func New() Client {
 		IdleConnTimeout:     30 * time.Second,
 	}
 
-	bizCli := resty.New().
-		SetTransport(transport).
-		SetBaseURL(config.G.BkmsBaseURL).
-		SetTimeout(30 * time.Second).
-		// 配置重试策略
+	bizCli := withBizRetry(newRestyClient(transport, bizRequestTimeout)).SetHeaders(bizHeaders())
+
+	// 用于 ValidateAccessToken / ExchangeBkTicketForToken 等登录前的鉴权操作
+	authCli := newRestyClient(transport, 10*time.Second)
+
+	noRetryCli := newRestyClient(transport, writeRequestTimeout).SetHeaders(bizHeaders())
+
+	downloadCli := newRestyClient(transport, downloadRequestTimeout).SetHeaders(bizHeaders())
+
+	eventsCli := withBizRetry(newRestyClient(transport, eventsRequestTimeout)).SetHeaders(bizHeaders())
+
+	return &SvcBasedClient{
+		cli:         bizCli,
+		authCli:     authCli,
+		noRetryCli:  noRetryCli,
+		downloadCli: downloadCli,
+		eventsCli:   eventsCli,
+	}
+}
+
+// withBizRetry 为 resty client 配置与默认业务请求一致的重试策略
+func withBizRetry(cli *resty.Client) *resty.Client {
+	return cli.
 		SetRetryCount(2).
 		SetRetryWaitTime(5 * time.Second).
 		SetRetryMaxWaitTime(10 * time.Second).
@@ -87,44 +125,44 @@ func New() Client {
 				// fixme err 读取
 				return response.StatusCode() >= http.StatusInternalServerError
 			},
-		).
-		SetHeaders(map[string]string{
-			"Content-Type":  "application/json",
-			"Authorization": fmt.Sprintf("Bearer %s", config.G.AccessToken),
-			"User-Agent":    version.UserAgent(),
-		})
+		)
+}
 
-	// 用于 ValidateAccessToken / ExchangeBkTicketForToken 等登录前的鉴权操作
-	authCli := resty.New().
+// newRestyClient 创建访问 bkms-server 的 resty client，设置公共请求头与响应日志
+func newRestyClient(transport http.RoundTripper, timeout time.Duration) *resty.Client {
+	cli := resty.New().
 		SetTransport(transport).
 		SetBaseURL(config.G.BkmsBaseURL).
-		SetTimeout(10*time.Second).
-		SetHeader("User-Agent", version.UserAgent())
+		SetTimeout(timeout).
+		SetHeader("User-Agent", version.UserAgent()).
+		SetLogger(restySlogLogger{}).
+		OnAfterResponse(logResponse)
+	if deviceID := deviceid.Get(); deviceID != "" {
+		cli.SetHeader(headerDeviceID, deviceID)
+	}
+	return cli
+}
 
-	noRetryCli := resty.New().
-		SetTransport(transport).
-		SetBaseURL(config.G.BkmsBaseURL).
-		SetTimeout(writeRequestTimeout).
-		SetHeaders(map[string]string{
-			"Content-Type":  "application/json",
-			"Authorization": fmt.Sprintf("Bearer %s", config.G.AccessToken),
-			"User-Agent":    version.UserAgent(),
-		})
-
-	return &SvcBasedClient{cli: bizCli, authCli: authCli, noRetryCli: noRetryCli}
+// bizHeaders 业务请求头
+func bizHeaders() map[string]string {
+	return map[string]string{
+		"Content-Type":  "application/json",
+		"Authorization": fmt.Sprintf("Bearer %s", config.G.AccessToken),
+	}
 }
 
 // ValidateAccessToken 通过 AccessToken 获取用户名信息
+//
+// token 放在 Authorization 请求头中传递，不放在 URL 查询参数里，避免 token 进入网关、代理的访问日志。
 func (c *SvcBasedClient) ValidateAccessToken(accessToken string) (string, error) {
 	resp, err := c.authCli.R().
-		SetQueryParam("access_token", accessToken).
+		SetAuthToken(accessToken).
 		Get("/user_token/validate")
 	if err != nil {
 		return "", errors.Wrap(err, "failed to connect bkms server, please check your network")
 	}
 	if resp.StatusCode() != http.StatusOK {
-		return "", errors.Errorf("validate access token failed [%d]: %s",
-			resp.StatusCode(), truncateBody(resp.Body()))
+		return "", formatAPIError(resp, "validate access token")
 	}
 	result := map[string]any{}
 	if err = json.Unmarshal(resp.Body(), &result); err != nil {
@@ -149,8 +187,7 @@ func (c *SvcBasedClient) ExchangeBkTicketForToken(username, bkTicket string) (st
 		return "", errors.Wrap(err, "failed to connect bkms server, please check your network")
 	}
 	if resp.StatusCode() != http.StatusOK {
-		return "", errors.Errorf("exchange bk_ticket failed [%d]: %s",
-			resp.StatusCode(), truncateBody(resp.Body()))
+		return "", formatAPIError(resp, "exchange bk_ticket")
 	}
 	result := map[string]any{}
 	if err = json.Unmarshal(resp.Body(), &result); err != nil {
@@ -425,6 +462,56 @@ func (c *SvcBasedClient) DeleteEnv(ctx context.Context, envID string) error {
 	}
 
 	return nil
+}
+
+// ListWorkspaceApms 获取工作空间下的 APM 列表及环境绑定关系
+func (c *SvcBasedClient) ListWorkspaceApms(ctx context.Context, workspaceID string) ([]WorkspaceApm, error) {
+	var respData ListWorkspaceApmsRespData
+	path := fmt.Sprintf("/bkms/v1/bkms-server/workspaces/%s/bkmonitor/apms", url.PathEscape(workspaceID))
+
+	resp, err := c.cli.R().SetContext(ctx).SetResult(&respData).Get(path)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return nil, formatAPIError(resp, "list workspace apms")
+	}
+
+	return respData.Data.Results, nil
+}
+
+// GetEnvApmTelemetry 查询环境绑定 APM 的数据上报开关状态
+func (c *SvcBasedClient) GetEnvApmTelemetry(ctx context.Context, envID string) (*EnvApmTelemetry, error) {
+	var respData GetEnvApmTelemetryRespData
+	path := fmt.Sprintf("/bkms/v1/bkms-server/envs/%s/bkmonitor/apm/telemetry", url.PathEscape(envID))
+
+	resp, err := c.cli.R().SetContext(ctx).SetResult(&respData).Get(path)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return nil, formatAPIError(resp, "get env apm telemetry")
+	}
+
+	return &respData.Data, nil
+}
+
+// UpdateEnvApmTelemetry 变更环境绑定 APM 的数据上报开关状态
+func (c *SvcBasedClient) UpdateEnvApmTelemetry(
+	ctx context.Context, envID string, body UpdateEnvApmTelemetryBody,
+) (*UpdateEnvApmTelemetryResult, error) {
+	var respData UpdateEnvApmTelemetryRespData
+	path := fmt.Sprintf("/bkms/v1/bkms-server/envs/%s/bkmonitor/apm/telemetry", url.PathEscape(envID))
+
+	resp, err := c.cli.R().SetContext(ctx).SetBody(body).SetResult(&respData).Put(path)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return nil, formatAPIError(resp, "update env apm telemetry")
+	}
+
+	return &respData.Data, nil
 }
 
 // CreateFeatureEnv 创建特性环境，返回服务端生成的环境名称和独立命名空间。
@@ -764,7 +851,7 @@ func (c *SvcBasedClient) CreateAppConfigFile(
 		return nil, err
 	}
 	if resp.StatusCode() != http.StatusOK {
-		return nil, errors.Errorf("create app config file failed: [%d] -> %s", resp.StatusCode(), resp.Body())
+		return nil, formatAPIError(resp, "create app config file")
 	}
 	if respData.Item == nil {
 		return nil, errors.New("create app config file returned empty item")
@@ -1038,7 +1125,7 @@ func (c *SvcBasedClient) ListHelmDeployRecords(
 // 旧 trpc / taf 应用同样走这个接口。
 func (c *SvcBasedClient) ListBKMSAppDeployRecords(
 	ctx context.Context, appID, envName, keyword, trafficLaneName string,
-) ([]AppModelDeployRecord, error) {
+) ([]BKMSAppDeployRecord, error) {
 	path := fmt.Sprintf(
 		"/bkms/v1/bkms-server/apps/%s/envs/%s/bkmsapp-deploys",
 		url.PathEscape(appID),
@@ -1051,13 +1138,13 @@ func (c *SvcBasedClient) ListBKMSAppDeployRecords(
 		"pageSize":        "10",
 	}
 
-	var respData AppModelDeployRecordsResp
+	var respData BKMSAppDeployRecordsResp
 	resp, err := c.cli.R().SetContext(ctx).SetQueryParams(queryParams).SetResult(&respData).Get(path)
 	if err != nil {
 		return nil, err
 	}
 	if resp.StatusCode() != http.StatusOK {
-		return nil, formatAPIError(resp, "list app model deploy records")
+		return nil, formatAPIError(resp, "list bkmsapp deploy records")
 	}
 
 	return respData.Data.Results, nil
@@ -1065,7 +1152,7 @@ func (c *SvcBasedClient) ListBKMSAppDeployRecords(
 
 // CreateBKMSAppDeploy 部署 bkmsApp 应用
 func (c *SvcBasedClient) CreateBKMSAppDeploy(
-	ctx context.Context, appID, envName string, opts AppModelDeployOptions,
+	ctx context.Context, appID, envName string, opts BKMSAppDeployOptions,
 ) error {
 	path := fmt.Sprintf(
 		"/bkms/v1/bkms-server/apps/%s/envs/%s/bkmsapp-deploys",
@@ -1077,13 +1164,21 @@ func (c *SvcBasedClient) CreateBKMSAppDeploy(
 		"replicas":        opts.Replicas,
 		"trafficLaneName": opts.TrafficLaneName,
 	}
+	if opts.RolloutStrategyID != "" {
+		body["releaseStrategyID"] = opts.RolloutStrategyID
+	}
+	// 仅配置更新才声明检查；缺省时旧客户端仍按镜像 Tag 直接发布
+	if opts.ConfigOnly {
+		body["configOnly"] = true
+	}
 
-	resp, err := c.cli.R().SetContext(ctx).SetBody(body).Post(path)
+	// 部署是非幂等写操作，不使用自动重试，避免请求被重复提交
+	resp, err := c.noRetryCli.R().SetContext(ctx).SetBody(body).Post(path)
 	if err != nil {
-		return err
+		return errors.Wrap(err, "create bkmsapp deploy request failed")
 	}
 	if resp.StatusCode() != http.StatusOK {
-		return formatAPIError(resp, "create app model deploy")
+		return formatAPIError(resp, "create bkmsapp deploy")
 	}
 
 	return nil
@@ -1102,7 +1197,7 @@ func (c *SvcBasedClient) DeleteBKMSAppDeploy(ctx context.Context, appID, envName
 		return err
 	}
 	if resp.StatusCode() != http.StatusOK && resp.StatusCode() != http.StatusNoContent {
-		return formatAPIError(resp, "delete app model deploy")
+		return formatAPIError(resp, "delete bkmsapp deploy")
 	}
 
 	return nil
@@ -1118,7 +1213,7 @@ func (c *SvcBasedClient) PreCheckBKMSAppDeploy(
 		url.PathEscape(appID),
 		url.PathEscape(envName),
 	)
-	return c.preCheckDeploy(ctx, path, "precheck app model deploy")
+	return c.preCheckDeploy(ctx, path, "precheck bkmsapp deploy")
 }
 
 // DeleteHelmDeploy 删除 Helm 部署
@@ -1232,6 +1327,173 @@ func (c *SvcBasedClient) ListAppInstances(
 	}
 
 	return &respData.Data, nil
+}
+
+// ListAppInstanceLogs 获取应用实例（Pod）日志
+func (c *SvcBasedClient) ListAppInstanceLogs(
+	ctx context.Context,
+	appID, envName, instanceID string,
+	opts ListAppInstanceLogsOptions,
+) ([]LogEntry, error) {
+	path := fmt.Sprintf(
+		"/bkms/v1/bkms-server/apps/%s/envs/%s/instances/%s/logs",
+		url.PathEscape(appID),
+		url.PathEscape(envName),
+		url.PathEscape(instanceID),
+	)
+
+	query := url.Values{
+		"previous":  {strconv.FormatBool(opts.Previous)},
+		"tailLines": {strconv.FormatInt(opts.TailLines, 10)},
+	}
+
+	var respData ListAppInstanceLogsRespData
+	resp, err := c.cli.R().SetContext(ctx).SetQueryParamsFromValues(query).SetResult(&respData).Get(path)
+	if err != nil {
+		return nil, errors.Wrap(err, "list app instance logs request failed")
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return nil, formatAPIError(resp, "list app instance logs")
+	}
+
+	return respData.Data, nil
+}
+
+// DownloadAppInstanceLogs 下载应用实例（Pod）日志，读取完整内容后返回日志数据与附件文件名。
+func (c *SvcBasedClient) DownloadAppInstanceLogs(
+	ctx context.Context,
+	appID, envName, instanceID string,
+	opts DownloadAppInstanceLogsOptions,
+) (*DownloadAppInstanceLogsOutput, error) {
+	path := fmt.Sprintf(
+		"/bkms/v1/bkms-server/apps/%s/envs/%s/instances/%s/logs/download",
+		url.PathEscape(appID),
+		url.PathEscape(envName),
+		url.PathEscape(instanceID),
+	)
+
+	query := url.Values{
+		"previous": {strconv.FormatBool(opts.Previous)},
+	}
+
+	resp, err := c.downloadCli.R().
+		SetContext(ctx).
+		SetQueryParamsFromValues(query).
+		SetDoNotParseResponse(true).
+		Get(path)
+	if err != nil {
+		return nil, errors.Wrap(err, "download app instance logs request failed")
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return nil, formatAPIError(resp, "download app instance logs")
+	}
+
+	rawBody := resp.RawBody()
+	defer rawBody.Close()
+
+	content, err := io.ReadAll(rawBody)
+	if err != nil {
+		return nil, errors.Wrap(err, "read app instance logs response")
+	}
+
+	return &DownloadAppInstanceLogsOutput{
+		Content: content,
+		Filename: attachmentFilename(
+			resp.Header().Get("Content-Disposition"),
+			fmt.Sprintf("%s.log", instanceID),
+		),
+	}, nil
+}
+
+// attachmentFilename 从 Content-Disposition 响应头解析附件文件名，解析失败时返回 fallback。
+func attachmentFilename(disposition, fallback string) string {
+	if disposition == "" {
+		return fallback
+	}
+	_, params, err := mime.ParseMediaType(disposition)
+	if err != nil {
+		return fallback
+	}
+	if name := params["filename"]; name != "" {
+		return name
+	}
+	return fallback
+}
+
+// isTimeoutError 判断错误是否为请求超时（含 http client 超时与 context deadline）。
+func isTimeoutError(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+// ListEvents 获取应用环境事件列表。
+func (c *SvcBasedClient) ListEvents(
+	ctx context.Context,
+	appID, envName string,
+	opts ListEventsOptions,
+) (*ListEventsOutput, error) {
+	path := fmt.Sprintf(
+		"/bkms/v1/bkms-server/apps/%s/envs/%s/events",
+		url.PathEscape(appID),
+		url.PathEscape(envName),
+	)
+
+	page := opts.Page
+	if page <= 0 {
+		page = 1
+	}
+	pageSize := opts.PageSize
+	if pageSize <= 0 {
+		pageSize = DefaultListAppInstancesPageSize
+	}
+
+	// instanceID 以重复参数传递，后端按列表过滤
+	query := url.Values{
+		"page":     {strconv.Itoa(page)},
+		"pageSize": {strconv.Itoa(pageSize)},
+	}
+	if opts.Level != "" {
+		query.Set("level", opts.Level)
+	}
+	for _, id := range opts.InstanceIDs {
+		query.Add("instanceID", id)
+	}
+
+	var respData struct {
+		Data struct {
+			Count   string  `json:"count"`
+			Results []Event `json:"results"`
+		} `json:"data"`
+	}
+	resp, err := c.eventsCli.R().
+		SetContext(ctx).
+		SetQueryParamsFromValues(query).
+		SetResult(&respData).
+		Get(path)
+	if err != nil {
+		// 用户取消（如 Ctrl+C）保持原错误，由上层按取消处理
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if isTimeoutError(err) {
+			return nil, errors.Errorf(
+				"list events timed out after %d seconds, the environment may have many pods, please retry later",
+				int(eventsRequestTimeout.Seconds()),
+			)
+		}
+		return nil, errors.Wrap(err, "list events request failed")
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return nil, formatAPIError(resp, "list events")
+	}
+
+	return &ListEventsOutput{
+		Events: respData.Data.Results,
+		Total:  parseRecordCount(respData.Data.Count),
+	}, nil
 }
 
 // UpdateInstancePolaris 更新实例北极星权重/隔离状态
@@ -1684,9 +1946,31 @@ func truncateBody(body []byte) string {
 // format 与 args 按 fmt.Sprintf 规则构造动作描述，避免调用方手动拼接。
 func formatAPIError(resp *resty.Response, format string, args ...any) error {
 	action := fmt.Sprintf(format, args...)
-	msg := fmt.Sprintf("%s failed: [%d] -> %s", action, resp.StatusCode(), truncateBody(resp.Body()))
-	if traceID := resp.Header().Get("X-Trace-Id"); traceID != "" {
-		msg = fmt.Sprintf("%s (trace_id: %s)", msg, traceID)
+	return errors.Errorf("%s failed: [%d] -> %s%s",
+		action, resp.StatusCode(), truncateBody(resp.Body()), traceIDSuffix(resp.Header()))
+}
+
+// traceIDSuffix 返回附加在错误信息末尾的 trace id 说明，响应未携带 trace id 时返回空字符串。
+func traceIDSuffix(header http.Header) string {
+	if traceID := header.Get(headerTraceID); traceID != "" {
+		return fmt.Sprintf(" (trace_id: %s)", traceID)
 	}
-	return errors.New(msg)
+	return ""
+}
+
+// logResponse 在 debug 级别输出每个请求的状态码与 trace id，便于按 trace id 定位服务端日志。
+// 只输出 URL path，避免 query 中的 access_token 等敏感参数进入日志。
+func logResponse(_ *resty.Client, resp *resty.Response) error {
+	path := ""
+	if raw := resp.Request.RawRequest; raw != nil {
+		path = raw.URL.Path
+	}
+	slog.DebugContext(resp.Request.Context(), "bkms api request",
+		"method", resp.Request.Method,
+		"path", path,
+		"status", resp.StatusCode(),
+		"trace_id", resp.Header().Get(headerTraceID),
+		"duration", resp.Time(),
+	)
+	return nil
 }

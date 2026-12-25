@@ -42,6 +42,7 @@ var _ = Describe("RequireBSCP", func() {
 		gin.SetMode(gin.TestMode)
 		originalCfg = config.G
 		config.G = &config.Config{}
+		config.G.FeatureIntegrations.EnableBSCP = true
 
 		router = gin.New()
 		router.Use(bkerrs.ErrorHandler())
@@ -54,7 +55,7 @@ var _ = Describe("RequireBSCP", func() {
 		config.G = originalCfg
 	})
 
-	It("should pass through when bscp is not disabled", func() {
+	It("should pass through when bscp is enabled", func() {
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/bscp", nil))
 
@@ -63,7 +64,7 @@ var _ = Describe("RequireBSCP", func() {
 	})
 
 	It("should reject with BSCP_DISABLED when bscp is disabled", func() {
-		config.G.FeatureIntegrations.DisableBSCP = true
+		config.G.FeatureIntegrations.EnableBSCP = false
 
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/bscp", nil))
@@ -89,6 +90,7 @@ var _ = Describe("RequireKubeInsight", func() {
 		gin.SetMode(gin.TestMode)
 		originalCfg = config.G
 		config.G = &config.Config{}
+		config.G.FeatureIntegrations.EnableKubeInsight = true
 
 		router = gin.New()
 		router.Use(bkerrs.ErrorHandler())
@@ -101,7 +103,7 @@ var _ = Describe("RequireKubeInsight", func() {
 		config.G = originalCfg
 	})
 
-	It("should pass through when kube-insight is not disabled", func() {
+	It("should pass through when kube-insight is enabled", func() {
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/kube-insight", nil))
 
@@ -110,7 +112,7 @@ var _ = Describe("RequireKubeInsight", func() {
 	})
 
 	It("should reject with KUBE_INSIGHT_DISABLED when kube-insight is disabled", func() {
-		config.G.FeatureIntegrations.DisableKubeInsight = true
+		config.G.FeatureIntegrations.EnableKubeInsight = false
 
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/kube-insight", nil))
@@ -122,5 +124,56 @@ var _ = Describe("RequireKubeInsight", func() {
 		Expect(out.Error.Message).To(Equal("kube-insight is disabled in current environment"))
 		Expect(out.Error.Details).To(HaveLen(2))
 		Expect(out.Error.Details[0]["code"]).To(Equal(string(bkerrs.ErrDetailCodeKubeInsightDisabled)))
+	})
+})
+
+var _ = Describe("RequireLinkedSystemResStateChange", func() {
+	var (
+		originalCfg *config.Config
+		router      *gin.Engine
+	)
+
+	BeforeEach(func() {
+		gin.SetMode(gin.TestMode)
+		originalCfg = config.G
+		config.G = &config.Config{}
+		config.G.FeatureIntegrations.EnableLinkedSystemResStateChange = true
+
+		router = gin.New()
+		router.Use(bkerrs.ErrorHandler())
+		router.GET("/linked-system-resources", ginutils.RequireLinkedSystemResStateChange(), func(c *gin.Context) {
+			ginutils.OK(c, map[string]string{"status": "ok"})
+		})
+	})
+
+	AfterEach(func() {
+		config.G = originalCfg
+	})
+
+	It("should pass through when linked system resource state change is enabled", func() {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/linked-system-resources", nil))
+
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		Expect(rec.Body.String()).To(MatchJSON(`{"status": "ok"}`))
+	})
+
+	It("should reject with LINKED_SYSTEM_RESOURCE_STATE_CHANGE_DISABLED when disabled", func() {
+		config.G.FeatureIntegrations.EnableLinkedSystemResStateChange = false
+
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/linked-system-resources", nil))
+
+		Expect(rec.Code).To(Equal(http.StatusNotImplemented))
+		var out bkerrs.GinErrorOutput
+		Expect(json.Unmarshal(rec.Body.Bytes(), &out)).To(Succeed())
+		Expect(out.Error.Code).To(Equal(bkerrs.ErrCodeNotImplemented))
+		Expect(out.Error.Message).To(Equal(
+			"linked system resource state change is disabled in current environment",
+		))
+		Expect(out.Error.Details).To(HaveLen(2))
+		Expect(out.Error.Details[0]["code"]).To(Equal(
+			string(bkerrs.ErrDetailCodeLinkedSystemResStateChangeDisabled),
+		))
 	})
 })

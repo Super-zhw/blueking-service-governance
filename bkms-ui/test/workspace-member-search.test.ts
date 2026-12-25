@@ -21,7 +21,6 @@ import { render, screen, waitFor } from '@testing-library/vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import WorkspaceBasic from '~/pages/basic/base-info/basic.vue';
-import { useFrontendFeaturesStore } from '~/stores/frontend-features';
 import { useUserStore } from '~/stores/user';
 
 import { i18nGlobalMocks, I18nTStub } from './helpers/mock-i18n';
@@ -33,13 +32,17 @@ const {
   listWorkspaceRoleMemberGroups,
   secretToggleProps,
   copyText,
-} = vi.hoisted(() => ({
-  getWorkspace: vi.fn(),
-  getWorkspaceImageRegistryCredential: vi.fn(),
-  listWorkspaceRoleMemberGroups: vi.fn(),
-  secretToggleProps: { current: {} as Record<string, unknown> },
-  copyText: vi.fn(),
-}));
+} = vi.hoisted(() => {
+  // 用类型标注替代对 {} 的断言，符合 consistent-type-assertions
+  const secretToggleProps: { current: Record<string, unknown> } = { current: {} };
+  return {
+    getWorkspace: vi.fn(),
+    getWorkspaceImageRegistryCredential: vi.fn(),
+    listWorkspaceRoleMemberGroups: vi.fn(),
+    secretToggleProps,
+    copyText: vi.fn(),
+  };
+});
 
 vi.mock('@blueking/table', async () => (await import('./helpers/mock-table')).tableMockFactory());
 vi.mock('vue-i18n', async () => (await import('./helpers/mock-i18n')).i18nMockFactory());
@@ -120,25 +123,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('matches the user ID before names resolve and the display name after the lookup completes', async () => {
-  const userId = 'opaque-user-id';
-  const searchName = '张三';
-  listWorkspaceRoleMemberGroups.mockResolvedValue([{ roleCode: 'admin', members: [userId] }]);
-  vi.stubEnv('DEV', true);
-  vi.stubEnv('BK_API_URL_TMPL', 'https://{api_name}.example.test');
-  vi.spyOn(console, 'error').mockImplementation(() => {});
-
-  let completeLookup!: (response: Response) => void;
-  const pendingLookup = new Promise<Response>(resolve => {
-    completeLookup = resolve;
-  });
-  const fetchNames = vi.fn<typeof fetch>().mockReturnValueOnce(pendingLookup);
-  vi.stubGlobal('fetch', fetchNames);
-
+it('成员管理已从基本信息页迁到独立页面', () => {
   const pinia = createPinia();
   setActivePinia(pinia);
-  useUserStore(pinia).setUserInfo({ user_id: 'viewer', tenant_id: 'tenant-a' });
-  useFrontendFeaturesStore(pinia).enableMultiTenantMode = true;
   render(WorkspaceBasic, {
     global: {
       plugins: [pinia],
@@ -148,30 +135,8 @@ it('matches the user ID before names resolve and the display name after the look
     },
   });
 
-  // 表格立即渲染 userid，后台发起一次批量姓名查询
-  expect(await screen.findByText(userId)).toBeInTheDocument();
-  expect(fetchNames).toHaveBeenCalledTimes(1);
-  const user = userEvent.setup();
-  const search = screen.getByPlaceholderText('搜索用户名');
-
-  // 姓名未就绪：按姓名搜索无结果
-  await user.type(search, searchName);
-  expect(await screen.findByText('搜索结果为空')).toBeInTheDocument();
-
-  // 按 userid 始终可命中
-  await user.clear(search);
-  await user.type(search, userId);
-  await waitFor(() => expect(screen.queryByText('搜索结果为空')).not.toBeInTheDocument());
-  expect(screen.getByText(userId)).toBeInTheDocument();
-
-  // 姓名查询完成后，按姓名即可命中（无需刷新或重试）
-  completeLookup(Response.json({ code: 0, data: [{ bk_username: userId, display_name: searchName }] }));
-  await user.clear(search);
-  await user.type(search, searchName);
-  await waitFor(() => expect(screen.queryByText('搜索结果为空')).not.toBeInTheDocument());
-  expect(screen.getByText(userId)).toBeInTheDocument();
-  expect(fetchNames).toHaveBeenCalledTimes(1);
-  expect(listWorkspaceRoleMemberGroups).toHaveBeenCalledTimes(1);
+  expect(screen.queryByPlaceholderText('搜索用户名')).not.toBeInTheDocument();
+  expect(screen.queryByText('成员管理')).not.toBeInTheDocument();
 });
 
 it('disables viewing and copying when credentialViewable is false', async () => {
@@ -221,10 +186,10 @@ function renderBasicPage({
   members = [],
   imageRegistry = registryCredentials,
 }: {
-  userId: string;
   imageRegistry?: Record<string, unknown>;
-  members?: { roleCode: string; members: string[] }[];
+  members?: { members: string[]; roleCode: string }[];
   platRoleCode?: 'admin';
+  userId: string;
 }) {
   getWorkspace.mockResolvedValue({ id: 'ws-1', state: 'Ready', imageRegistry });
   listWorkspaceRoleMemberGroups.mockResolvedValue(members);

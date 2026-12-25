@@ -29,11 +29,13 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/cmd/app/dashboard"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/cmd/app/deploy"
 	appenv "github.com/TencentBlueKing/blueking-service-governance/bkms-cli/cmd/app/env"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/cmd/app/gpa"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/cmd/app/image"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/cmd/app/instance"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/cmd/app/polaris"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/cmd/app/publish"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/cmd/app/rainbow"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-cli/cmd/app/rollout"
 	appupdate "github.com/TencentBlueKing/blueking-service-governance/bkms-cli/cmd/app/update"
 )
 
@@ -64,6 +66,8 @@ Use this command to list and manage applications in your BKMS workspaces.`,
 	cmd.AddCommand(appenv.NewCmd())
 	// 应用部署管理（命令组）
 	cmd.AddCommand(deploy.NewCmd())
+	// 分批（灰度）发布的查询与控制（命令组）
+	cmd.AddCommand(rollout.NewCmd())
 	// 应用镜像管理（命令组）
 	cmd.AddCommand(image.NewCmd())
 	// 应用配置文件管理（命令组）
@@ -82,6 +86,8 @@ Use this command to list and manage applications in your BKMS workspaces.`,
 	cmd.AddCommand(polaris.NewCmd())
 	// 七彩石入口管理（命令组）
 	cmd.AddCommand(rainbow.NewCmd())
+	// 自动扩缩容（GPA）配置管理（命令组）
+	cmd.AddCommand(gpa.NewCmd())
 
 	return cmd
 }

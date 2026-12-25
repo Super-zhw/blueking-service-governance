@@ -30,7 +30,6 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/component"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/database"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appmodel"
 )
 
@@ -51,7 +50,7 @@ type TrpcApplicationOpts struct {
 	WorkspaceID string
 
 	// BuildConfig 构建配置，如果为 nil 则使用默认配置（SourceTypePipeline）
-	BuildConfig *build.Config
+	BuildConfig *build.AppBuildConfig
 }
 
 // TrpcApplication 创建一个已持久化的测试用 tRPC 应用（包含 App、AppModel 和 AppConfigFile）
@@ -72,13 +71,19 @@ func TrpcApplication(
 		opts = &TrpcApplicationOpts{}
 	}
 
-	// 创建 Application
+	// 创建 Application（Phase 3 后统一落库为 bkmsApp + framework=trpc）
+	language := appruntime.LanguageGo
+	if opts.TrpcConfig != nil && opts.TrpcConfig.Language != "" {
+		language = opts.TrpcConfig.Language
+	}
 	appName := "test-app-" + stringx.Random(6)
 	app := &bkmsapp.Application{
 		ID:          appName + stringx.Random(6),
 		Name:        appName,
 		WorkspaceID: "test-ws-" + stringx.Random(6),
-		Type:        bkmsapp.AppTypeTRPC,
+		Type:        bkmsapp.AppTypeBKMSApp,
+		Language:    language,
+		Framework:   appruntime.FrameworkTRPC,
 	}
 
 	if opts.WorkspaceID != "" {
@@ -94,7 +99,7 @@ func TrpcApplication(
 		image = "nginx:latest"
 	}
 
-	// 设置默认 TrpcConfig
+	// 设置默认 TrpcConfig（仅用于初始化框架配置文件的文件名/目录/内容）
 	trpcConfig := opts.TrpcConfig
 	if trpcConfig == nil {
 		trpcConfig = &appmodel.TrpcConfig{
@@ -104,18 +109,15 @@ func TrpcApplication(
 		}
 	}
 
-	// 创建 AppModel。文件名和挂载目录不写入 app model，只写到下面的 framework def。
+	// 创建 AppModel（bkmsApp 新形态，不写旧 Workload.Type / TrpcConfig）
 	model := &appmodel.AppModel{
 		AppID: app.ID,
 		Workload: appmodel.Workload{
-			Type:    appmodel.WorkloadTypeTrpc,
-			Name:    app.Name,
-			Image:   image,
-			EnvVars: opts.EnvVars,
-			TrpcConfig: appmodel.TrpcConfig{
-				Language:    trpcConfig.Language,
-				FileContent: trpcConfig.FileContent,
-			},
+			Name:                   app.Name,
+			Image:                  image,
+			EnvVars:                opts.EnvVars,
+			FrameworkConfig:        map[string]any{},
+			FrameworkConfigVersion: 1,
 		},
 		Components: opts.Components,
 		Replicas:   opts.Replicas,
@@ -151,7 +153,7 @@ func TrpcApplication(
 	// 创建 BuildConfig
 	buildCfg := opts.BuildConfig
 	if buildCfg == nil {
-		buildCfg = &build.Config{
+		buildCfg = &build.AppBuildConfig{
 			AppID:      app.ID,
 			SourceType: build.SourceTypePipeline,
 			Pipeline: &build.PipelineConfig{
@@ -165,7 +167,7 @@ func TrpcApplication(
 			},
 		}
 	}
-	err = store.Of(database.DB(), build.ConfigMeta).Create(ctx, buildCfg)
+	err = build.CreateAppBuildConfig(ctx, database.DB(), buildCfg, "")
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
 	return app, model
@@ -193,7 +195,7 @@ type TafApplicationOpts struct {
 	WorkspaceID string
 
 	// BuildConfig 构建配置，如果为 nil 则使用默认配置（SourceTypeCodeRepository）
-	BuildConfig *build.Config
+	BuildConfig *build.AppBuildConfig
 }
 
 // TafApplication 创建一个已持久化的测试用 TAF 应用（包含 App、AppModel 和 AppConfigFile）
@@ -214,13 +216,15 @@ func TafApplication(
 		opts = &TafApplicationOpts{}
 	}
 
-	// 创建 Application
+	// 创建 Application（Phase 3 后统一落库为 bkmsApp + framework=taf）
 	appName := "test-taf-app-" + stringx.Random(6)
 	app := &bkmsapp.Application{
 		ID:          appName + stringx.Random(6),
 		Name:        appName,
 		WorkspaceID: "test-ws-" + stringx.Random(6),
-		Type:        bkmsapp.AppTypeTAF,
+		Type:        bkmsapp.AppTypeBKMSApp,
+		Language:    appruntime.LanguageCpp,
+		Framework:   appruntime.FrameworkTAF,
 	}
 
 	if opts.WorkspaceID != "" {
@@ -236,7 +240,7 @@ func TafApplication(
 		image = "nginx:latest"
 	}
 
-	// 设置默认 TafConfig
+	// 设置默认 TafConfig（仅用于初始化框架配置文件的文件名/目录/内容）
 	tafConfig := opts.TafConfig
 	if tafConfig == nil {
 		tafConfig = &appmodel.TafConfig{
@@ -253,17 +257,15 @@ func TafApplication(
 		}
 	}
 
-	// 创建 AppModel。文件名和挂载目录不写入 app model，只写到下面的 framework def。
+	// 创建 AppModel（bkmsApp 新形态，不写旧 Workload.Type / TafConfig）
 	model := &appmodel.AppModel{
 		AppID: app.ID,
 		Workload: appmodel.Workload{
-			Type:    appmodel.WorkloadTypeTaf,
-			Name:    app.Name,
-			Image:   image,
-			EnvVars: opts.EnvVars,
-			TafConfig: appmodel.TafConfig{
-				FileContent: tafConfig.FileContent,
-			},
+			Name:                   app.Name,
+			Image:                  image,
+			EnvVars:                opts.EnvVars,
+			FrameworkConfig:        map[string]any{},
+			FrameworkConfigVersion: 1,
 		},
 		Components: opts.Components,
 		Replicas:   opts.Replicas,
@@ -299,7 +301,7 @@ func TafApplication(
 	// 创建 BuildConfig
 	buildCfg := opts.BuildConfig
 	if buildCfg == nil {
-		buildCfg = &build.Config{
+		buildCfg = &build.AppBuildConfig{
 			AppID:      app.ID,
 			SourceType: build.SourceTypePipeline,
 			Pipeline: &build.PipelineConfig{
@@ -313,7 +315,7 @@ func TafApplication(
 			},
 		}
 	}
-	err = store.Of(database.DB(), build.ConfigMeta).Create(ctx, buildCfg)
+	err = build.CreateAppBuildConfig(ctx, database.DB(), buildCfg, "")
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 
 	return app, model

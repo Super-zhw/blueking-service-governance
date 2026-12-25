@@ -39,50 +39,28 @@ type FrontendFeaturesOutput struct {
 	EnableBSCP bool `json:"enableBSCP"`
 	// 是否启用 KubeInsight（集群诊断）对接，为 false 时前端隐藏集群诊断相关入口
 	EnableKubeInsight bool `json:"enableKubeInsight"`
+	// 是否启用工作空间启停时联动启停关联平台资源（蓝盾、监控），为 false 时前端隐藏关联资源启停入口
+	EnableLinkedSystemResStateChange bool `json:"enableLinkedSystemResStateChange"`
 	// 是否启用 Go 模块代理（GOPROXY）构建参数提示，默认为 false，显式开启后前端才展示相关提示与快捷添加入口
 	EnableGoProxyBuildArgsTips bool `json:"enableGoProxyBuildArgsTips"`
-	// 已启用的代码源，按配置中的顺序
-	SourceProviders []*SourceProviderOutput `json:"sourceProviders"`
-}
-
-// SourceProviderOutput 代码源
-type SourceProviderOutput struct {
-	// 名称，即代码库配置的 type
-	Name string `json:"name"`
-	// 托管平台类型：bare_git 任意 Git 仓库（账号密码可选）/ bkci_git 蓝盾 OAuth 授权的 Git 仓库
-	Spec string `json:"spec" enums:"bare_git,bkci_git"`
-	// 展示名
-	DisplayName string `json:"displayName"`
 }
 
 // NewFrontendFeaturesOutput 根据部署配置生成前端功能开关。
 func NewFrontendFeaturesOutput(cfg *config.Config) *FrontendFeaturesOutput {
 	return &FrontendFeaturesOutput{
-		PolarisWorkspaceAccessPoint: cfg.Polaris.AllowWorkspaceAccessPoints,
-		EnableWorkspaceClusterToken: cfg.BCS.UseWorkspaceClusterTokens(),
-		EnableMultiTenantMode:       cfg.Tenant.EnableMultiTenantMode,
-		EnableIndependentBkRepo:     cfg.FeatureIntegrations.EnableIndependentBkRepo,
-		EnableWeTerm:                cfg.BCS.WeTermEnvID != "",
-		EnableBSCP:                  !cfg.FeatureIntegrations.DisableBSCP,
-		EnableKubeInsight:           !cfg.FeatureIntegrations.DisableKubeInsight,
-		EnableGoProxyBuildArgsTips:  cfg.FeatureIntegrations.EnableGoProxyBuildArgsTips,
-		SourceProviders:             newSourceProvidersOutput(cfg.SourceProviders),
+		PolarisWorkspaceAccessPoint:      cfg.Polaris.AllowWorkspaceAccessPoints,
+		EnableWorkspaceClusterToken:      cfg.BCS.UseWorkspaceClusterTokens(),
+		EnableMultiTenantMode:            cfg.Tenant.EnableMultiTenantMode,
+		EnableIndependentBkRepo:          !cfg.FeatureIntegrations.DisableIndependentBkRepo,
+		EnableWeTerm:                     cfg.BCS.WeTermEnvID != "",
+		EnableBSCP:                       cfg.FeatureIntegrations.EnableBSCP,
+		EnableKubeInsight:                cfg.FeatureIntegrations.EnableKubeInsight,
+		EnableLinkedSystemResStateChange: cfg.FeatureIntegrations.EnableLinkedSystemResStateChange,
+		EnableGoProxyBuildArgsTips:       cfg.FeatureIntegrations.EnableGoProxyBuildArgsTips,
 	}
 }
 
 // FrontendFeaturesResponse 是获取前端功能开关接口的 JSON 响应。
 type FrontendFeaturesResponse struct {
 	Data *FrontendFeaturesOutput `json:"data"`
-}
-
-// newSourceProvidersOutput 已启用的代码源，按配置中的顺序
-func newSourceProvidersOutput(providers []config.SourceProviderConfig) []*SourceProviderOutput {
-	outputs := []*SourceProviderOutput{}
-	for _, p := range providers {
-		if !p.Enabled {
-			continue
-		}
-		outputs = append(outputs, &SourceProviderOutput{Name: p.Name, Spec: p.Spec, DisplayName: p.Label})
-	}
-	return outputs
 }

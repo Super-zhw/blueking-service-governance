@@ -19,6 +19,7 @@
 package build
 
 import (
+	"cmp"
 	"context"
 	"slices"
 
@@ -36,33 +37,34 @@ import (
 var (
 	// ErrConfigNotFound 构建配置未找到
 	ErrConfigNotFound = errors.New("build config not found")
+	// ErrConfigNameDuplicated 同一应用下已有同名的构建配置
+	ErrConfigNameDuplicated = errors.New("build config name already exists")
 	// ErrRecordNotFound 构建记录未找到。调用方据此区分「记录不存在」与 DB 瞬时故障
 	ErrRecordNotFound = errors.New("build record not found")
 )
 
-// ConfigStore 构建配置存储
-type ConfigStore = store.GenericStore[Config]
+// BuildConfigStore 构建配置存储
+type BuildConfigStore = store.GenericStore[BuildConfig]
 
-// ConfigMeta 构建配置的存储元数据，镜像凭证密码在库中对称加密存储。
-//
-// 索引（由 golang-migrate 维护）：
-// - 唯一：appID
-var ConfigMeta = store.Meta[Config]{
+// BuildConfigMeta 构建配置存储元数据（镜像密码对称加密）。
+// 索引：appID+name 部分唯一（仅 deleted=false）、appID 普通。
+var BuildConfigMeta = store.Meta[BuildConfig]{
 	Collection:   "build_configs",
 	TenantScoped: true,
 	NotFound:     ErrConfigNotFound,
-	Encode:       []func(*Config) error{encryptImagePassword},
-	Decode:       []func(*Config) error{decryptImagePassword},
+	Duplicate:    ErrConfigNameDuplicated,
+	Encode:       []func(*BuildConfig) error{encryptImagePassword},
+	Decode:       []func(*BuildConfig) error{decryptImagePassword},
 }
 
-func encryptImagePassword(cfg *Config) (err error) {
+func encryptImagePassword(cfg *BuildConfig) (err error) {
 	if cfg.Image != nil {
 		cfg.Image.Password, err = crypto.OnDemand(config.G.Encrypt.Secret, crypto.AESEncrypt, cfg.Image.Password)
 	}
 	return errors.Wrap(err, "encrypt image password")
 }
 
-func decryptImagePassword(cfg *Config) (err error) {
+func decryptImagePassword(cfg *BuildConfig) (err error) {
 	if cfg.Image != nil {
 		cfg.Image.Password, err = crypto.OnDemand(config.G.Encrypt.Secret, crypto.AESDecrypt, cfg.Image.Password)
 	}
@@ -74,11 +76,188 @@ func ByApp(appID string) store.Opt {
 	return store.Where("appID", appID)
 }
 
-// UpdateConfig 更新已存在的应用构建配置的全部可变字段（appID 与 createdAt 不可变），
-// cfg 中为空的可选配置会从库中清除；配置不存在时返回 ErrConfigNotFound
-func UpdateConfig(ctx context.Context, configs *ConfigStore, cfg *Config) error {
-	if err := configs.Update(ctx, cfg, store.UpdateOmit("appID"), ByApp(cfg.AppID)); err != nil {
-		return errors.Wrapf(err, "update app %s build config", cfg.AppID)
+// ByBuildConfig 按构建配置 ID 匹配构建记录；configID 为 nil 或零值时不过滤
+func ByBuildConfig(configID *bson.ObjectID) store.Opt {
+	if configID == nil || configID.IsZero() {
+		return store.CondOpt{}
+	}
+	return store.Where("buildConfigID", *configID)
+}
+
+// notDeleted 只匹配未删除的构建配置
+func notDeleted() store.Opt {
+	return store.Where("deleted", false)
+}
+
+// BuildSourceStore 构建来源存储
+type BuildSourceStore = store.GenericStore[BuildSource]
+
+// BuildSourceMeta 构建来源存储元数据（缺来源即 ErrConfigNotFound；索引 appID 唯一）。
+var BuildSourceMeta = store.Meta[BuildSource]{
+	Collection:   "build_sources",
+	TenantScoped: true,
+	NotFound:     ErrConfigNotFound,
+}
+
+type getAppBuildConfigOptions struct {
+	configID *bson.ObjectID
+}
+
+// GetConfigOption 读取应用构建配置的可选参数。
+type GetConfigOption func(*getAppBuildConfigOptions)
+
+// WithConfigID 指定要读取的构建配置 ID；为 nil 时使用默认配置，非 nil 零值返回 ErrConfigNotFound。
+func WithConfigID(id *bson.ObjectID) GetConfigOption {
+	return func(o *getAppBuildConfigOptions) {
+		o.configID = id
+	}
+}
+
+// GetAppBuildConfig 读取来源与构建配置的合成视图。
+// 未指定 WithConfigID 或传入 nil 时读取默认配置；传入非 nil 时按 appID + _id + deleted:false 读取。
+// 来源缺失、配置不存在/已删除或无默认配置时返回 ErrConfigNotFound。
+func GetAppBuildConfig(
+	ctx context.Context, db *mongo.Database, appID string, opts ...GetConfigOption,
+) (*AppBuildConfig, error) {
+	var opt getAppBuildConfigOptions
+	for _, fn := range opts {
+		if fn != nil {
+			fn(&opt)
+		}
+	}
+
+	src, err := store.Of(db, BuildSourceMeta).Get(ctx, ByApp(appID))
+	if err != nil {
+		return nil, errors.Wrapf(err, "get app %s build source", appID)
+	}
+
+	var targetID bson.ObjectID
+	if opt.configID == nil {
+		if src.DefaultConfigID == nil || src.DefaultConfigID.IsZero() {
+			return nil, errors.Wrapf(ErrConfigNotFound, "app %s has no default build config", appID)
+		}
+		targetID = *src.DefaultConfigID
+	} else {
+		if opt.configID.IsZero() {
+			return nil, errors.Wrapf(ErrConfigNotFound, "app %s build config id is zero", appID)
+		}
+		targetID = *opt.configID
+	}
+
+	cfg, err := store.Of(db, BuildConfigMeta).Get(ctx, ByApp(appID), store.ByID(targetID), notDeleted())
+	if err != nil {
+		return nil, errors.Wrapf(err, "get app %s build config %s", appID, targetID.Hex())
+	}
+	return newAppBuildConfig(src, cfg), nil
+}
+
+// BuildConfigNames 构建配置 ID 到名称的映射（含已软删除配置）。
+type BuildConfigNames map[bson.ObjectID]string
+
+// NameOf 返回配置 ID 对应的名称；id 为 nil、零值或未命中时返回空字符串。
+func (n BuildConfigNames) NameOf(id *bson.ObjectID) string {
+	if id == nil || id.IsZero() {
+		return ""
+	}
+	return n[*id]
+}
+
+// ListBuildConfigNames 按应用批量读取构建配置名称（含已软删除）。
+// 会自动忽略 nil 与零值 ID 并去重；无有效 ID 时直接返回空映射，不查库。
+func ListBuildConfigNames(
+	ctx context.Context, db *mongo.Database, appID string, ids []*bson.ObjectID,
+) (BuildConfigNames, error) {
+	validIDs := lo.Uniq(lo.FilterMap(ids, func(id *bson.ObjectID, _ int) (bson.ObjectID, bool) {
+		if id == nil || id.IsZero() {
+			return bson.NilObjectID, false
+		}
+		return *id, true
+	}))
+	if len(validIDs) == 0 {
+		return BuildConfigNames{}, nil
+	}
+	configs, err := store.Of(db, BuildConfigMeta).List(
+		ctx,
+		ByApp(appID),
+		store.Where("_id", bson.M{"$in": validIDs}),
+		store.SelectFields("_id", "name"),
+	)
+	if err != nil {
+		return nil, errors.Wrapf(err, "list build configs of app %s", appID)
+	}
+	return BuildConfigNames(lo.SliceToMap(configs, func(cfg BuildConfig) (bson.ObjectID, string) {
+		return cfg.ID, cfg.Name
+	})), nil
+}
+
+// CreateAppBuildConfig 为新应用写入来源与名为 default 的配置；来源失败则回滚配置
+func CreateAppBuildConfig(ctx context.Context, db *mongo.Database, cfg *AppBuildConfig, operator string) error {
+	src, buildCfg := cfg.split()
+	buildCfg.Name = DefaultConfigName
+	buildCfg.Creator, buildCfg.Updater = operator, operator
+
+	configs := store.Of(db, BuildConfigMeta)
+	if err := configs.Create(ctx, buildCfg); err != nil {
+		return errors.Wrapf(err, "create app %s build config", cfg.AppID)
+	}
+	src.DefaultConfigID = &buildCfg.ID
+	if err := store.Of(db, BuildSourceMeta).Create(ctx, src); err != nil {
+		if delErr := configs.DeleteIfExists(ctx, ByApp(cfg.AppID), store.ByID(buildCfg.ID)); delErr != nil {
+			return errors.Wrapf(err, "create app %s build source (rollback build config also failed: %v)",
+				cfg.AppID, delErr)
+		}
+		return errors.Wrapf(err, "create app %s build source", cfg.AppID)
+	}
+	cfg.ConfigID, cfg.ConfigName = buildCfg.ID, buildCfg.Name
+	return nil
+}
+
+// UpdateAppBuildConfig 整包更新来源 + 指定配置（cfg.ConfigID 必填，名称不变）。
+// 类型变化走 switchBuildSource。供 PUT /apps/:appID/build-configs 使用。
+func UpdateAppBuildConfig(ctx context.Context, db *mongo.Database, cfg *AppBuildConfig, operator string) error {
+	if cfg.ConfigID.IsZero() {
+		return errors.Errorf("update app %s build config: config ID is required", cfg.AppID)
+	}
+	sources := store.Of(db, BuildSourceMeta)
+	existing, err := sources.Get(ctx, ByApp(cfg.AppID))
+	if err != nil {
+		return errors.Wrapf(err, "get app %s build source", cfg.AppID)
+	}
+	if existing.SourceType != cfg.SourceType {
+		result, switchErr := switchBuildSource(ctx, db, switchBuildSourceWriteFromApp(cfg), operator)
+		if switchErr != nil {
+			return switchErr
+		}
+		*cfg = *result
+		return nil
+	}
+	src, buildCfg := cfg.split()
+	buildCfg.Updater = operator
+
+	configs := store.Of(db, BuildConfigMeta)
+	if err = configs.Update(
+		ctx, buildCfg,
+		store.UpdateSelected("tagConfig", "codeRepo", "image", "pipeline", "updater"),
+		ByApp(cfg.AppID), store.ByID(buildCfg.ID), notDeleted(),
+	); err != nil {
+		return errors.Wrapf(err, "update app %s build config %s", cfg.AppID, buildCfg.ID.Hex())
+	}
+	cfg.UpdatedAt, cfg.Updater = buildCfg.UpdatedAt, operator
+	if err = sources.Update(
+		ctx, src, store.UpdateSelected("sourceType", "codeRepo", "pipelineID"), ByApp(cfg.AppID),
+	); err != nil {
+		return errors.Wrapf(err, "update app %s build source", cfg.AppID)
+	}
+	return nil
+}
+
+// DeleteAppBuildConfigs 删除来源与全部配置（不存在不报错）。先删配置再删来源，中途失败可留下无配置的来源。
+func DeleteAppBuildConfigs(ctx context.Context, db *mongo.Database, appID string) error {
+	if _, err := store.Of(db, BuildConfigMeta).DeleteMany(ctx, ByApp(appID)); err != nil {
+		return errors.Wrapf(err, "delete app %s build configs", appID)
+	}
+	if err := store.Of(db, BuildSourceMeta).DeleteIfExists(ctx, ByApp(appID)); err != nil {
+		return errors.Wrapf(err, "delete app %s build source", appID)
 	}
 	return nil
 }
@@ -90,6 +269,8 @@ type RecordStore = store.GenericStore[Record]
 //
 // 索引（由 golang-migrate 维护）：
 // - 唯一：appID + buildID
+// - 普通：appID + buildConfigID + createdAt（由迁移 000037 创建）
+// - 复合：appID + status + imageDigest + endedAt（由迁移 000037 创建）
 var RecordMeta = store.Meta[Record]{
 	Collection:   "build_records",
 	TenantScoped: true,
@@ -173,4 +354,48 @@ func LatestSucceededRecordsByImages(
 		return nil, errors.Wrapf(err, "list app %s latest succeeded build records by images", appID)
 	}
 	return lo.SliceToMap(list, func(r Record) (string, *Record) { return r.Params[pipelineparam.ImageTag], &r }), nil
+}
+
+// ImageRef 标识一个具体的镜像快照（tag + digest）。
+type ImageRef struct {
+	Tag    string
+	Digest string
+}
+
+// ListImageRefsByBuildConfig 找出本应用中最新成功构建归属指定构建配置的镜像引用（tag + digest）。
+//
+// 同一 (tag, digest) 多条成功构建时按 endedAt 降序只认最新一条，
+// 避免同镜像先由配置 A 构建、后由配置 B 覆盖构建后仍被归属到配置 A。
+func ListImageRefsByBuildConfig(
+	ctx context.Context, records *RecordStore, appID string, configID bson.ObjectID,
+) ([]ImageRef, error) {
+	tagField := "params." + pipelineparam.ImageTag
+	list, err := records.ListLatestBy(
+		ctx, []string{tagField, "imageDigest"},
+		ByApp(appID),
+		store.Where("status", StatusSuccess),
+		store.Where("imageDigest", bson.M{"$nin": bson.A{nil, ""}}),
+		store.Desc("endedAt"),
+		store.SelectFields(tagField, "imageDigest", "buildConfigID"),
+	)
+	if err != nil {
+		return nil, errors.Wrapf(
+			err,
+			"list app %s latest succeeded build records for config %s",
+			appID,
+			configID.Hex(),
+		)
+	}
+
+	refs := lo.FilterMap(list, func(r Record, _ int) (ImageRef, bool) {
+		tag := r.Params[pipelineparam.ImageTag]
+		if tag == "" || r.BuildConfigID == nil || *r.BuildConfigID != configID {
+			return ImageRef{}, false
+		}
+		return ImageRef{Tag: tag, Digest: r.ImageDigest}, true
+	})
+	slices.SortFunc(refs, func(a, b ImageRef) int {
+		return cmp.Or(cmp.Compare(a.Tag, b.Tag), cmp.Compare(a.Digest, b.Digest))
+	})
+	return refs, nil
 }

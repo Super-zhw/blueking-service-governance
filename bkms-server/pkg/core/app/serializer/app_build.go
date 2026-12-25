@@ -21,9 +21,7 @@ package serializer
 
 import (
 	"github.com/pkg/errors"
-	"github.com/samber/lo"
 
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/bkintegrations/bkci"
 	buildslz "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/build/serializer"
 	build "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/image"
 )
@@ -40,9 +38,9 @@ type BuildConfigInput struct {
 	PipelineBuildConfig *PipelineBuildConfigInput `json:"pipelineBuildConfig"`
 }
 
-// ToModel 将 BuildConfigInput 转换为 build.Config 领域模型
-func (b *BuildConfigInput) ToModel(appID string) (*build.Config, error) {
-	cfg := &build.Config{
+// ToModel 将 BuildConfigInput 转换为 build.AppBuildConfig 领域模型
+func (b *BuildConfigInput) ToModel(appID string) (*build.AppBuildConfig, error) {
+	cfg := &build.AppBuildConfig{
 		AppID:      appID,
 		SourceType: build.SourceType(b.SourceType),
 		// 添加默认镜像 Tag 配置：自定义类型 + 仅带构建时间
@@ -62,11 +60,11 @@ func (b *BuildConfigInput) ToModel(appID string) (*build.Config, error) {
 		if b.ImageBuildConfig == nil {
 			return nil, errors.New("buildConfig.imageBuildConfig is required")
 		}
-		cfg.Image = &build.ImageConfig{
-			Name:     b.ImageBuildConfig.Name,
-			Username: lo.FromPtr(b.ImageBuildConfig.Username),
-			Password: lo.FromPtr(b.ImageBuildConfig.Password),
+		image, err := b.ImageBuildConfig.ToModel(nil)
+		if err != nil {
+			return nil, errors.Wrapf(err, "validate image repository for app %s", appID)
 		}
+		cfg.Image = image
 	// 来源为代码仓库时
 	case build.SourceTypeCodeRepository:
 		if b.RepoBuildConfig == nil {
@@ -76,16 +74,12 @@ func (b *BuildConfigInput) ToModel(appID string) (*build.Config, error) {
 		if err != nil {
 			return nil, err
 		}
-		// 指定 PipelineType 为 Dockerfile
-		cfg.PipelineType = string(bkci.PipelineTypeDockerfile)
 		cfg.CodeRepo = repoBuildConfig
 	// 来源为流水线时
 	case build.SourceTypePipeline:
 		if b.PipelineBuildConfig == nil {
 			return nil, errors.New("buildConfig.pipelineBuildConfig is required")
 		}
-		// 特别指定 PipelineType 为流水线 ID（唯一性）
-		cfg.PipelineType = b.PipelineBuildConfig.PipelineID
 		cfg.Pipeline = &build.PipelineConfig{
 			PipelineID: b.PipelineBuildConfig.PipelineID,
 			Params:     b.PipelineBuildConfig.Params,
@@ -151,6 +145,8 @@ type CustomTagOptsOutputObj struct {
 type ImageBuildConfigOutputObj struct {
 	// 镜像名称
 	Name string `json:"name"`
+	// 是否复用空间仓库凭证
+	UseWorkspaceCredential bool `json:"useWorkspaceCredential"`
 	// 用户名
 	Username string `json:"username"`
 }
@@ -212,7 +208,7 @@ type PipelineBuildConfigOutputObj struct {
 }
 
 // FromModel fills output fields from a build config model.
-func (o *BuildConfigOutputObj) FromModel(cfg *build.Config) *BuildConfigOutputObj {
+func (o *BuildConfigOutputObj) FromModel(cfg *build.AppBuildConfig) *BuildConfigOutputObj {
 	if cfg == nil {
 		return nil
 	}
@@ -231,8 +227,9 @@ func (o *BuildConfigOutputObj) FromModel(cfg *build.Config) *BuildConfigOutputOb
 	// Image
 	if cfg.Image != nil {
 		o.ImageBuildConfig = &ImageBuildConfigOutputObj{
-			Name:     cfg.Image.Name,
-			Username: cfg.Image.Username,
+			Name:                   cfg.Image.Name,
+			UseWorkspaceCredential: cfg.Image.UseWorkspaceCredential,
+			Username:               cfg.Image.Username,
 		}
 	}
 	// CodeRepo

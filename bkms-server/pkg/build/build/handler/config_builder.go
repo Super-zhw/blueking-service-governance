@@ -19,50 +19,30 @@
 package handler
 
 import (
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/bkintegrations/bkci"
 	buildserializer "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/build/serializer"
 	imagebuild "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/image"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
 )
 
-// buildConfigFromInput converts the request payload into a persisted build
-// config and applies the business validation needed by downstream build flows.
+// buildConfigFromInput 整包更新入参 → AppBuildConfig
 func buildConfigFromInput(
 	appID string,
 	input buildserializer.UpdateBuildConfigInput,
-	dataBefore *imagebuild.Config,
-) (*imagebuild.Config, error) {
-	cfg := &imagebuild.Config{
+	dataBefore *imagebuild.AppBuildConfig,
+) (*imagebuild.AppBuildConfig, error) {
+	tagCfg, err := input.TagConfig.ToModel()
+	if err != nil {
+		return nil, err
+	}
+	cfg := &imagebuild.AppBuildConfig{
 		AppID:      appID,
 		SourceType: imagebuild.SourceType(input.SourceType),
+		TagConfig:  tagCfg,
 	}
-
-	// TagConfig is optional, but once provided the custom tag options must still
-	// form a usable image tag template.
-	if tagCfg := input.TagConfig; tagCfg != nil {
-		cfg.TagConfig = imagebuild.TagConfig{Type: imagebuild.VersionType(tagCfg.Type)}
-		if tagCfg.Type == string(imagebuild.VersionTypeCustom) && tagCfg.CustomOpts != nil {
-			opts := tagCfg.CustomOpts
-			if len(opts.Prefix) > imagebuild.MaxCustomTagPrefixLength {
-				return nil, bkerrs.Errorf(
-					bkerrs.ErrCodeInvalidArgument,
-					i18n.Msg("custom image tag prefix must be at most %d characters"),
-					imagebuild.MaxCustomTagPrefixLength,
-				)
-			}
-			if !opts.WithRevision && !opts.WithBuildTime && opts.Prefix == "" {
-				return nil, bkerrs.New(
-					bkerrs.ErrCodeInvalidArgument,
-					i18n.Msg("custom image tag must include a prefix, revision, or build time"),
-				)
-			}
-			cfg.TagConfig.CustomOpts = &imagebuild.CustomTagOpts{
-				Prefix:        opts.Prefix,
-				WithRevision:  opts.WithRevision,
-				WithBuildTime: opts.WithBuildTime,
-			}
-		}
+	// 作用于当前默认配置
+	if dataBefore != nil {
+		cfg.ConfigID, cfg.ConfigName = dataBefore.ConfigID, dataBefore.ConfigName
 	}
 
 	switch cfg.SourceType {
@@ -70,16 +50,17 @@ func buildConfigFromInput(
 		if input.Image == nil {
 			return nil, bkerrs.New(bkerrs.ErrCodeInvalidArgument, i18n.Msg("image configuration is required"))
 		}
-		cfg.Image = &imagebuild.ImageConfig{Name: input.Image.Name}
 		var existingImage *imagebuild.ImageConfig
 		if dataBefore != nil {
 			existingImage = dataBefore.Image
 		}
-		if err := cfg.Image.SetUserPass(existingImage, input.Image.Username, input.Image.Password); err != nil {
+		image, err := input.Image.ToModel(existingImage)
+		if err != nil {
 			return nil, bkerrs.Wrap(
-				err, bkerrs.ErrCodeInvalidArgument, i18n.Msg("invalid image registry credentials"),
+				err, bkerrs.ErrCodeInvalidArgument, i18n.Msg("invalid image repository or credentials"),
 			)
 		}
+		cfg.Image = image
 	case imagebuild.SourceTypeCodeRepository:
 		if input.CodeRepo == nil {
 			return nil, bkerrs.New(
@@ -92,13 +73,11 @@ func buildConfigFromInput(
 				err, bkerrs.ErrCodeInvalidArgument, i18n.Msg("invalid code repository configuration"),
 			)
 		}
-		cfg.PipelineType = string(bkci.PipelineTypeDockerfile)
 		cfg.CodeRepo = codeRepo
 	case imagebuild.SourceTypePipeline:
 		if input.Pipeline == nil {
 			return nil, bkerrs.New(bkerrs.ErrCodeInvalidArgument, i18n.Msg("pipeline configuration is required"))
 		}
-		cfg.PipelineType = input.Pipeline.PipelineID
 		cfg.Pipeline = &imagebuild.PipelineConfig{
 			PipelineID: input.Pipeline.PipelineID,
 			Params:     input.Pipeline.Params,

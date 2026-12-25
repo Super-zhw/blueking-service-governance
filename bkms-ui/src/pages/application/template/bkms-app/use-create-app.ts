@@ -23,6 +23,7 @@ import { AppService } from '~/api/modules/v1/app';
 import { APP_FRAMEWORKS, BLANK_LANGUAGES } from '~/common/app-types';
 import { isPlatformBuilderImageRequired, isRuntimeModSupported } from '~/composables/use-app-runtime';
 import { createPlatformBuildConfig } from '~/composables/use-platform-build';
+import { createImageBuildConfig, serializeImageBuildConfig } from '~/pages/application/image-build-config';
 
 import type {
   AppRuntimeDefinitionsOutputObj,
@@ -30,6 +31,7 @@ import type {
   BuildConfigInput,
   CreateBKMSAppRequest,
   FrameworkConfigFileInput,
+  ImageBuildConfigInput,
   PipelineBuildConfigInput,
   PublicView,
   RepoBuildConfigInput,
@@ -46,6 +48,7 @@ export interface BKMSAppForm {
   name: string;
   workspaceID: string;
   buildConfig: BuildConfigInput & {
+    imageBuildConfig: ImageBuildConfigInput;
     pipelineBuildConfig: PipelineBuildConfigInput;
     repoBuildConfig: RepoBuildConfigInput & {
       dockerBuildArgs: Record<string, string>;
@@ -57,25 +60,6 @@ export interface BKMSAppForm {
 
 /** 仅提交当前构建方式和技术栈使用的字段，清除表单中的残留配置。 */
 export function buildBKMSAppPayload(form: BKMSAppForm, runtime: PublicView): CreateBKMSAppRequest {
-  const buildConfig = cloneDeep(form.buildConfig) as BuildConfigInput;
-  if (buildConfig.sourceType === 'pipeline') {
-    delete buildConfig.repoBuildConfig;
-  } else {
-    delete buildConfig.pipelineBuildConfig;
-    if (buildConfig.repoBuildConfig) {
-      if (!isRuntimeModSupported(runtime, 'platformBuild'))
-        buildConfig.repoBuildConfig.imageBuildMode = 'repositoryDockerfile';
-      if (buildConfig.repoBuildConfig.imageBuildMode !== 'platform') {
-        delete buildConfig.repoBuildConfig.platformBuildConfig;
-      } else {
-        buildConfig.repoBuildConfig.dockerfile = '';
-        if (!isPlatformBuilderImageRequired(runtime) && buildConfig.repoBuildConfig.platformBuildConfig) {
-          buildConfig.repoBuildConfig.platformBuildConfig.builderImage = '';
-          buildConfig.repoBuildConfig.platformBuildConfig.extraFiles = [];
-        }
-      }
-    }
-  }
   const appModelSpec = cloneDeep(form.appModelSpec);
   if (form.framework === APP_FRAMEWORKS.BLANK) {
     // 两种启动模式互斥；脚本保留原文，环境变量仍在创建后配置。
@@ -94,7 +78,7 @@ export function buildBKMSAppPayload(form: BKMSAppForm, runtime: PublicView): Cre
     id: form.id,
     framework: form.framework,
     language: form.language,
-    buildConfig,
+    buildConfig: buildSourceConfig(form.buildConfig, runtime),
     appModelSpec,
     // blank 不接受框架文件字段，必须省略，不能传空对象。
     ...(isRuntimeModSupported(runtime, 'frameworkFile')
@@ -112,6 +96,7 @@ export function createBKMSAppForm(workspaceID: string, framework: string, langua
     id: '',
     buildConfig: {
       sourceType: 'codeRepository',
+      imageBuildConfig: createImageBuildConfig(),
       repoBuildConfig: {
         type: 'TGit',
         defaultBranch: 'master',
@@ -158,4 +143,29 @@ export function useRuntimeDefinitions() {
     }
   }
   return { definitions, loading, error, load };
+}
+
+/** 表单保留各来源草稿，提交时只复制所选来源的配置 */
+function buildSourceConfig(config: BKMSAppForm['buildConfig'], runtime: PublicView): BuildConfigInput {
+  const { sourceType } = config;
+  if (sourceType === 'imageRegistry') {
+    return { sourceType, imageBuildConfig: serializeImageBuildConfig(config.imageBuildConfig) };
+  }
+
+  if (sourceType === 'pipeline') {
+    return { sourceType, pipelineBuildConfig: cloneDeep(config.pipelineBuildConfig) };
+  }
+
+  const repo: RepoBuildConfigInput = cloneDeep(config.repoBuildConfig);
+  if (!isRuntimeModSupported(runtime, 'platformBuild')) repo.imageBuildMode = 'repositoryDockerfile';
+  if (repo.imageBuildMode !== 'platform') {
+    delete repo.platformBuildConfig;
+  } else {
+    repo.dockerfile = '';
+    if (!isPlatformBuilderImageRequired(runtime) && repo.platformBuildConfig) {
+      repo.platformBuildConfig.builderImage = '';
+      repo.platformBuildConfig.extraFiles = [];
+    }
+  }
+  return { sourceType, repoBuildConfig: repo };
 }

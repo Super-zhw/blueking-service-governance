@@ -22,34 +22,31 @@ package handler
 import (
 	"context"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/hibiken/asynq"
 	"github.com/pkg/errors"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
-	log "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/logging"
 	bkmsapp "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app/appcfg"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime"
 	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy"
 	appmodeldeploy "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/appmodel"
+	appmodelapierrs "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/appmodel/apierrs"
 	batchreleaseapierrs "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/batchrelease/apierrs"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/hostport"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/addon/polaris"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/perm"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/taskq"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/audit"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/observability/metrics"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
 	ginperm "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/perm"
 	storereg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/taskqtask/appmodeldeploypoll"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appspec"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/workload"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/image/snapshot"
 	instanceroute "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/instance"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/instance/serializer"
 )
@@ -70,10 +67,6 @@ type Handler struct {
 // New 创建应用实例 Gin Handler。
 func New(registry *storereg.Registry) *Handler {
 	return &Handler{registry: registry}
-}
-
-func (h *Handler) envs() *envmodel.EnvironmentStore {
-	return store.Of(h.registry.DB, envmodel.EnvMeta)
 }
 
 func (h *Handler) newMountableFileProvider() appcfg.MountableFileProvider {
@@ -178,29 +171,23 @@ func (h *Handler) UpdateAppInstances(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	app, err := h.validateEditableAppModel(ctx, uriInput.AppID)
+	app, _, err := h.validateAppModelInstanceOp(ctx, uriInput.AppID, uriInput.EnvName)
 	if err != nil {
 		bkerrs.AbortWithErr(c, err)
 		return
 	}
-	// 操作实例（Pod）都需要有部署当前 Env 的权限
-	if err = perm.NewManager().HasDeployEnvPerm(ctx, app.WorkspaceID, uriInput.EnvName); err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(
-			err,
-			bkerrs.ErrCodeNoPermission,
-			i18n.Msg("no permission to perform this operation on the environment"),
-		))
+	if err = h.checkUpdateAppInstancesPreDeploy(ctx, app, uriInput.EnvName, input); err != nil {
+		bkerrs.AbortInternal(c, err)
 		return
 	}
 
-	// 获取应用部署器，执行灰度 / 全量更新操作
-	deployer := h.newDeployer(app)
-	deployID, err := deployer.UpdateInstances(
+	deployID, err := h.newDeployer(app).UpdateInstances(
 		ctx,
 		uriInput.EnvName,
 		input.TrafficLaneName,
 		input.ImageTag,
 		input.UpdateStrategy,
+		appmodeldeploy.DeploySourceDirectDeploy,
 		input.InstanceIDs,
 	)
 	if err != nil {
@@ -208,48 +195,12 @@ func (h *Handler) UpdateAppInstances(c *gin.Context) {
 			c,
 			bkerrs.Wrap(err, bkerrs.ErrCodeInternalServerError, "update app instances"),
 			deployRecordNotFoundRule,
+			appmodelapierrs.Rules,
 			batchreleaseapierrs.Rules,
 		)
 		return
 	}
-
-	// 全量更新视为一次部署：轮询部署状态 & 更新部署记录
-	// 注：部署成功/失败的操作记录在异步任务中记录
-	if deployID != "" {
-		// 工作负载已 Patch、部署记录已创建，投递不应受请求取消影响
-		err = taskq.Enqueue(
-			context.WithoutCancel(ctx),
-			appmodeldeploypoll.Task.NewTask(appmodeldeploypoll.Args{
-				WorkspaceID:     app.WorkspaceID,
-				AppID:           app.ID,
-				EnvName:         uriInput.EnvName,
-				TrafficLaneName: input.TrafficLaneName,
-				DeployID:        deployID,
-			}),
-			asynq.ProcessIn(appmodeldeploypoll.PollingInterval()),
-		)
-		if err != nil {
-			h.markDeployPollingBroken(ctx, app.ID, deployID, err)
-			bkerrs.AbortInternal(c, errors.Wrapf(err, "enqueue polling deploy %s status task", deployID))
-			return
-		}
-		ginutils.OK(c, serializer.EmptyOutput{})
-		return
-	}
-
-	// 灰度更新操作记录
-	go audit.AddOperationRecordAsync(
-		context.WithoutCancel(ctx),
-		audit.OperationTypeGray,
-		audit.ResourceTypeInstance,
-		strings.Join(input.InstanceIDs, ","),
-		audit.WithAttribute(audit.AttributeInstance),
-		audit.WithWorkspaceID(app.WorkspaceID),
-		audit.WithAppID(app.ID),
-		audit.WithEnvName(uriInput.EnvName),
-		audit.WithDataAfter(map[string]any{"imageTag": input.ImageTag}),
-	)
-	ginutils.OK(c, serializer.EmptyOutput{})
+	h.finishUpdateAppInstances(c, ctx, app, uriInput, input, deployID)
 }
 
 // ScaleAppInstances 扩缩容应用实例数量。
@@ -276,18 +227,9 @@ func (h *Handler) ScaleAppInstances(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	app, err := h.validateEditableAppModel(ctx, uriInput.AppID)
+	app, _, err := h.validateAppModelInstanceOp(ctx, uriInput.AppID, uriInput.EnvName)
 	if err != nil {
 		bkerrs.AbortWithErr(c, err)
-		return
-	}
-	// 操作实例（Pod）都需要有部署当前 Env 的权限
-	if err = perm.NewManager().HasDeployEnvPerm(ctx, app.WorkspaceID, uriInput.EnvName); err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(
-			err,
-			bkerrs.ErrCodeNoPermission,
-			i18n.Msg("no permission to perform this operation on the environment"),
-		))
 		return
 	}
 
@@ -357,18 +299,9 @@ func (h *Handler) BatchDeleteAppInstances(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	app, err := h.validateEditableAppModel(ctx, uriInput.AppID)
+	app, _, err := h.validateAppModelInstanceOp(ctx, uriInput.AppID, uriInput.EnvName)
 	if err != nil {
 		bkerrs.AbortWithErr(c, err)
-		return
-	}
-	// 操作实例（Pod）都需要有部署当前 Env 的权限
-	if err = perm.NewManager().HasDeployEnvPerm(ctx, app.WorkspaceID, uriInput.EnvName); err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(
-			err,
-			bkerrs.ErrCodeNoPermission,
-			i18n.Msg("no permission to perform this operation on the environment"),
-		))
 		return
 	}
 
@@ -424,18 +357,9 @@ func (h *Handler) UpdateAppInstancePolaris(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	app, err := h.validateEditableAppModel(ctx, uriInput.AppID)
+	app, _, err := h.validateAppModelInstanceOp(ctx, uriInput.AppID, uriInput.EnvName)
 	if err != nil {
 		bkerrs.AbortWithErr(c, err)
-		return
-	}
-	// 操作实例（Pod）都需要有部署当前 Env 的权限
-	if err = perm.NewManager().HasDeployEnvPerm(ctx, app.WorkspaceID, uriInput.EnvName); err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.Wrap(
-			err,
-			bkerrs.ErrCodeNoPermission,
-			i18n.Msg("no permission to perform this operation on the environment"),
-		))
 		return
 	}
 	// weight 和 isolate 至少要设置一个
@@ -486,41 +410,81 @@ func (h *Handler) UpdateAppInstancePolaris(c *gin.Context) {
 	ginutils.OK(c, serializer.EmptyOutput{})
 }
 
-// markDeployPollingBroken 首次轮询任务投递失败时，部署记录无任务推进，将其标记为轮询中断，
-// 避免一直停留在部署中；标记失败只记录日志
-func (h *Handler) markDeployPollingBroken(ctx context.Context, appID, deployID string, enqueueErr error) {
-	ctx = context.WithoutCancel(ctx)
-	record, err := appmodeldeploy.GetRecord(ctx, h.registry.DB, appID, deployID)
+// validateAppModelInstanceOp 校验应用在目标环境的部署权限并确认应用类型为 AppModel。
+func (h *Handler) validateAppModelInstanceOp(
+	ctx context.Context, appID, envName string,
+) (*bkmsapp.Application, *envmodel.Environment, error) {
+	app, env, err := ginperm.ValidateAppEnvByName(ctx, h.registry, appID, envName, ginperm.TypeDeploy)
 	if err != nil {
-		log.Errorf(ctx, "mark deploy %s polling broken: get deploy record: %v", deployID, err)
-		return
-	}
-	timeNow := time.Now()
-	record.Status = appmodeldeploy.StatusPollingBroken
-	record.Message = "enqueue polling deploy status task failed: " + enqueueErr.Error()
-	record.EndedAt = timeNow
-	record.UpdatedAt = timeNow
-	if err = appmodeldeploy.UpdateRecord(ctx, h.registry.DB, record); err != nil {
-		log.Errorf(ctx, "mark deploy %s polling broken: update deploy record: %v", deployID, err)
-	}
-}
-
-// validateEditableAppModel 校验 App 编辑权限并确认应用类型为 AppModel。
-func (h *Handler) validateEditableAppModel(ctx context.Context, appID string) (*bkmsapp.Application, error) {
-	// 校验 App 编辑权限
-	app, err := ginperm.ValidateAppByID(ctx, h.registry, appID, ginperm.TypeEdit)
-	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// 目前只支持操作 AppModel 类型应用实例
 	if !appruntime.IsAppModelType(app.Type) {
-		return nil, bkerrs.Errorf(
+		return nil, nil, bkerrs.Errorf(
 			bkerrs.ErrCodeInvalidArgument,
 			i18n.Msg("app type %s is not supported"),
 			app.Type,
 		)
 	}
-	return app, nil
+	return app, env, nil
+}
+
+// checkUpdateAppInstancesPreDeploy 执行部署前检查（含生产环境镜像晋级），与重新部署共用同一规则
+func (h *Handler) checkUpdateAppInstancesPreDeploy(
+	ctx context.Context,
+	app *bkmsapp.Application,
+	envName string,
+	input serializer.UpdateAppInstancesInput,
+) error {
+	if err := deploy.NewPreDeployChecker(h.registry.DB, snapshot.NewService(h.registry.DB)).
+		Do(ctx, &deploy.PreDeployCheckParams{
+			WorkspaceID:     app.WorkspaceID,
+			EnvName:         envName,
+			TrafficLaneName: input.TrafficLaneName,
+			AppType:         app.Type,
+			AppID:           app.ID,
+			ImageTag:        input.ImageTag,
+		}); err != nil {
+		return errors.Wrap(err, "pre deploy check")
+	}
+	return nil
+}
+
+// finishUpdateAppInstances 全量更新投递轮询任务；灰度更新写入操作记录
+func (h *Handler) finishUpdateAppInstances(
+	c *gin.Context,
+	ctx context.Context,
+	app *bkmsapp.Application,
+	uriInput serializer.AppEnvURIInput,
+	input serializer.UpdateAppInstancesInput,
+	deployID string,
+) {
+	// 全量更新视为一次部署：轮询部署状态 & 更新部署记录
+	// 注：部署成功/失败的操作记录在异步任务中记录
+	if deployID != "" {
+		err := appmodeldeploypoll.Enqueue(
+			ctx, h.registry.DB, app, uriInput.EnvName, input.TrafficLaneName, deployID,
+		)
+		if err != nil {
+			bkerrs.AbortInternal(c, err)
+			return
+		}
+		ginutils.OK(c, serializer.EmptyOutput{})
+		return
+	}
+
+	go audit.AddOperationRecordAsync(
+		context.WithoutCancel(ctx),
+		audit.OperationTypeGray,
+		audit.ResourceTypeInstance,
+		strings.Join(input.InstanceIDs, ","),
+		audit.WithAttribute(audit.AttributeInstance),
+		audit.WithWorkspaceID(app.WorkspaceID),
+		audit.WithAppID(app.ID),
+		audit.WithEnvName(uriInput.EnvName),
+		audit.WithDataAfter(map[string]any{"imageTag": input.ImageTag}),
+	)
+	ginutils.OK(c, serializer.EmptyOutput{})
 }
 
 // newDeployer 创建 AppModel 应用部署器。

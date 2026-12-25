@@ -85,9 +85,7 @@ import (
 	rainbowtconfhandler "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/extension/rainbowtconf/handler"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/bkuser"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/usertoken"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/tenant"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/apitracking"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/audit"
 	audithandler "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/audit/handler"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/frontendfeature"
@@ -105,6 +103,8 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/platmgt"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/platmgt/admin"
 	adminhandler "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/platmgt/admin/handler"
+	platmgtruntimeimage "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/platmgt/runtimeimage"
+	platmgtruntimeimageh "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/platmgt/runtimeimage/handler"
 	platmgtworkspace "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/platmgt/workspace"
 	platworkspaceadmin "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/platmgt/workspace/admin"
 	platworkspaceadminhandler "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/platmgt/workspace/admin/handler"
@@ -143,9 +143,11 @@ import (
 func RegisterRouter(ctx context.Context, cfg config.Config, serverRole string) (*gin.Engine, error) {
 	gin.SetMode(cfg.HTTPServer.Mode)
 	r := gin.New()
+	// 映射在全部路由注册后由 Load 构建
+	apiHandlerNames := apitracking.NewHandlerNames()
 	r.Use(
 		apm.OTelMiddleware(cfg.BkMonitor, serverRole),
-		apm.HTTPLogMiddleware(),
+		apm.HTTPLogMiddleware(apiHandlerNames),
 		gin.Recovery(),
 		apm.ResponseTraceMiddleware(),
 		metrics.Middleware(),
@@ -162,44 +164,38 @@ func RegisterRouter(ctx context.Context, cfg config.Config, serverRole string) (
 
 	// 初始化用户账号 account 相关 API
 	// 这批 API 不要求请求必须携带有效身份信息
-	tokenClient := usertoken.NewTokenClient(ctx, cfg.Account, cfg.BkApp)
-	accountHandler := account.NewHandler(account.Config{
-		AuthEnvName:      cfg.Account.AuthEnvName,
-		LoginURL:         cfg.Account.LoginURL,
-		PublicBaseURL:    cfg.HTTPServer.PublicBaseURL,
-		PublicPathPrefix: cfg.HTTPServer.PublicPathPrefix,
-		BkUserURL:        cfg.Account.BkUserURL,
-	}, tokenClient)
 	authConfig := auth.Config{
 		BackendType:               cfg.Account.BackendType,
 		LoginURL:                  cfg.Account.LoginURL,
-		EnableBkLoginUserinfoAuth: cfg.FeatureIntegrations.EnableBkLoginUserinfoAuth,
+		AuthBaseURL:               cfg.Account.AuthBaseURL,
+		SSMBaseURL:                cfg.Account.SSMBaseURL,
+		EnableBkLoginUserinfoAuth: !cfg.FeatureIntegrations.DisableBkLoginUserinfoAuth,
+		EnableMultiTenantMode:     cfg.Tenant.EnableMultiTenantMode,
 		BkApiUrlTmpl:              cfg.BkPlatUrls.BkApiUrlTmpl,
 		BkLoginStage:              cfg.BkApiStages.BkLogin,
 		AllowSetUserInHeader:      cfg.Development.AllowSetUserInHeader,
 		BkAppCode:                 cfg.BkApp.Code,
 		BkAppSecret:               cfg.BkApp.Secret,
+		CacheTTL:                  auth.DefaultCacheTTL,
 	}
-	var tenantVerifier tenant.Verifier
-	if cfg.Tenant.EnableMultiTenantMode {
-		bkUserClient, err := bkuser.NewClient(
-			cfg.BkPlatUrls.BkApiUrlTmpl,
-			cfg.BkApiStages.BkUser,
-			cfg.BkApp.Code,
-			cfg.BkApp.Secret,
-		)
-		if err != nil {
-			return nil, errors.Wrap(err, "new bk-user client")
-		}
-		tenantVerifier = tenant.NewBKUserVerifier(
-			bkUserClient,
-		)
-	}
-	optionalAuth, err := auth.Optional(authConfig, tokenClient)
+	authenticator, err := auth.NewAuthenticator(ctx, authConfig, storereg.G().DB)
 	if err != nil {
-		return nil, errors.Wrap(err, "new optional auth middleware")
+		return nil, errors.Wrap(err, "new authenticator")
 	}
-	account.Register(r.Group(""), accountHandler, optionalAuth)
+	accountHandler := account.NewHandler(
+		account.Config{
+			AuthEnvName:           cfg.Account.AuthEnvName,
+			LoginURL:              cfg.Account.LoginURL,
+			PublicBaseURL:         cfg.HTTPServer.PublicBaseURL,
+			PublicPathPrefix:      cfg.HTTPServer.PublicPathPrefix,
+			BkUserURL:             cfg.Account.BkUserURL,
+			CookieDomain:          cfg.Account.CookieDomain,
+			EnableMultiTenantMode: cfg.Tenant.EnableMultiTenantMode,
+		},
+		authenticator.TokenClient(),
+		authenticator,
+	)
+	account.Register(r.Group(""), accountHandler, authenticator.Optional())
 
 	// 构建触发回调由蓝盾触发专用流水线调用，携带应用独享凭证而非用户票据，
 	// 因此单独挂在不带 auth.Required 的路由组上。
@@ -210,17 +206,12 @@ func RegisterRouter(ctx context.Context, cfg config.Config, serverRole string) (
 	buildtrigger.RegisterCallback(callbackGroup, buildTriggerHandler)
 
 	// Register authenticated business APIs under /v1.
-	// 以下 Group 的所有 API 均要求请求必须携带有效身份信息
+	// 以下 Group 的所有 API 均要求请求必须携带有效身份信息，并由认证中间件按当前凭据注入请求租户
 	v1 := r.Group("/bkms/v1/bkms-server")
-	requiredAuth, err := auth.Required(authConfig, tokenClient)
-	if err != nil {
-		return nil, errors.Wrap(err, "new required auth middleware")
-	}
 	v1.Use(
 		bkerrs.ErrorHandler(ginutils.GlobalErrorRules...),
-		requiredAuth,
+		authenticator.Required(),
 		ginutils.CrossOriginProtection(),
-		tenant.Required(cfg.Tenant.EnableMultiTenantMode, tenantVerifier),
 	)
 	app.Register(v1, apphandler.New(storereg.G()))
 	deploy.Register(v1, deployhandler.New(storereg.G()))
@@ -299,6 +290,12 @@ func RegisterRouter(ctx context.Context, cfg config.Config, serverRole string) (
 		platworkspacecfgswitchh.New(storereg.G()),
 		platmgt.RequirePlatformRole(storereg.G().DB, admin.RoleCodeAdmin),
 	)
+	platmgtruntimeimage.Register(
+		v1,
+		platmgtruntimeimageh.New(storereg.G()),
+		platmgt.RequirePlatformRole(storereg.G().DB, admin.RoleCodeAdmin),
+	)
+	apiHandlerNames.Load(ctx, r.Routes())
 
 	return r, nil
 }

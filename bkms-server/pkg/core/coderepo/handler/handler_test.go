@@ -73,7 +73,7 @@ var _ = Describe("CodeRepo Handler", func() {
 		Expect(err).NotTo(HaveOccurred())
 		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(payload))
 		req.Header.Set("Content-Type", "application/json")
-		req = req.WithContext(auth.WithUser(testutil.NewDefaultTenantContext(), auth.User{ID: "tester"}))
+		req = req.WithContext(auth.WithUser(testutil.NewDefaultTenantContext(), auth.NewUserByID("tester")))
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		return rec
@@ -194,6 +194,21 @@ var _ = Describe("CodeRepo Handler", func() {
 				"pageSize": 10,
 			})
 			Expect(rec.Code).To(Equal(http.StatusBadRequest))
+		})
+	})
+
+	Describe("ListSourceProviders", func() {
+		It("returns enabled source providers in the configured order", func() {
+			rec := get("/code-repositories/source-providers")
+			Expect(rec.Code).To(Equal(http.StatusOK))
+
+			var resp slz.ListSourceProvidersOutput
+			Expect(json.Unmarshal(rec.Body.Bytes(), &resp)).To(Succeed())
+			bkciGit, bareGit := testutil.BkCIGitSourceProvider(), testutil.BareGitSourceProvider()
+			Expect(resp.Data).To(Equal([]*slz.SourceProviderOutput{
+				{Name: bkciGit.Name, Spec: bkciGit.Spec, DisplayName: bkciGit.Label},
+				{Name: bareGit.Name, Spec: bareGit.Spec, DisplayName: bareGit.Label},
+			}))
 		})
 	})
 })

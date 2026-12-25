@@ -26,7 +26,7 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
 )
 
-var _ = Describe("DisableBSCP", func() {
+var _ = Describe("EnableBSCP", func() {
 	var originalCfg *config.Config
 
 	BeforeEach(func() {
@@ -38,20 +38,24 @@ var _ = Describe("DisableBSCP", func() {
 		config.G = originalCfg
 	})
 
-	It("should be enabled by default", func() {
-		Expect(IsDisabled()).To(BeFalse())
+	It("should be disabled by default", func() {
+		Expect(IsDisabled()).To(BeTrue())
 	})
 
-	It("should be enabled when config is not loaded", func() {
+	It("should be disabled when config is not loaded", func() {
 		config.G = nil
+		Expect(IsDisabled()).To(BeTrue())
+	})
+
+	It("should be enabled when enableBSCP is set", func() {
+		config.G.FeatureIntegrations.EnableBSCP = true
 		Expect(IsDisabled()).To(BeFalse())
 	})
 
 	It("should refuse to create clients when disabled", func() {
-		config.G.FeatureIntegrations.DisableBSCP = true
 		// stub 也不能绕过开关
 		config.G.Development.UseStubBSCP = true
-		user := auth.User{ID: "admin"}
+		user := auth.NewUserByID("admin")
 
 		client, err := New(user)
 		Expect(err).To(MatchError(ErrDisabled))
@@ -62,9 +66,10 @@ var _ = Describe("DisableBSCP", func() {
 		Expect(configClient).To(BeNil())
 	})
 
-	It("should create clients when not disabled", func() {
+	It("should create clients when enabled", func() {
+		config.G.FeatureIntegrations.EnableBSCP = true
 		config.G.Development.UseStubBSCP = true
-		user := auth.User{ID: "admin"}
+		user := auth.NewUserByID("admin")
 
 		client, err := New(user)
 		Expect(err).NotTo(HaveOccurred())

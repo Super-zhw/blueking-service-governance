@@ -136,20 +136,21 @@ func (s *ApmService) upsertApmEnvVars(
 	}
 
 	// APM 采集地址在配置为空时跳过下发，避免向业务应用写入空的 API 环境变量，导致业务侧 SDK 行为不可控
+	// 下发给业务应用的地址与 bkms-server 自身上报地址（BkMonitorConfig.APM*）相互独立
 	envVars := make([]envvars.ScopedEnvVar, 0, 3)
-	if config.G.BkMonitor.APMEndpoint != "" {
+	if config.G.BkMonitor.AppAPMEndpoint != "" {
 		envVars = append(envVars, envvars.ScopedEnvVar{
 			Key:         bkmsenv.EnvVarNameApmGRPCAPI,
-			Value:       config.G.BkMonitor.APMEndpoint,
+			Value:       config.G.BkMonitor.AppAPMEndpoint,
 			IsBuiltin:   true,
 			IsSensitive: false,
 			Description: "APM gRPC 采集地址",
 		})
 	}
-	if config.G.BkMonitor.APMHttpEndpoint != "" {
+	if config.G.BkMonitor.AppAPMHttpEndpoint != "" {
 		envVars = append(envVars, envvars.ScopedEnvVar{
 			Key:         bkmsenv.EnvVarNameApmHTTPAPI,
-			Value:       config.G.BkMonitor.APMHttpEndpoint,
+			Value:       config.G.BkMonitor.AppAPMHttpEndpoint,
 			IsBuiltin:   true,
 			IsSensitive: false,
 			Description: "APM HTTP 采集地址",
@@ -219,4 +220,112 @@ func (s *ApmService) CreateAndBindToEnv(
 	}
 
 	return apm, nil
+}
+
+// GetTelemetry 查询环境绑定 APM 的数据上报开关状态。
+func (s *ApmService) GetTelemetry(
+	ctx context.Context,
+	envID bson.ObjectID,
+	param ApmTelemetryParams,
+) (*ApmTelemetry, error) {
+	apm, err := s.apms().Get(ctx, ApmBoundToEnv(envID))
+	if err != nil {
+		return nil, errors.Wrapf(err, "get apm bound to env %s", envID.Hex())
+	}
+
+	client, err := bkmapi.NewMonitorClient(param.Username)
+	if err != nil {
+		return nil, errors.Wrap(err, "new bkmonitor client")
+	}
+	app, err := client.GetApmApp(ctx, param.BkmProjectID, apm.ApmID, "")
+	if err != nil {
+		return nil, errors.Wrapf(err, "get apm %d detail", apm.ApmID)
+	}
+
+	return newApmTelemetry(apm, app), nil
+}
+
+// UpdateTelemetry 变更环境绑定 APM 的数据上报开关状态。
+// 返回值依次为最新状态、是否实际发生了变更；目标状态与当前状态一致时不调用监控接口。
+func (s *ApmService) UpdateTelemetry(
+	ctx context.Context,
+	envID bson.ObjectID,
+	typ ApmTelemetryType,
+	enabled bool,
+	param ApmTelemetryParams,
+) (*ApmTelemetry, bool, error) {
+	apm, err := s.apms().Get(ctx, ApmBoundToEnv(envID))
+	if err != nil {
+		return nil, false, errors.Wrapf(err, "get apm bound to env %s", envID.Hex())
+	}
+
+	client, err := bkmapi.NewMonitorClient(param.Username)
+	if err != nil {
+		return nil, false, errors.Wrap(err, "new bkmonitor client")
+	}
+	app, err := client.GetApmApp(ctx, param.BkmProjectID, apm.ApmID, "")
+	if err != nil {
+		return nil, false, errors.Wrapf(err, "get apm %d detail", apm.ApmID)
+	}
+
+	if isApmTelemetryEnabled(app, typ) == enabled {
+		return newApmTelemetry(apm, app), false, nil
+	}
+
+	req := bkmapi.NewSwitchApmApplicationReq(param.BkmProjectID, apm.Name, string(typ))
+	if enabled {
+		err = client.StartApmApplication(ctx, req)
+	} else {
+		err = client.StopApmApplication(ctx, req)
+	}
+	if err != nil {
+		return nil, false, errors.Wrapf(err, "switch apm %q telemetry %s to %v", apm.Name, typ, enabled)
+	}
+
+	setApmTelemetryEnabled(app, typ, enabled)
+	return newApmTelemetry(apm, app), true, nil
+}
+
+func newApmTelemetry(apm *ApmInstConfig, app *bkmapi.ApmApp) *ApmTelemetry {
+	name := app.AppName
+	if name == "" {
+		name = apm.Name
+	}
+	return &ApmTelemetry{
+		ApmID:            apm.ApmID,
+		ApmName:          name,
+		MetricEnabled:    app.IsEnabledMetric,
+		LogEnabled:       app.IsEnabledLog,
+		TraceEnabled:     app.IsEnabledTrace,
+		ProfilingEnabled: app.IsEnabledProfiling,
+		AssociatedEnvs:   apm.AssociatedEnvs,
+	}
+}
+
+func isApmTelemetryEnabled(app *bkmapi.ApmApp, typ ApmTelemetryType) bool {
+	switch typ {
+	case ApmTelemetryTypeMetric:
+		return app.IsEnabledMetric
+	case ApmTelemetryTypeLog:
+		return app.IsEnabledLog
+	case ApmTelemetryTypeTrace:
+		return app.IsEnabledTrace
+	case ApmTelemetryTypeProfiling:
+		return app.IsEnabledProfiling
+	default:
+		return false
+	}
+}
+
+func setApmTelemetryEnabled(app *bkmapi.ApmApp, typ ApmTelemetryType, enabled bool) {
+	switch typ {
+	case ApmTelemetryTypeMetric:
+		app.IsEnabledMetric = enabled
+	case ApmTelemetryTypeLog:
+		app.IsEnabledLog = enabled
+	case ApmTelemetryTypeTrace:
+		app.IsEnabledTrace = enabled
+	case ApmTelemetryTypeProfiling:
+		app.IsEnabledProfiling = enabled
+	}
 }

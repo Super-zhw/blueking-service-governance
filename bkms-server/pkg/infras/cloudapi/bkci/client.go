@@ -33,6 +33,8 @@ type Client interface {
 	ListProjects(ctx context.Context) ([]Project, error)
 	// GetProject 获取蓝盾项目（通过项目 Code）
 	GetProject(ctx context.Context, projectCode string) (*Project, error)
+	// SetProjectEnabled 启用或停用蓝盾项目（通过项目 Code）
+	SetProjectEnabled(ctx context.Context, projectCode string, enabled bool) error
 	// CreateProject 创建蓝盾项目
 	CreateProject(
 		ctx context.Context,
@@ -51,7 +53,7 @@ type Client interface {
 
 	// CreateCredential 创建蓝盾凭证（USERNAME_PASSWORD 类型）
 	CreateCredential(ctx context.Context, projectCode, credentialID, credentialDesc, username, password string) error
-	// CredentialExists 蓝盾凭证是否存在
+	// CredentialExists 当前身份下凭证是否可确认存在：404（不存在）与 403（无权限）均视为否
 	CredentialExists(ctx context.Context, projectCode, credentialID string) (bool, error)
 	// UpdateCredential 更新蓝盾凭证（USERNAME_PASSWORD 类型）
 	UpdateCredential(ctx context.Context, projectCode, credentialID, credentialDesc, username, password string) error

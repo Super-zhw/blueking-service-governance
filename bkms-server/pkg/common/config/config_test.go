@@ -87,10 +87,13 @@ asynq:
 # 蓝鲸监控 apm 配置
 bkMonitor:
   gatewayEndpoint: "https://bk-monitor.example.com"
+  enableAPM: true
   # 蓝鲸监控 APM 上报地址
   apmEndpoint: "bk-example.com:4317"
   # 蓝鲸监控 APM http 上报地址
   apmHttpEndpoint: "http://bk-example.com:4318"
+  appApmEndpoint: "app-apm.example.com:4317"
+  appApmHttpEndpoint: "http://app-apm.example.com:4318"
 taskPoller:
   deployStatus:
     timeout: 1200
@@ -128,7 +131,7 @@ development:
   useStubPerm: true
   allowSetUserInHeader: true
 featureIntegrations:
-  enableIndependentBCSProject: true
+  disableIndependentBCSProject: true
 sourceProviders:
   - {name: Git, spec: bare_git, label: Git, enabled: true}
 `
@@ -153,8 +156,13 @@ sourceProviders:
 			Expect(cfg.Account.AuthEnvName).To(Equal("test"))
 			Expect(cfg.Account.BackendType).To(Equal("bk_token"))
 			Expect(cfg.Tenant.EnableMultiTenantMode).To(BeFalse())
-			Expect(cfg.FeatureIntegrations.EnableIndependentBCSProject).To(BeTrue())
+			Expect(cfg.FeatureIntegrations.DisableIndependentBCSProject).To(BeTrue())
 			Expect(cfg.BkMonitor.GatewayEndpoint).To(Equal("https://bk-monitor.example.com"))
+			Expect(cfg.BkMonitor.EnableAPM).To(BeTrue())
+			Expect(cfg.BkMonitor.APMEndpoint).To(Equal("bk-example.com:4317"))
+			Expect(cfg.BkMonitor.APMHttpEndpoint).To(Equal("http://bk-example.com:4318"))
+			Expect(cfg.BkMonitor.AppAPMEndpoint).To(Equal("app-apm.example.com:4317"))
+			Expect(cfg.BkMonitor.AppAPMHttpEndpoint).To(Equal("http://app-apm.example.com:4318"))
 			Expect(config.G.Encrypt.Secret).To(Equal(originalSecret))
 			Expect(cfg.Mongo.Username).To(Equal("testuser"))
 			Expect(cfg.Mongo.Password).To(Equal("testpass"))
@@ -200,16 +208,21 @@ sourceProviders:
 bkApp:
   code: test-app
   secret: test-secret
+bkPlatUrls:
+  bkApiUrlTmpl: https://{api_name}.example.com
 account:
   authBaseURL: http://auth.example.com
   loginURL: http://login.example.com
 # 蓝鲸监控 apm 配置
 bkMonitor:
   gatewayEndpoint: "https://bk-monitor.example.com"
+  enableAPM: true
   # 蓝鲸监控 APM 上报地址
   apmEndpoint: "bk-example.com:4317"
   # 蓝鲸监控 APM http 上报地址
   apmHttpEndpoint: "http://bk-example.com:4318"
+  appApmEndpoint: "app-apm.example.com:4317"
+  appApmHttpEndpoint: "http://app-apm.example.com:4318"
 metrics:
   port: 8081
 httpServer:
@@ -250,8 +263,12 @@ sourceProviders:
 			Expect(cfg.Account.BackendType).To(Equal("bk_token"))
 			Expect(cfg.Account.BkUserURL).To(BeEmpty())
 			Expect(cfg.Tenant.EnableMultiTenantMode).To(BeFalse())
-			Expect(cfg.FeatureIntegrations.EnableIndependentBCSProject).To(BeFalse())
+			// 未配置的特性开关全部取零值
+			Expect(cfg.FeatureIntegrations).To(Equal(config.FeatureIntegrationsConfig{}))
 			Expect(cfg.BkMonitor.GatewayEndpoint).To(Equal("https://bk-monitor.example.com"))
+			Expect(cfg.BkMonitor.EnableAPM).To(BeTrue())
+			Expect(cfg.BkMonitor.AppAPMEndpoint).To(Equal("app-apm.example.com:4317"))
+			Expect(cfg.BkMonitor.AppAPMHttpEndpoint).To(Equal("http://app-apm.example.com:4318"))
 			Expect(cfg.BKCI.PipelineTmpl.BuilderImageCode).To(BeEmpty())
 			Expect(cfg.BKCI.PipelineTmpl.BuilderImageVersion).To(BeEmpty())
 			Expect(cfg.Polaris.AllowWorkspaceAccessPoints).To(BeFalse())
@@ -262,11 +279,13 @@ sourceProviders:
 bkApp:
   code: test-app
   secret: test-secret
+bkPlatUrls:
+  bkApiUrlTmpl: https://{api_name}.example.com
 account:
   authBaseURL: http://auth.example.com
   loginURL: http://login.example.com
 polaris:
-  address: 10.0.0.1:8091
+  address: polaris.example.com:8091
   allowWorkspaceAccessPoints: true
 metrics:
   port: 8081
@@ -287,7 +306,7 @@ sourceProviders:
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(cfg.Polaris).To(Equal(config.PolarisConfig{
-				Address:                    "10.0.0.1:8091",
+				Address:                    "polaris.example.com:8091",
 				AllowWorkspaceAccessPoints: true,
 			}))
 		})
@@ -299,11 +318,9 @@ bkApp:
   secret: test-secret
 bkPlatUrls:
   bkApiUrlTmpl: https://{api_name}.example.com
-featureIntegrations:
-  enableBkUserTenantVerify: true
 account:
-  authBaseURL: http://auth.example.com
   loginURL: http://login.example.com
+  ssmBaseURL: http://bkssm.example.com
 tenant:
   enableMultiTenantMode: true
 metrics:
@@ -326,19 +343,17 @@ sourceProviders:
 			Expect(err).NotTo(HaveOccurred())
 			Expect(cfg).NotTo(BeNil())
 			Expect(cfg.Tenant.EnableMultiTenantMode).To(BeTrue())
-			Expect(cfg.FeatureIntegrations.EnableBkUserTenantVerify).To(BeTrue())
+			Expect(cfg.Account.UseSSMTokenService()).To(BeTrue())
 		})
 
-		It("should fail when multi-tenant mode is enabled without enableBkUserTenantVerify", func() {
+		It("should fail when multi-tenant mode is enabled without bkApiUrlTmpl", func() {
 			configContent := `
 bkApp:
   code: test-app
   secret: test-secret
-bkPlatUrls:
-  bkApiUrlTmpl: https://{api_name}.example.com
 account:
-  authBaseURL: http://auth.example.com
   loginURL: http://login.example.com
+  ssmBaseURL: http://bkssm.example.com
 tenant:
   enableMultiTenantMode: true
 metrics:
@@ -358,8 +373,82 @@ asynq:
 
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring(
-				"featureIntegrations.enableBkUserTenantVerify is required when tenant.enableMultiTenantMode is enabled",
+				"bkPlatUrls.bkApiUrlTmpl is required when tenant.enableMultiTenantMode is enabled",
 			))
+		})
+
+		DescribeTable("should fail when multi-tenant mode is enabled without ssmBaseURL",
+			func(accountExtra string) {
+				configContent := `
+bkApp:
+  code: test-app
+  secret: test-secret
+bkPlatUrls:
+  bkApiUrlTmpl: https://{api_name}.apigw.example.com
+account:
+  loginURL: http://login.example.com
+` + accountExtra + `
+tenant:
+  enableMultiTenantMode: true
+metrics:
+  port: 8081
+httpServer:
+  address: 127.0.0.1
+  port: 32303
+asynq:
+  redis:
+    host: localhost
+    port: 6380
+sourceProviders:
+  - {name: Git, spec: bare_git, label: Git, enabled: true}
+`
+				Expect(os.WriteFile(configFile, []byte(configContent), 0o644)).To(Succeed())
+
+				_, err := config.Load(ctx, configFile)
+
+				Expect(err).To(MatchError(ContainSubstring(
+					"account.ssmBaseURL is required when tenant.enableMultiTenantMode is enabled",
+				)))
+			},
+			Entry(
+				"authBaseURL set without ssmBaseURL",
+				"  backendType: bk_token\n  authBaseURL: http://auth.example.com",
+			),
+			Entry("neither authBaseURL nor ssmBaseURL set", "  backendType: bk_token"),
+		)
+
+		It("should fail when multi-tenant mode is enabled with bk_ticket backend", func() {
+			configContent := `
+bkApp:
+  code: test-app
+  secret: test-secret
+account:
+  authBaseURL: http://auth.example.com
+  loginURL: http://login.example.com
+  backendType: bk_ticket
+bkPlatUrls:
+  bkApiUrlTmpl: https://{api_name}.apigw.example.com
+tenant:
+  enableMultiTenantMode: true
+metrics:
+  port: 8081
+httpServer:
+  address: 127.0.0.1
+  port: 32303
+asynq:
+  redis:
+    host: localhost
+    port: 6380
+sourceProviders:
+  - {name: Git, spec: bare_git, label: Git, enabled: true}
+`
+			Expect(os.WriteFile(configFile, []byte(configContent), 0o644)).To(Succeed())
+
+			_, err := config.Load(ctx, configFile)
+
+			Expect(err).To(MatchError(ContainSubstring(
+				`account.backendType must be "bk_token" when tenant.enableMultiTenantMode is enabled, got "bk_ticket"`,
+			)))
 		})
 
 		DescribeTable("requires authBaseURL only when the API gateway token service is used",
@@ -368,6 +457,8 @@ asynq:
 bkApp:
   code: test-app
   secret: test-secret
+bkPlatUrls:
+  bkApiUrlTmpl: https://{api_name}.example.com
 account:
   loginURL: http://login.example.com
 ` + account + `
@@ -402,6 +493,47 @@ sourceProviders:
 				"  backendType: bk_ticket\n  ssmBaseURL: http://bkssm.example.com", "account.authBaseURL is required"),
 		)
 
+		DescribeTable("validates the account cookie domain",
+			func(cookieDomain string, valid bool) {
+				configContent := `
+bkApp:
+  code: test-app
+  secret: test-secret
+bkPlatUrls:
+  bkApiUrlTmpl: https://{api_name}.example.com
+account:
+  authBaseURL: http://auth.example.com
+  loginURL: http://login.example.com
+  cookieDomain: "` + cookieDomain + `"
+metrics:
+  port: 8081
+httpServer:
+  address: 127.0.0.1
+  port: 32303
+asynq:
+  redis:
+    host: localhost
+    port: 6380
+sourceProviders:
+  - {name: Git, spec: bare_git, label: Git, enabled: true}
+`
+				Expect(os.WriteFile(configFile, []byte(configContent), 0o644)).To(Succeed())
+
+				cfg, err := config.Load(ctx, configFile)
+
+				if !valid {
+					Expect(err).To(MatchError(ContainSubstring("CookieDomain")))
+					return
+				}
+				Expect(err).NotTo(HaveOccurred())
+				Expect(cfg.Account.CookieDomain).To(Equal(cookieDomain))
+			},
+			Entry("empty", "", true),
+			Entry("root domain", "bk.example.com", true),
+			Entry("leading dot", ".bk.example.com", false),
+			Entry("with scheme", "https://bk.example.com", false),
+		)
+
 		It("should successfully load config without bkMonitor section", func() {
 			// bkMonitor 段完全缺省时，config 仍能成功加载，BkMonitor 字段应为零值
 			// 该用例保护"apm 相关配置全为可选"这一契约，防止未来误加必填校验
@@ -409,6 +541,8 @@ sourceProviders:
 bkApp:
   code: test-app
   secret: test-secret
+bkPlatUrls:
+  bkApiUrlTmpl: https://{api_name}.example.com
 account:
   authBaseURL: http://auth.example.com
   loginURL: http://login.example.com
@@ -432,10 +566,13 @@ sourceProviders:
 			Expect(err).NotTo(HaveOccurred())
 			Expect(cfg).NotTo(BeNil())
 			Expect(cfg.BkMonitor).To(Equal(config.BkMonitorConfig{}))
+			Expect(cfg.BkMonitor.EnableAPM).To(BeFalse())
 			Expect(cfg.BkMonitor.APMEndpoint).To(BeEmpty())
 			Expect(cfg.BkMonitor.APMHttpEndpoint).To(BeEmpty())
 			Expect(cfg.BkMonitor.APMToken).To(BeEmpty())
 			Expect(cfg.BkMonitor.APMServiceName).To(BeEmpty())
+			Expect(cfg.BkMonitor.AppAPMEndpoint).To(BeEmpty())
+			Expect(cfg.BkMonitor.AppAPMHttpEndpoint).To(BeEmpty())
 		})
 
 		It("should fail when http server port is invalid", func() {
@@ -443,6 +580,8 @@ sourceProviders:
 bkApp:
   code: test-app
   secret: test-secret
+bkPlatUrls:
+  bkApiUrlTmpl: https://{api_name}.example.com
 account:
   authBaseURL: http://auth.example.com
   loginURL: http://login.example.com
@@ -466,6 +605,8 @@ httpServer:
 bkApp:
   code: test-app
   secret: test-secret
+bkPlatUrls:
+  bkApiUrlTmpl: https://{api_name}.example.com
 account:
   authBaseURL: http://auth.example.com
   loginURL: http://login.example.com
@@ -489,6 +630,8 @@ httpServer:
 bkApp:
   code: test-app
   secret: test-secret
+bkPlatUrls:
+  bkApiUrlTmpl: https://{api_name}.example.com
 account:
   authBaseURL: http://auth.example.com
   loginURL: http://login.example.com
@@ -511,6 +654,8 @@ httpServer:
 bkApp:
   code: test-app
   secret: test-secret
+bkPlatUrls:
+  bkApiUrlTmpl: https://{api_name}.example.com
 account:
   authBaseURL: http://auth.example.com
   loginURL: http://login.example.com
@@ -537,8 +682,7 @@ bkApp:
 bkPlatUrls:
   bkApiUrlTmpl: https://{api_name}.example.com
 featureIntegrations:
-  enableBkLoginUserinfoAuth: true
-  enableBkUserTenantVerify: true
+  disableBkLoginUserinfoAuth: true
 bkApiStages:
   bkLogin: prod
   bkUser: test
@@ -564,20 +708,47 @@ sourceProviders:
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(cfg.Account.LoginURL).To(Equal("https://paas.example.com/login"))
-			Expect(cfg.FeatureIntegrations.EnableBkLoginUserinfoAuth).To(BeTrue())
-			Expect(cfg.FeatureIntegrations.EnableBkUserTenantVerify).To(BeTrue())
-			Expect(cfg.FeatureIntegrations.EnableIndependentBCSProject).To(BeFalse())
+			Expect(cfg.FeatureIntegrations.DisableBkLoginUserinfoAuth).To(BeTrue())
+			Expect(cfg.FeatureIntegrations.DisableIndependentBCSProject).To(BeFalse())
 			Expect(cfg.BkApiStages.BkLogin).To(Equal("prod"))
 			Expect(cfg.BkApiStages.BkUser).To(Equal("test"))
 		})
 
-		It("should fail when bk-login feature is enabled without bkApiUrlTmpl", func() {
+		It("should not require bkApiUrlTmpl when bk-login userinfo auth is disabled", func() {
 			configContent := `
 bkApp:
   code: test-app
   secret: test-secret
 featureIntegrations:
-  enableBkLoginUserinfoAuth: true
+  disableBkLoginUserinfoAuth: true
+account:
+  authBaseURL: http://auth.example.com
+  loginURL: https://paas.example.com/login
+metrics:
+  port: 8081
+httpServer:
+  address: 127.0.0.1
+  port: 32303
+asynq:
+  redis:
+    host: localhost
+    port: 6380
+sourceProviders:
+  - {name: Git, spec: bare_git, label: Git, enabled: true}
+`
+			Expect(os.WriteFile(configFile, []byte(configContent), 0o644)).To(Succeed())
+
+			cfg, err := config.Load(ctx, configFile)
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cfg.FeatureIntegrations.DisableBkLoginUserinfoAuth).To(BeTrue())
+		})
+
+		It("should fail when bk-login userinfo auth is not disabled and bkApiUrlTmpl is missing", func() {
+			configContent := `
+bkApp:
+  code: test-app
+  secret: test-secret
 account:
   authBaseURL: http://auth.example.com
   loginURL: https://paas.example.com/login
@@ -598,12 +769,48 @@ asynq:
 
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring(
-				"bkPlatUrls.bkApiUrlTmpl is required when featureIntegrations.enableBkLoginUserinfoAuth is enabled",
+				"bkPlatUrls.bkApiUrlTmpl is required unless featureIntegrations.disableBkLoginUserinfoAuth is true",
 			))
 		})
 
-		It("should fail when multi-tenant mode is enabled without enableBkUserTenantVerify", func() {
-			configContent := `
+		DescribeTable("should fail when bkApp credentials are missing",
+			func(bkAppSection, tenantSection, missingField string) {
+				configContent := bkAppSection + `
+bkPlatUrls:
+  bkApiUrlTmpl: https://{api_name}.example.com
+account:
+  authBaseURL: http://auth.example.com
+  loginURL: https://paas.example.com/login
+  ssmBaseURL: http://bkssm.example.com
+` + tenantSection + `
+metrics:
+  port: 8081
+httpServer:
+  address: 127.0.0.1
+  port: 32303
+asynq:
+  redis:
+    host: localhost
+    port: 6380
+sourceProviders:
+  - {name: Git, spec: bare_git, label: Git, enabled: true}
+`
+				Expect(os.WriteFile(configFile, []byte(configContent), 0o644)).To(Succeed())
+
+				_, err := config.Load(ctx, configFile)
+
+				Expect(err).To(HaveOccurred())
+				Expect(err.Error()).To(ContainSubstring("validate BkAppConfig"))
+				Expect(err.Error()).To(ContainSubstring("'" + missingField + "' failed on the 'required' tag"))
+			},
+			Entry("single-tenant missing bkApp.code", "bkApp:\n  secret: test-secret", "", "Code"),
+			Entry("single-tenant missing bkApp.secret", "bkApp:\n  code: test-app", "", "Secret"),
+			Entry("multi-tenant missing bkApp section", "", "tenant:\n  enableMultiTenantMode: true", "Code"),
+		)
+
+		Context("with platform account", func() {
+			loadWithPlatformAccount := func(tenantSection, accountSection, platformAccount string) (*config.Config, error) {
+				configContent := `
 bkApp:
   code: test-app
   secret: test-secret
@@ -611,9 +818,8 @@ bkPlatUrls:
   bkApiUrlTmpl: https://{api_name}.example.com
 account:
   authBaseURL: http://auth.example.com
-  loginURL: https://paas.example.com/login
-tenant:
-  enableMultiTenantMode: true
+  loginURL: http://login.example.com
+` + accountSection + `
 metrics:
   port: 8081
 httpServer:
@@ -623,16 +829,99 @@ asynq:
   redis:
     host: localhost
     port: 6380
-`
-			err := os.WriteFile(configFile, []byte(configContent), 0o644)
-			Expect(err).NotTo(HaveOccurred())
+sourceProviders:
+  - {name: Git, spec: bare_git, label: Git, enabled: true}
+` + tenantSection + `
+platformAccount:
+` + platformAccount
+				Expect(os.WriteFile(configFile, []byte(configContent), 0o644)).To(Succeed())
+				return config.Load(ctx, configFile)
+			}
 
-			_, err = config.Load(ctx, configFile)
+			It("should allow empty accounts when not enabled", func() {
+				cfg, err := loadWithPlatformAccount("", "", "  enabled: false\n  accounts: []\n")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(cfg.PlatformAccount.Enabled).To(BeFalse())
+			})
 
-			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring(
-				"featureIntegrations.enableBkUserTenantVerify is required when tenant.enableMultiTenantMode is enabled",
-			))
+			It("should load the default tenant account in single-tenant mode", func() {
+				cfg, err := loadWithPlatformAccount("", "", `  enabled: true
+  accounts:
+    - tenantID: default
+      username: bkms-platform
+      accessToken: token
+`)
+				Expect(err).NotTo(HaveOccurred())
+				acc, ok := cfg.PlatformAccount.AccountForTenant("default")
+				Expect(ok).To(BeTrue())
+				Expect(acc.Username).To(Equal("bkms-platform"))
+				Expect(acc.AccessToken).To(Equal("token"))
+			})
+
+			It("should load per-tenant accounts with case-sensitive tenant IDs in multi-tenant mode", func() {
+				cfg, err := loadWithPlatformAccount(
+					"tenant:\n  enableMultiTenantMode: true\n",
+					"  ssmBaseURL: http://ssm.example.com\n",
+					`  enabled: true
+  accounts:
+    - tenantID: TenantA
+      username: bkms-a
+      accessToken: token-a
+    - tenantID: tenant-b
+      username: bkms-b
+      accessToken: token-b
+`,
+				)
+				Expect(err).NotTo(HaveOccurred())
+				accA, ok := cfg.PlatformAccount.AccountForTenant("TenantA")
+				Expect(ok).To(BeTrue())
+				Expect(accA.Username).To(Equal("bkms-a"))
+				_, ok = cfg.PlatformAccount.AccountForTenant("tenanta")
+				Expect(ok).To(BeFalse())
+				accB, ok := cfg.PlatformAccount.AccountForTenant("tenant-b")
+				Expect(ok).To(BeTrue())
+				Expect(accB.Username).To(Equal("bkms-b"))
+			})
+
+			DescribeTable("should fail when enabled with invalid platformAccount config",
+				func(tenantSection, accountSection, platformAccount, wantErr string) {
+					_, err := loadWithPlatformAccount(tenantSection, accountSection, platformAccount)
+					Expect(err).To(HaveOccurred())
+					Expect(err.Error()).To(ContainSubstring("validate PlatformAccountConfig"))
+					Expect(err.Error()).To(ContainSubstring(wantErr))
+				},
+				Entry("empty accounts", "", "", "  enabled: true\n  accounts: []\n", "at least one platform account"),
+				Entry("missing tenantID", "", "",
+					"  enabled: true\n  accounts:\n    - username: u\n      accessToken: t\n", "TenantID"),
+				Entry("missing username", "", "",
+					"  enabled: true\n  accounts:\n    - tenantID: default\n      accessToken: t\n", "Username"),
+				Entry("missing accessToken", "", "",
+					"  enabled: true\n  accounts:\n    - tenantID: default\n      username: u\n", "AccessToken"),
+				Entry("duplicated tenantID",
+					"tenant:\n  enableMultiTenantMode: true\n",
+					"  ssmBaseURL: http://ssm.example.com\n",
+					`  enabled: true
+  accounts:
+    - tenantID: tenant-a
+      username: u1
+      accessToken: t1
+    - tenantID: tenant-a
+      username: u2
+      accessToken: t2
+`,
+					"duplicated platform account tenantID tenant-a",
+				),
+				Entry("missing default tenant in single-tenant mode",
+					"", "",
+					`  enabled: true
+  accounts:
+    - tenantID: tenant-a
+      username: u
+      accessToken: t
+`,
+					`must include tenantID "default"`,
+				),
+			)
 		})
 
 		It("should fail when http server port is missing", func() {
@@ -640,6 +929,8 @@ asynq:
 bkApp:
   code: test-app
   secret: test-secret
+bkPlatUrls:
+  bkApiUrlTmpl: https://{api_name}.example.com
 account:
   authBaseURL: http://auth.example.com
   loginURL: http://login.example.com
@@ -664,6 +955,8 @@ httpServer:
 bkApp:
   code: test-app
   secret: test-secret
+bkPlatUrls:
+  bkApiUrlTmpl: https://{api_name}.example.com
 account:
   authBaseURL: http://auth.example.com
   loginURL: http://login.example.com
@@ -692,6 +985,8 @@ httpServer:
 bkApp:
   code: test-app
   secret: test-secret
+bkPlatUrls:
+  bkApiUrlTmpl: https://{api_name}.example.com
 account:
   authBaseURL: http://auth.example.com
   loginURL: http://login.example.com
@@ -708,11 +1003,12 @@ httpServer:
 			Expect(err).To(MatchError(ContainSubstring("at least one source provider is required")))
 		})
 
-		Context("bcs.clusterTokenSource", func() {
-			const baseContent = `
+		const baseContent = `
 bkApp:
   code: test-app
   secret: test-secret
+bkPlatUrls:
+  bkApiUrlTmpl: https://{api_name}.example.com
 account:
   authBaseURL: http://auth.example.com
   loginURL: http://login.example.com
@@ -725,6 +1021,32 @@ sourceProviders:
   - {name: Git, spec: bare_git, label: Git, enabled: true}
 `
 
+		It("normalizes the base image registry host and keeps the password unchanged", func() {
+			content := baseContent + `
+imageBuild:
+  baseImageRegistry: {host: " Registry.Example.com:5000 ", username: reader, password: " sample "}
+`
+			Expect(os.WriteFile(configFile, []byte(content), 0o600)).To(Succeed())
+			cfg, err := config.Load(ctx, configFile)
+			Expect(err).NotTo(HaveOccurred())
+			reg := cfg.ImageBuild.BaseImageRegistry
+			Expect(reg).To(Equal(config.BaseImageRegistryConfig{
+				Host: "registry.example.com:5000", Username: "reader", Password: " sample ",
+			}))
+		})
+
+		It("rejects incomplete base image registries without echoing inputs", func() {
+			content := baseContent + `
+imageBuild:
+  baseImageRegistry: {host: "", username: reader, password: sample}
+`
+			Expect(os.WriteFile(configFile, []byte(content), 0o600)).To(Succeed())
+			_, err := config.Load(ctx, configFile)
+			Expect(err).To(MatchError(ContainSubstring("imageBuild.baseImageRegistry")))
+			Expect(err.Error()).NotTo(MatchRegexp(`reader|sample`))
+		})
+
+		Context("bcs.clusterTokenSource", func() {
 			It("should default to platform", func() {
 				Expect(os.WriteFile(configFile, []byte(baseContent), 0o644)).To(Succeed())
 

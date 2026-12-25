@@ -230,6 +230,8 @@ func getBKCIProjectTenantPrefix(ctx context.Context) string {
 type PipelineManager struct {
 	db          *mongo.Database
 	workspaceID string
+	// caller 调用蓝盾使用的身份，为空时使用请求用户
+	caller *auth.User
 }
 
 // NewPipelineManager ...
@@ -237,7 +239,21 @@ func NewPipelineManager(db *mongo.Database, workspaceID string) *PipelineManager
 	return &PipelineManager{db: db, workspaceID: workspaceID}
 }
 
-// Initialize 初始化流水线：不存在则创建，已存在的共享内置类型按模板版本与构建机绑定同步
+// WithCaller 指定调用蓝盾使用的身份，本地记录的创建人仍是请求用户
+func (m *PipelineManager) WithCaller(caller auth.User) *PipelineManager {
+	m.caller = &caller
+	return m
+}
+
+// callerOf 返回调用蓝盾使用的身份
+func (m *PipelineManager) callerOf(ctx context.Context) auth.User {
+	if m.caller != nil {
+		return *m.caller
+	}
+	return auth.MustGetUser(ctx)
+}
+
+// Initialize 初始化流水线：不存在则创建，已存在的共享内置类型按模板版本、构建机绑定和官方源同步
 //
 // 读写模型：读取 Pipeline、PipelineTemplate、Project、BuildNodeBinding，创建或更新 Pipeline
 //
@@ -314,14 +330,15 @@ func (m *PipelineManager) ensureBuiltinPipeline(
 		return pipeline, nil
 	}
 
-	client, err := bkci.New(auth.MustGetUser(ctx))
+	client, err := bkci.New(m.callerOf(ctx))
 	if err != nil {
 		return nil, errors.Wrap(err, "create bkci client")
 	}
 	return m.updateBuiltinPipeline(ctx, client, pipelineStore, pipeline, tmpl, agentHashID)
 }
 
-// needsBuiltinPipelineSync 判断共享内置流水线是否需要重新下发（模板版本升高或已应用构建机不一致）
+// needsBuiltinPipelineSync 判断共享内置流水线是否需要重新下发
+// 模板版本升高、已应用构建机变化，或官方基础镜像源 host 与已应用值不一致时返回 true
 func (m *PipelineManager) needsBuiltinPipelineSync(
 	ctx context.Context,
 	pipeline *Pipeline,
@@ -329,10 +346,11 @@ func (m *PipelineManager) needsBuiltinPipelineSync(
 	agentHashID string,
 ) (bool, error) {
 	agentMismatch := pipeline.AppliedBuildAgentHashID != agentHashID
+	registryMismatch := pipeline.AppliedBaseImageRegistryHost != tmpl.BaseImageRegistryHost
 	versionOutdated, err := shouldUpdateBuiltinPipelineFromTemplate(pipeline.TemplateVersion, tmpl.Version)
 	if err != nil {
-		// 构建机不一致时拒绝带非法模板版本下发，失败关闭避免跑到错误构建机
-		if agentMismatch {
+		// 不允许因模板版本异常而继续使用旧构建机或旧镜像源
+		if agentMismatch || registryMismatch {
 			return false, errors.Wrapf(
 				err, "workspace %s pipeline %s has invalid template version %q",
 				m.workspaceID, pipeline.Type, tmpl.Version,
@@ -341,7 +359,7 @@ func (m *PipelineManager) needsBuiltinPipelineSync(
 		log.Warnf(ctx, "invalid bkci pipeline template version %q: %v", tmpl.Version, err)
 		return false, nil
 	}
-	return versionOutdated || agentMismatch, nil
+	return versionOutdated || agentMismatch || registryMismatch, nil
 }
 
 // SyncBuildAgent 将工作空间下所有已应用构建机与当前绑定不一致的内置流水线同步到蓝盾
@@ -458,9 +476,10 @@ func (m *PipelineManager) syncBuiltinPipeline(
 // createPipeline 创建或校验蓝盾流水线并写入本地数据库
 func (m *PipelineManager) createPipeline(ctx context.Context, pipelineType string) (*Pipeline, error) {
 	var (
-		pipelineID  string
-		tmplVersion string
-		agentHashID string
+		pipelineID    string
+		tmplVersion   string
+		agentHashID   string
+		baseImageHost string
 	)
 
 	isBuiltin := m.isBuiltinPipelineType(pipelineType)
@@ -477,7 +496,7 @@ func (m *PipelineManager) createPipeline(ctx context.Context, pipelineType strin
 		return nil, errors.Wrapf(err, "get project by workspace %s", m.workspaceID)
 	}
 
-	client, err := bkci.New(auth.MustGetUser(ctx))
+	client, err := bkci.New(m.callerOf(ctx))
 	if err != nil {
 		return nil, errors.Wrap(err, "create bkci client")
 	}
@@ -492,6 +511,13 @@ func (m *PipelineManager) createPipeline(ctx context.Context, pipelineType strin
 		if stageErr != nil {
 			return nil, errors.Wrapf(stageErr, "apply build agent dispatch to pipeline %s stages", pipelineType)
 		}
+
+		// 新空间先登记凭证，避免创建出引用不存在凭证的流水线
+		if err = m.ensureBaseImageCredential(ctx, client, tmpl, project.Code, ""); err != nil {
+			return nil, errors.Wrapf(err, "prepare pipeline %s for workspace %s", pipelineType, m.workspaceID)
+		}
+
+		baseImageHost = tmpl.BaseImageRegistryHost
 		pipelineID, err = client.CreatePipeline(ctx, project.Code, tmpl.Name, tmpl.Description, stages)
 		if err != nil {
 			return nil, errors.Wrapf(err, "create bkci pipeline with type: %s", pipelineType)
@@ -508,15 +534,16 @@ func (m *PipelineManager) createPipeline(ctx context.Context, pipelineType strin
 	}
 
 	pipeline := &Pipeline{
-		ID:                      pipelineID,
-		Type:                    pipelineType,
-		WorkspaceID:             m.workspaceID,
-		ProjectCode:             project.Code,
-		Name:                    bkciPipeline.Name,
-		Description:             bkciPipeline.Description,
-		TemplateVersion:         tmplVersion,
-		AppliedBuildAgentHashID: agentHashID,
-		Creator:                 auth.MustGetUser(ctx).ID,
+		ID:                           pipelineID,
+		Type:                         pipelineType,
+		WorkspaceID:                  m.workspaceID,
+		ProjectCode:                  project.Code,
+		Name:                         bkciPipeline.Name,
+		Description:                  bkciPipeline.Description,
+		TemplateVersion:              tmplVersion,
+		AppliedBuildAgentHashID:      agentHashID,
+		AppliedBaseImageRegistryHost: baseImageHost,
+		Creator:                      auth.MustGetUser(ctx).ID,
 	}
 
 	if err = store.Of(m.db, PipelineMeta).Create(ctx, pipeline); err != nil {
@@ -547,8 +574,7 @@ func (m *PipelineManager) getPipelineTemplate(ctx context.Context, templateType 
 	return tmpl, nil
 }
 
-// updateBuiltinPipeline 将蓝盾上的共享内置流水线更新为最新模板与当前构建机调度段，
-// 成功后回写本地存储中的名称、描述、模板版本及已应用构建机标识
+// updateBuiltinPipeline 下发共享内置流水线，成功后再回写模板版本、构建机及官方源
 func (m *PipelineManager) updateBuiltinPipeline(
 	ctx context.Context,
 	client bkci.Client,
@@ -561,6 +587,14 @@ func (m *PipelineManager) updateBuiltinPipeline(
 	if err != nil {
 		return nil, errors.Wrapf(err, "apply build agent dispatch to pipeline %s stages", pipeline.Type)
 	}
+
+	// 存量空间在首次构建或构建机同步时补齐凭证，失败后下次可重试
+	if err = m.ensureBaseImageCredential(
+		ctx, client, tmpl, pipeline.ProjectCode, pipeline.AppliedBaseImageRegistryHost,
+	); err != nil {
+		return nil, errors.Wrapf(err, "prepare pipeline %s for workspace %s", pipeline.ID, m.workspaceID)
+	}
+
 	if err = client.UpdatePipeline(
 		ctx, pipeline.ProjectCode, pipeline.ID, tmpl.Name, tmpl.Description, stages,
 	); err != nil {
@@ -575,10 +609,14 @@ func (m *PipelineManager) updateBuiltinPipeline(
 	pipeline.Description = tmpl.Description
 	pipeline.TemplateVersion = tmpl.Version
 	pipeline.AppliedBuildAgentHashID = agentHashID
+	pipeline.AppliedBaseImageRegistryHost = tmpl.BaseImageRegistryHost
 	if err = pipelineStore.Update(
 		ctx,
 		pipeline,
-		store.UpdateSelected("name", "description", "templateVersion", "appliedBuildAgentHashID"),
+		store.UpdateSelected(
+			"name", "description", "templateVersion",
+			"appliedBuildAgentHashID", "appliedBaseImageRegistryHost",
+		),
 		ByWorkspaceAndType(m.workspaceID, pipeline.Type),
 	); err != nil {
 		return nil, errors.Wrapf(err, "update builtin pipeline %s of workspace %s", pipeline.Type, m.workspaceID)

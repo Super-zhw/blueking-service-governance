@@ -21,10 +21,12 @@ package secret
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 
+	"github.com/distribution/reference"
 	"github.com/pkg/errors"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	v1 "k8s.io/api/core/v1"
@@ -41,6 +43,13 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/image/registry"
 )
 
+// GeneratePullCfgHash 生成哈希值，用于判断镜像仓库地址、用户名或密码是否发生变化
+func GeneratePullCfgHash(repo, username, password string) string {
+	// 分别加引号并转义，避免字段边界不同的配置拼出相同的字符串
+	data := fmt.Sprintf("%q:%q:%q", repo, username, password)
+	return fmt.Sprintf("v1:%x", sha256.Sum256([]byte(data)))
+}
+
 // ImagePullSecretSyncer 是镜像仓库拉取凭证的 Secret 同步器，用于管理集群内的 ImagePullSecret 资源
 type ImagePullSecretSyncer struct {
 	db          *mongo.Database
@@ -48,7 +57,7 @@ type ImagePullSecretSyncer struct {
 	clusterID   string
 	namespace   string
 	appID       string
-	buildCfg    *build.Config
+	buildCfg    *build.AppBuildConfig
 }
 
 // NewImagePullSecretSyncer 创建 ImagePullSecretSyncer 实例
@@ -56,7 +65,7 @@ func NewImagePullSecretSyncer(
 	db *mongo.Database,
 	env *bkmsenv.Environment,
 	appID string,
-	buildCfg *build.Config,
+	buildCfg *build.AppBuildConfig,
 ) *ImagePullSecretSyncer {
 	return &ImagePullSecretSyncer{
 		db:          db,
@@ -79,7 +88,7 @@ func genAppImagePullSecretName(workspaceID, appID string) string {
 }
 
 // hasCustomImageCredential 判断构建配置中是否包含应用自定义镜像凭证
-func hasCustomImageCredential(buildCfg *build.Config) bool {
+func hasCustomImageCredential(buildCfg *build.AppBuildConfig) bool {
 	if buildCfg == nil || buildCfg.Image == nil {
 		return false
 	}
@@ -88,7 +97,7 @@ func hasCustomImageCredential(buildCfg *build.Config) bool {
 }
 
 // ResolveImagePullSecretName 根据构建配置解析部署时应该引用的 imagePullSecret 名称
-func ResolveImagePullSecretName(workspaceID, appID string, buildCfg *build.Config) string {
+func ResolveImagePullSecretName(workspaceID, appID string, buildCfg *build.AppBuildConfig) string {
 	if appID != "" && hasCustomImageCredential(buildCfg) {
 		return genAppImagePullSecretName(workspaceID, appID)
 	}
@@ -141,13 +150,14 @@ func (m *ImagePullSecretSyncer) validateNamespace(ctx context.Context) error {
 	return nil
 }
 
-// genAuthsData 生成镜像仓库的凭证信息
+// genAuthsData 合并工作空间和应用构建配置中的镜像仓库凭证
 func (m *ImagePullSecretSyncer) genAuthsData(ctx context.Context) (map[string]any, error) {
 	imageRegistries, err := store.Of(m.db, registry.ImageRegistryMeta).List(ctx, registry.ByWorkspace(m.workspaceID))
 	if err != nil {
 		return nil, errors.Wrapf(err, "list image registry for workspace: %s", m.workspaceID)
 	}
 
+	// 先保留工作空间的所有仓库凭证，同一路径优先使用应用配置的凭证
 	auths := map[string]any{}
 	for _, reg := range imageRegistries {
 		auths[reg.Registry] = map[string]any{
@@ -160,11 +170,18 @@ func (m *ImagePullSecretSyncer) genAuthsData(ctx context.Context) (map[string]an
 	return auths, nil
 }
 
-func addImageConfigAuth(auths map[string]any, buildCfg *build.Config) {
+func addImageConfigAuth(auths map[string]any, buildCfg *build.AppBuildConfig) {
 	if !hasCustomImageCredential(buildCfg) {
 		return
 	}
-	auths[buildCfg.Image.Name] = map[string]any{
+
+	// 与 kubelet 一样补全 Docker Hub 短名，仍按仓库路径匹配；无法解析的存量配置沿用原值
+	name := buildCfg.Image.Name
+	if named, err := reference.ParseNormalizedNamed(name); err == nil {
+		name = named.Name()
+	}
+
+	auths[name] = map[string]any{
 		"username": buildCfg.Image.Username,
 		"password": buildCfg.Image.Password,
 	}

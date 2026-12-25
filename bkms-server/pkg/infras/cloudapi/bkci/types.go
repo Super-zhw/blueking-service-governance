@@ -26,6 +26,8 @@ const (
 	projectNameExistStatus = 2119002
 	// 蓝盾代码库别名已存在
 	repoAliasExistStatus = 2115014
+	// ProjectNotExistStatus 蓝盾项目不存在
+	ProjectNotExistStatus = 2119001
 )
 
 const (
@@ -64,11 +66,14 @@ type CreateRepositoryOptions struct {
 
 // Project 蓝盾项目
 type Project struct {
-	ID            string
-	Code          string
-	Name          string
-	Creator       string
+	ID      string
+	Code    string
+	Name    string
+	Creator string
+	// HasManagePerm 当前用户是否有项目管理权限，仅 ListProjects 返回；GetProject 依赖的 managePermission 尚未启用，恒为 false
 	HasManagePerm bool
+	// Enabled 项目是否启用，false 表示项目已停用，nil 表示蓝盾未返回启停状态
+	Enabled *bool
 }
 
 // GitProject git 项目

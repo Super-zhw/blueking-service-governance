@@ -26,6 +26,7 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/autodeploy"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/autodeploy/serializer"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/build"
+	imagebuild "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/image"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/revision"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/bkerrs"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/i18n"
@@ -34,13 +35,10 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime/runtimemod/mods"
 	coderepoapierrs "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/coderepo/apierrs"
 	bkmsenv "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env"
-	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/perm"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
 	ginperm "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils/perm"
 	storereg "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/registry"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/taskqtask/buildpoll"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/image/customruntime"
 	workloadruntime "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/image/runtime"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/image/snapshot"
@@ -77,20 +75,21 @@ func (h *Handler) newBuildService() (*build.Service, error) {
 //
 //	@ID				CreateTrpcBuildDeploy
 //	@Summary		触发 TRPC 应用构建并自动部署
+//	@Description	已废弃，请改用 POST /apps/{appID}/envs/{envName}/build-deploys
+//	@Deprecated
 //	@Tags			build-autodeploy
 //	@Accept			json
 //	@Produce		json
 //	@Security		BkUserInfo
 //	@Security		BkUserCredential
-//	@Param			appID	path		string														true	"应用 ID"
-//	@Param			envName	path		string														true	"环境名称"
+//	@Param			appID	path		string										true	"应用 ID"
+//	@Param			envName	path		string										true	"环境名称"
 //	@Param			body	body		serializer.CreateAppModelBuildDeployInput	true	"构建自动部署请求"
 //	@Success		200		{object}	serializer.CreateBuildOutput
 //	@Failure		400		{object}	bkerrs.GinErrorOutput
-//	@Failure		404		{object}	bkerrs.GinErrorOutput
-//	@Failure		500		{object}	bkerrs.GinErrorOutput
 //	@Router			/apps/{appID}/envs/{envName}/trpc-build-deploys [post]
 func (h *Handler) CreateTrpcBuildDeploy(c *gin.Context) {
+	ginutils.MarkDeprecatedRoute(c)
 	h.createAppModelBuildDeploy(c, appruntime.FrameworkTRPC)
 }
 
@@ -98,20 +97,21 @@ func (h *Handler) CreateTrpcBuildDeploy(c *gin.Context) {
 //
 //	@ID				CreateTafBuildDeploy
 //	@Summary		触发 TAF 应用构建并自动部署
+//	@Description	已废弃，请改用 POST /apps/{appID}/envs/{envName}/build-deploys
+//	@Deprecated
 //	@Tags			build-autodeploy
 //	@Accept			json
 //	@Produce		json
 //	@Security		BkUserInfo
 //	@Security		BkUserCredential
-//	@Param			appID	path		string														true	"应用 ID"
-//	@Param			envName	path		string														true	"环境名称"
+//	@Param			appID	path		string										true	"应用 ID"
+//	@Param			envName	path		string										true	"环境名称"
 //	@Param			body	body		serializer.CreateAppModelBuildDeployInput	true	"构建自动部署请求"
 //	@Success		200		{object}	serializer.CreateBuildOutput
 //	@Failure		400		{object}	bkerrs.GinErrorOutput
-//	@Failure		404		{object}	bkerrs.GinErrorOutput
-//	@Failure		500		{object}	bkerrs.GinErrorOutput
 //	@Router			/apps/{appID}/envs/{envName}/taf-build-deploys [post]
 func (h *Handler) CreateTafBuildDeploy(c *gin.Context) {
+	ginutils.MarkDeprecatedRoute(c)
 	h.createAppModelBuildDeploy(c, appruntime.FrameworkTAF)
 }
 
@@ -129,8 +129,6 @@ func (h *Handler) CreateTafBuildDeploy(c *gin.Context) {
 //	@Param			body	body		serializer.CreateAppModelBuildDeployInput	true	"构建自动部署请求"
 //	@Success		200		{object}	serializer.CreateBuildOutput
 //	@Failure		400		{object}	bkerrs.GinErrorOutput
-//	@Failure		404		{object}	bkerrs.GinErrorOutput
-//	@Failure		500		{object}	bkerrs.GinErrorOutput
 //	@Router			/apps/{appID}/envs/{envName}/build-deploys [post]
 func (h *Handler) CreateBuildDeploy(c *gin.Context) {
 	h.createAppModelBuildDeploy(c, "")
@@ -138,7 +136,10 @@ func (h *Handler) CreateBuildDeploy(c *gin.Context) {
 
 // createAppModelBuildDeploy 触发构建并自动部署。expectedFramework 为旧 trpc / taf 专属接口要求的应用框架，
 // build-deploys 接口传空字符串，不校验框架
-func (h *Handler) createAppModelBuildDeploy(c *gin.Context, expectedFramework string) {
+func (h *Handler) createAppModelBuildDeploy(
+	c *gin.Context,
+	expectedFramework string,
+) {
 	// 绑定路径和请求体，并合并新旧修订字段；失败已写响应
 	uriInput, input, rev, ok := bindBuildDeployRequest(c)
 	if !ok {
@@ -157,14 +158,16 @@ func (h *Handler) createAppModelBuildDeploy(c *gin.Context, expectedFramework st
 		return
 	}
 
-	// 触发构建并登记自动部署；参数类失败由 buildAutoDeployAPIError 映射
-	buildRecord, err := build.StartAndScheduleBuild(
-		c.Request.Context(),
+	// 触发构建并登记自动部署；参数类失败由 buildAutoDeployRules 映射
+	ctx := c.Request.Context()
+	buildResult, err := build.StartAndScheduleBuild(
+		ctx,
 		buildService,
 		app,
 		rev,
 		input.ImageTag,
 		build.StartOptions{
+			BuildConfigID: input.BuildConfigID,
 			AutoDeploy: &buildpoll.AutoDeployArgs{
 				EnvName:         uriInput.EnvName,
 				TrafficLaneName: input.TrafficLaneName,
@@ -180,7 +183,7 @@ func (h *Handler) createAppModelBuildDeploy(c *gin.Context, expectedFramework st
 	}
 
 	ginutils.OK(c, serializer.CreateBuildOutput{
-		Data: new(serializer.BuildRecordOutputObj).FromModel(*buildRecord),
+		Data: new(serializer.BuildRecordOutputObj).FromModel(*buildResult.Record, buildResult.BuildConfigName),
 	})
 }
 
@@ -213,8 +216,12 @@ func (h *Handler) prepareBuildAutoDeploy(
 	expectedFramework string,
 ) (*bkmsapp.Application, bool) {
 	ctx := c.Request.Context()
-	app, err := ginperm.ValidateAppByID(ctx, h.registry, uriInput.AppID, ginperm.TypeEdit)
+	app, env, err := ginperm.ValidateAppEnvByName(ctx, h.registry, uriInput.AppID, uriInput.EnvName, ginperm.TypeEdit)
 	if err != nil {
+		bkerrs.AbortWithErr(c, err)
+		return nil, false
+	}
+	if err = ginperm.ValidateAppEnvPerm(ctx, h.registry, app, env, ginperm.TypeDeploy); err != nil {
 		bkerrs.AbortWithErr(c, err)
 		return nil, false
 	}
@@ -227,20 +234,6 @@ func (h *Handler) prepareBuildAutoDeploy(
 			i18n.Msg("app type %s does not support build auto deploy"),
 			app.Type,
 		))
-		return nil, false
-	}
-
-	if err = perm.NewManager().HasDeployEnvPerm(ctx, app.WorkspaceID, uriInput.EnvName); err != nil {
-		bkerrs.AbortWithErr(c, bkerrs.WrapIAMNoPermission(
-			err, app.WorkspaceID, i18n.Msg("no permission to perform this operation on the environment"),
-		))
-		return nil, false
-	}
-
-	env, err := store.Of(h.registry.DB, envmodel.EnvMeta).
-		Get(ctx, envmodel.AppEnvByName(app.WorkspaceID, app.ID, uriInput.EnvName))
-	if err != nil {
-		bkerrs.AbortWithErr(c, errors.Wrap(err, "get env for build auto deploy"))
 		return nil, false
 	}
 
@@ -276,6 +269,10 @@ var buildAutoDeployRules = bkerrs.Rules(
 		}
 		return bkerrs.Wrap(err, bkerrs.ErrCodeInvalidArgument, i18n.Msg("invalid build image reference"))
 	},
+	bkerrs.WhenIs(imagebuild.ErrInvalidBuildConfigID, bkerrs.ErrCodeInvalidArgument,
+		i18n.Msg("invalid build config ID")),
+	bkerrs.WhenIs(imagebuild.ErrConfigNotFound, bkerrs.ErrCodeNotFound,
+		i18n.Msg("build configuration not found")),
 	bkerrs.WhenIs(build.ErrWorkspaceImageCredentialMissing, bkerrs.ErrCodeInvalidArgument,
 		i18n.Msg("workspace image registry credential is not configured")),
 	bkerrs.WhenIs(revision.ErrRequired, bkerrs.ErrCodeInvalidRequest,

@@ -16,6 +16,11 @@
  * to the current version of the project delivered to anyone in the future.
  */
 
+/**
+ * 创建应用向导（路径清单见 docs/vitest/guides/TEST_SCENARIOS_ROUTES.md S1）
+ * 构建来源 V = 3：代码仓库预检、流水线隔离草稿、镜像仓库忽略迟到的代码源列表。
+ * 模板和向导使用真实组件，参数页与框架文件编辑器按组件契约打桩，创建请求由 mock 捕获。
+ */
 import { defineComponent, h, ref } from 'vue';
 
 import userEvent from '@testing-library/user-event';
@@ -29,12 +34,14 @@ import { buildBKMSAppPayload, createBKMSAppForm } from '~/pages/application/temp
 import TemplateSelect from '~/pages/application/template/index.vue';
 import { useAppDetail } from '~/stores/app-detail';
 import { useAppStore } from '~/stores/apps';
+import { useSourceProvidersStore } from '~/stores/source-providers';
 
 import { i18nGlobalMocks, i18nPlugin } from '../helpers/mock-i18n';
 
-import type { SourceProviderOutput } from '~/@types/v1/frontend-features';
+import type { SourceProviderOutput } from '~/@types/v1/code-repositories';
 import type * as GitRepositoryCredentialsModule from '~/composables/use-git-repository-credentials';
 
+/* eslint-disable vue/one-component-per-file -- 场景测试需多个 defineComponent 桩组件分别 stub 重型子页 */
 const sourceProviders = vi.hoisted<SourceProviderOutput[]>(() => [
   { name: 'TGit', spec: 'bkci_git', displayName: '工蜂' },
 ]);
@@ -67,7 +74,10 @@ vi.mock('~/api/modules/v1/app', () => ({
   },
 }));
 vi.mock('~/api/modules/v1/frontend-features', () => ({
-  FrontendFeaturesService: { getFrontendFeatures: vi.fn().mockResolvedValue({ sourceProviders }) },
+  FrontendFeaturesService: { getFrontendFeatures: vi.fn().mockResolvedValue({}) },
+}));
+vi.mock('~/api/modules/v1/code-repositories', () => ({
+  CodeRepositoriesService: { listSourceProviders: vi.fn().mockResolvedValue(sourceProviders) },
 }));
 vi.mock('~/composables/use-git-repository-credentials', async importOriginal => {
   const actual = await importOriginal<typeof GitRepositoryCredentialsModule>();
@@ -171,8 +181,8 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-async function openCreateStep(framework: string) {
-  routeState.query = { framework, language: framework === 'taf' ? 'cpp' : 'go' };
+async function openCreateStep(framework: string, language = framework === 'taf' ? 'cpp' : 'go') {
+  routeState.query = { framework, language };
   const page = renderPage(WizardHarness);
   await screen.findByTestId('parameters');
   if (framework !== 'blank') {
@@ -289,14 +299,29 @@ describe('创建应用模板', () => {
 });
 
 describe('统一平台托管创建向导', () => {
+  it('当用户为 tRPC 选择镜像仓库后代码源返回空列表时，应按镜像来源提交框架配置', async () => {
+    const imageBuildConfig = { name: 'registry.example.com/app', useWorkspaceCredential: true };
+    mocks.paramValue.mockImplementationOnce(form => ({
+      ...form,
+      buildConfig: {
+        ...form.buildConfig,
+        sourceType: 'imageRegistry',
+        imageBuildConfig: { ...imageBuildConfig, username: 'user', password: 'image-password' },
+      },
+    }));
+    await openCreateStep('trpc');
+    useSourceProvidersStore().loaded = true;
+    await userEvent.click(screen.getByRole('button', { name: '创建' }));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledOnce());
+    const payload = mocks.create.mock.calls[0][0];
+    expect(mocks.gitEnsureReady).not.toHaveBeenCalled();
+    expect(payload.buildConfig).toStrictEqual({ sourceType: 'imageRegistry', imageBuildConfig });
+    expect(payload.frameworkConfigFile.content).toBe('server: demo');
+    expect(payload.appModelSpec.command).toEqual(['/server']);
+  });
+
   it.each(combinations)('%s + %s使用新创建请求，结果跳转真实类型', async (framework, language) => {
-    routeState.query = { framework, language };
-    renderPage(WizardHarness);
-    await screen.findByTestId('parameters');
-    if (framework !== 'blank') {
-      await userEvent.click(screen.getByRole('button', { name: '下一步' }));
-      await screen.findByTestId('framework-config');
-    }
+    await openCreateStep(framework, language);
     await userEvent.click(screen.getByRole('button', { name: '创建' }));
     expect(await screen.findByText(/应用创建成功/)).toBeVisible();
     const payload = mocks.create.mock.calls[0][0];
@@ -462,6 +487,7 @@ describe('创建请求隔离表单状态', () => {
     form.buildConfig.sourceType = 'pipeline';
     const payload = buildBKMSAppPayload(form, runtime);
     expect(payload.buildConfig).not.toHaveProperty('repoBuildConfig');
+    expect(payload.buildConfig).not.toHaveProperty('imageBuildConfig');
     expect(payload.buildConfig.pipelineBuildConfig).toEqual({ pipelineID: '', params: {} });
   });
 });

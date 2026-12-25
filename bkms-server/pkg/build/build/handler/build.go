@@ -25,7 +25,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	pkgerrors "github.com/pkg/errors"
-	"go.mongodb.org/mongo-driver/v2/mongo"
+	"github.com/samber/lo"
+	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/build"
 	buildserializer "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/build/build/serializer"
@@ -38,6 +39,7 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/appruntime/runtimemod/mods"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/coderepo"
 	coderepoapierrs "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/coderepo/apierrs"
+	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/registry"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/audit"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/server/ginutils"
@@ -66,10 +68,6 @@ func New(registry *storereg.Registry) *Handler {
 	}
 }
 
-func (h *Handler) buildConfigs() *imagebuild.ConfigStore {
-	return store.Of(h.registry.DB, imagebuild.ConfigMeta)
-}
-
 // newBuildService 装配构建服务，并注入平台构建镜像引用校验器
 func (h *Handler) newBuildService() (*build.Service, error) {
 	imageReferenceValidator := workloadruntime.NewImageReferenceValidator(h.registry.DB)
@@ -80,7 +78,8 @@ func (h *Handler) newBuildService() (*build.Service, error) {
 	)
 }
 
-// UpdateBuildConfig 更新应用构建配置。
+// UpdateBuildConfig 整包更新来源与默认配置（含切换来源类型）。
+// 流水线 / 镜像 / Helm / Agones 与 bkms-cli 用本接口；多配置编辑走带 configID 的接口。
 //
 //	@ID				UpdateBuildConfig
 //	@Summary		更新应用构建配置
@@ -111,7 +110,7 @@ func (h *Handler) UpdateBuildConfig(c *gin.Context) {
 		return
 	}
 
-	dataBefore, err := h.buildConfigs().Get(ctx, imagebuild.ByApp(app.ID))
+	dataBefore, err := imagebuild.GetAppBuildConfig(ctx, h.registry.DB, app.ID)
 	if err != nil {
 		bkerrs.AbortInternal(c, pkgerrors.Wrapf(err, "get app %s build config", app.ID))
 		return
@@ -135,7 +134,7 @@ func (h *Handler) UpdateBuildConfig(c *gin.Context) {
 		return
 	}
 
-	if err = imagebuild.UpdateConfig(ctx, h.buildConfigs(), cfg); err != nil {
+	if err = imagebuild.UpdateAppBuildConfig(ctx, h.registry.DB, cfg, auth.MustGetUser(ctx).ID); err != nil {
 		bkerrs.AbortInternal(c, pkgerrors.Wrapf(err, "update app %s build config", app.ID))
 		return
 	}
@@ -152,7 +151,7 @@ func (h *Handler) UpdateBuildConfig(c *gin.Context) {
 //
 // 是否必须配置构建镜像由应用技术栈的平台构建能力决定
 func (h *Handler) validatePlatformBuildImages(
-	ctx context.Context, app *bkmsapp.Application, cfg *imagebuild.Config,
+	ctx context.Context, app *bkmsapp.Application, cfg *imagebuild.AppBuildConfig,
 ) error {
 	imageReferenceValidator := workloadruntime.NewImageReferenceValidator(h.registry.DB)
 	err := build.ValidatePlatformBuildImages(
@@ -172,7 +171,7 @@ func (h *Handler) validatePlatformBuildImages(
 
 // ensureCodeRepositoryRegistered 保存构建配置引用的代码库
 func (h *Handler) ensureCodeRepositoryRegistered(
-	ctx context.Context, workspaceID string, cfg *imagebuild.Config,
+	ctx context.Context, workspaceID string, cfg *imagebuild.AppBuildConfig,
 ) error {
 	if cfg == nil || cfg.SourceType != imagebuild.SourceTypeCodeRepository || cfg.CodeRepo == nil {
 		return nil
@@ -196,35 +195,53 @@ func (h *Handler) ensureCodeRepositoryRegistered(
 func (h *Handler) scheduleBuildConfigUpdateFollowUps(
 	ctx context.Context,
 	app *bkmsapp.Application,
-	dataBefore, cfg *imagebuild.Config,
+	dataBefore, cfg *imagebuild.AppBuildConfig,
 ) {
 	go func() {
 		rCtx := context.WithoutCancel(ctx)
-		refreshErr := h.triggerSnapshotRefreshOnConfigChange(rCtx, app.ID, dataBefore, cfg)
+		refreshErr := h.triggerSnapshotRefreshOnConfigChange(rCtx, app, dataBefore, cfg)
 		if refreshErr != nil {
 			log.Errorf(rCtx, "trigger snapshot refresh on config change for app %s failed: %v", app.ID, refreshErr)
 		}
 	}()
 
-	// 尚无成功快照的自定义镜像会在这里触发一次刷新；失败不回滚已保存的构建配置
+	h.schedulePersistCustomImages(ctx, app, cfg)
+	h.recordBuildConfigOperation(ctx, app, audit.OperationTypeUpdate, audit.AttributeBuildConfig, dataBefore, cfg)
+}
+
+// schedulePersistCustomImages 异步落库构建配置引用的自定义镜像，
+// 尚无成功快照的自定义镜像会在这里触发一次刷新；失败只打日志，不回滚已保存的构建配置
+func (h *Handler) schedulePersistCustomImages(
+	ctx context.Context, app *bkmsapp.Application, cfg *imagebuild.AppBuildConfig,
+) {
 	go func() {
 		rCtx := context.WithoutCancel(ctx)
 		if persistErr := h.persistMgr.PersistAfterSave(rCtx, app.WorkspaceID, cfg); persistErr != nil {
 			log.Errorf(rCtx, "persist custom runtime images for workspace %s failed: %v", app.WorkspaceID, persistErr)
 		}
 	}()
+}
 
-	go audit.AddOperationRecordAsync(
-		context.WithoutCancel(ctx),
-		audit.OperationTypeUpdate,
-		audit.ResourceTypeApp,
-		app.ID,
-		audit.WithAttribute(audit.AttributeBuildConfig),
-		audit.WithDataBefore(dataBefore),
-		audit.WithDataAfter(cfg),
+// recordBuildConfigOperation 异步记录构建配置或构建来源的操作记录，dataBefore / dataAfter 为 nil 时不记录对应内容
+func (h *Handler) recordBuildConfigOperation(
+	ctx context.Context,
+	app *bkmsapp.Application,
+	opType audit.OperationType,
+	attr audit.Attribute,
+	dataBefore, dataAfter *imagebuild.AppBuildConfig,
+) {
+	opts := []audit.Option{
+		audit.WithAttribute(attr),
 		audit.WithWorkspaceID(app.WorkspaceID),
 		audit.WithAppID(app.ID),
-	)
+	}
+	if dataBefore != nil {
+		opts = append(opts, audit.WithDataBefore(dataBefore))
+	}
+	if dataAfter != nil {
+		opts = append(opts, audit.WithDataAfter(dataAfter))
+	}
+	go audit.AddOperationRecordAsync(context.WithoutCancel(ctx), opType, audit.ResourceTypeApp, app.ID, opts...)
 }
 
 // ListBuildRecords 获取应用构建记录列表。
@@ -235,20 +252,27 @@ func (h *Handler) scheduleBuildConfigUpdateFollowUps(
 //	@Produce		json
 //	@Security		BkUserInfo
 //	@Security		BkUserCredential
-//	@Param			appID		path		string	true	"应用 ID"
-//	@Param			keyword		query		string	false	"搜索关键字"
-//	@Param			page		query		int		true	"分页参数：页码，从 1 开始"
-//	@Param			pageSize	query		int		true	"分页参数：每页数量，支持 5/10/20/50/100"
-//	@Success		200			{object}	buildserializer.ListBuildRecordsOutput
-//	@Failure		400			{object}	bkerrs.GinErrorOutput
-//	@Failure		404			{object}	bkerrs.GinErrorOutput
-//	@Failure		500			{object}	bkerrs.GinErrorOutput
+//	@Param			appID			path		string	true	"应用 ID"
+//	@Param			keyword			query		string	false	"搜索关键字"
+//	@Param			buildConfigID	query		string	false	"按构建配置 ID 筛选"
+//	@Param			page			query		int		true	"分页参数：页码，从 1 开始"
+//	@Param			pageSize		query		int		true	"分页参数：每页数量，支持 5/10/20/50/100"
+//	@Success		200				{object}	buildserializer.ListBuildRecordsOutput
+//	@Failure		400				{object}	bkerrs.GinErrorOutput
+//	@Failure		404				{object}	bkerrs.GinErrorOutput
+//	@Failure		500				{object}	bkerrs.GinErrorOutput
 //	@Router			/apps/{appID}/builds [get]
 func (h *Handler) ListBuildRecords(c *gin.Context) {
 	var uriInput buildserializer.AppURIInput
 	var queryInput buildserializer.ListBuildRecordsQueryInput
 	if err := ginutils.BindURIQuery(c, &uriInput, &queryInput); err != nil {
 		bkerrs.AbortWithErr(c, err)
+		return
+	}
+
+	configID, err := imagebuild.ParseOptionalBuildConfigID(queryInput.BuildConfigID)
+	if err != nil {
+		bkerrs.AbortInvalidArg(c, err, i18n.Msg("invalid build config ID"))
 		return
 	}
 
@@ -261,17 +285,28 @@ func (h *Handler) ListBuildRecords(c *gin.Context) {
 
 	page, err := store.Of(h.registry.DB, imagebuild.RecordMeta).ListPage(
 		ctx, queryInput.Page, queryInput.PageSize,
-		imagebuild.ByApp(app.ID), imagebuild.RecordKeywordMatches(queryInput.Keyword), store.Desc("createdAt"),
+		imagebuild.ByApp(app.ID),
+		imagebuild.ByBuildConfig(configID),
+		imagebuild.RecordKeywordMatches(queryInput.Keyword),
+		store.Desc("createdAt"),
 	)
 	if err != nil {
 		bkerrs.AbortInternal(c, pkgerrors.Wrapf(err, "list app %s build records", app.ID))
 		return
 	}
 
-	results := make([]*buildserializer.BuildRecordOutputObj, 0, len(page.Items))
-	for _, record := range page.Items {
-		results = append(results, new(buildserializer.BuildRecordOutputObj).FromModel(record))
+	configIDs := lo.Map(page.Items, func(record imagebuild.Record, _ int) *bson.ObjectID {
+		return record.BuildConfigID
+	})
+	configNames, err := imagebuild.ListBuildConfigNames(ctx, h.registry.DB, app.ID, configIDs)
+	if err != nil {
+		bkerrs.AbortInternal(c, pkgerrors.Wrapf(err, "list app %s build config names", app.ID))
+		return
 	}
+
+	results := lo.Map(page.Items, func(record imagebuild.Record, _ int) *buildserializer.BuildRecordOutputObj {
+		return new(buildserializer.BuildRecordOutputObj).FromModel(record, configNames.NameOf(record.BuildConfigID))
+	})
 
 	ginutils.OK(c, buildserializer.ListBuildRecordsOutput{
 		Data: &buildserializer.PaginatedBuildRecordOutputObjs{
@@ -323,13 +358,15 @@ func (h *Handler) CreateBuild(c *gin.Context) {
 		return
 	}
 
-	buildRecord, err := build.StartAndScheduleBuild(
+	buildResult, err := build.StartAndScheduleBuild(
 		ctx,
 		buildService,
 		app,
 		rev,
 		input.ImageTag,
-		build.StartOptions{},
+		build.StartOptions{
+			BuildConfigID: input.BuildConfigID,
+		},
 	)
 	if err != nil {
 		bkerrs.AbortWithErr(c,
@@ -338,7 +375,7 @@ func (h *Handler) CreateBuild(c *gin.Context) {
 	}
 
 	ginutils.OK(c, buildserializer.CreateBuildOutput{
-		Data: new(buildserializer.BuildRecordOutputObj).FromModel(*buildRecord),
+		Data: new(buildserializer.BuildRecordOutputObj).FromModel(*buildResult.Record, buildResult.BuildConfigName),
 	})
 }
 
@@ -352,6 +389,10 @@ var createBuildRules = bkerrs.Rules(
 		}
 		return bkerrs.Wrap(err, bkerrs.ErrCodeInvalidArgument, i18n.Msg("invalid build image configuration"))
 	},
+	bkerrs.WhenIs(imagebuild.ErrInvalidBuildConfigID, bkerrs.ErrCodeInvalidArgument,
+		i18n.Msg("invalid build config ID")),
+	bkerrs.WhenIs(imagebuild.ErrConfigNotFound, bkerrs.ErrCodeNotFound,
+		i18n.Msg("build configuration not found")),
 	bkerrs.WhenIs(build.ErrWorkspaceImageCredentialMissing, bkerrs.ErrCodeInvalidArgument,
 		i18n.Msg("invalid build image configuration")),
 	bkerrs.WhenIs(revision.ErrRequired, bkerrs.ErrCodeInvalidRequest, i18n.Msg("code revision is required")),
@@ -366,20 +407,27 @@ var createBuildRules = bkerrs.Rules(
 //	@Produce		json
 //	@Security		BkUserInfo
 //	@Security		BkUserCredential
-//	@Param			appID	path		string	true	"应用 ID"
+//	@Param			appID			path		string	true	"应用 ID"
+//	@Param			buildConfigID	query		string	false	"构建配置 ID（留空使用应用默认配置）"
 //	@Param			revisionType	query		string	false	"代码来源类型 branch / tag / commit（仅 custom 类型使用）"
 //	@Param			revision		query		string	false	"分支名 / Tag 名 / CommitID（仅 custom 类型使用）"
 //	@Param			branch			query		string	false	"兼容字段：按分支检出，revision 为空时生效"
-//	@Success		200		{object}	buildserializer.GetRecommendedImageTagOutput
-//	@Failure		400		{object}	bkerrs.GinErrorOutput
-//	@Failure		404		{object}	bkerrs.GinErrorOutput
-//	@Failure		500		{object}	bkerrs.GinErrorOutput
+//	@Success		200				{object}	buildserializer.GetRecommendedImageTagOutput
+//	@Failure		400				{object}	bkerrs.GinErrorOutput
+//	@Failure		404				{object}	bkerrs.GinErrorOutput
+//	@Failure		500				{object}	bkerrs.GinErrorOutput
 //	@Router			/apps/{appID}/recommended-image-tag [get]
 func (h *Handler) GetRecommendedImageTag(c *gin.Context) {
 	var uriInput buildserializer.AppURIInput
 	var queryInput buildserializer.GetRecommendedImageTagQueryInput
 	if err := ginutils.BindURIQuery(c, &uriInput, &queryInput); err != nil {
 		bkerrs.AbortWithErr(c, err)
+		return
+	}
+
+	configID, err := imagebuild.ParseOptionalBuildConfigID(queryInput.BuildConfigID)
+	if err != nil {
+		bkerrs.AbortInvalidArg(c, err, i18n.Msg("invalid build config ID"))
 		return
 	}
 
@@ -390,7 +438,7 @@ func (h *Handler) GetRecommendedImageTag(c *gin.Context) {
 		return
 	}
 
-	cfg, err := h.buildConfigs().Get(ctx, imagebuild.ByApp(app.ID))
+	cfg, err := imagebuild.GetAppBuildConfig(ctx, h.registry.DB, app.ID, imagebuild.WithConfigID(configID))
 	if err != nil {
 		bkerrs.AbortWithErr(c, pkgerrors.Wrapf(err, "get build config of app %s", app.ID), bkerrs.WhenIs(
 			imagebuild.ErrConfigNotFound, bkerrs.ErrCodeNotFound, i18n.Msg("build configuration not found"),
@@ -432,51 +480,27 @@ func (h *Handler) GetRecommendedImageTag(c *gin.Context) {
 // build config change points the app to a different image repository.
 func (h *Handler) triggerSnapshotRefreshOnConfigChange(
 	ctx context.Context,
-	appID string,
-	oldCfg, newCfg *imagebuild.Config,
+	app *bkmsapp.Application,
+	oldCfg, newCfg *imagebuild.AppBuildConfig,
 ) error {
-	app, err := store.Of(h.registry.DB, bkmsapp.AppMeta).Get(ctx, bkmsapp.ByID(appID))
+	snapshotService := snapshot.NewService(h.registry.DB)
+	oldRepo, err := snapshotService.ResolveRepoKeyFromConfig(ctx, oldCfg, app)
 	if err != nil {
-		return pkgerrors.Wrapf(err, "get app %s", appID)
+		return pkgerrors.Wrapf(err, "compute old repoKey for app %s", app.ID)
 	}
 
-	oldRepoKey, err := computeRepoKeyFromConfig(ctx, h.registry.DB, oldCfg, app)
+	newRepo, err := snapshotService.ResolveRepoKeyFromConfig(ctx, newCfg, app)
 	if err != nil {
-		return pkgerrors.Wrapf(err, "compute old repoKey for app %s", appID)
+		return pkgerrors.Wrapf(err, "compute new repoKey for app %s", app.ID)
 	}
-	newRepoKey, err := computeRepoKeyFromConfig(ctx, h.registry.DB, newCfg, app)
-	if err != nil {
-		return pkgerrors.Wrapf(err, "compute new repoKey for app %s", appID)
-	}
-	if oldRepoKey == newRepoKey {
+
+	if oldRepo.RepoKey == newRepo.RepoKey {
 		return nil
 	}
 
-	snapshotService := snapshot.NewService(h.registry.DB)
-	if _, err = snapshotService.RefreshAppSnapshots(context.WithoutCancel(ctx), appID); err != nil {
-		return pkgerrors.Wrapf(err, "refresh snapshots on config change for app %s", appID)
+	if _, err = snapshotService.RefreshAppSnapshots(ctx, app.ID); err != nil {
+		return pkgerrors.Wrapf(err, "refresh snapshots on config change for app %s", app.ID)
 	}
+
 	return nil
-}
-
-// computeRepoKeyFromConfig resolves the effective image repository from a build
-// config and turns it into the repo key used by snapshot storage.
-func computeRepoKeyFromConfig(
-	ctx context.Context,
-	db *mongo.Database,
-	cfg *imagebuild.Config,
-	app *bkmsapp.Application,
-) (string, error) {
-	if cfg == nil {
-		return "", nil
-	}
-	if app == nil {
-		return "", pkgerrors.New("app is nil")
-	}
-
-	info, err := imagebuild.ResolveImageRepoInfo(ctx, db, cfg, app.WorkspaceID, app.Name)
-	if err != nil {
-		return "", pkgerrors.Wrap(err, "resolve image repo info")
-	}
-	return snapshot.GenerateRepoKey(info.RepoName, info.Username, info.Password), nil
 }

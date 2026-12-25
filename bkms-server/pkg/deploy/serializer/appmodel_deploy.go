@@ -19,6 +19,7 @@
 package serializer
 
 import (
+	"context"
 	"time"
 
 	"github.com/samber/lo"
@@ -140,6 +141,8 @@ type CreateAppModelDeployInput struct {
 	TrafficLaneName string `json:"trafficLaneName"`
 	// 部署的镜像版本
 	ImageTag string `json:"imageTag" binding:"required"`
+	// 是否仅更新配置。为 true 时，镜像仓库和 Tag 必须与当前工作负载一致
+	ConfigOnly bool `json:"configOnly,omitempty"`
 	// 副本数量；不传时保持当前副本数：工作负载已存在时沿用集群中的副本数，否则使用环境生效规格中的副本数。
 	// 环境启用自动扩缩容（GPA）时，副本数由 GPA 管理，传入的值可能被忽略
 	Replicas *int32 `json:"replicas" binding:"omitempty,gte=1"`
@@ -186,7 +189,7 @@ type AppModelDeployRecordOutputObj struct {
 	ImageTag  string `json:"imageTag"`
 	// 兼容字段：供前端迁移期使用，待前端全部改用 deploySource 后删除。
 	IsBuildAutoDeploy bool `json:"isBuildAutoDeploy"`
-	// 部署来源
+	// 部署来源：directDeploy 直接部署 / buildAutoDeploy 构建+部署 / crossEnvDeploy 跨环境部署
 	DeploySource string `json:"deploySource"`
 	// 代码来源类型 branch / tag / commit；历史记录为 branch
 	RevisionType string `json:"revisionType"`
@@ -211,7 +214,10 @@ type AppModelDeployRecordOutputObj struct {
 }
 
 // FromModel converts an AppModel deploy record to output.
-func (o *AppModelDeployRecordOutputObj) FromModel(record appmodeldeploy.Record) *AppModelDeployRecordOutputObj {
+func (o *AppModelDeployRecordOutputObj) FromModel(
+	ctx context.Context,
+	record appmodeldeploy.Record,
+) *AppModelDeployRecordOutputObj {
 	o.ID = record.ID.Hex()
 	o.ClusterID = record.ClusterID
 	o.Namespace = record.Namespace
@@ -221,7 +227,10 @@ func (o *AppModelDeployRecordOutputObj) FromModel(record appmodeldeploy.Record) 
 	// 当 Extras 中标记为 buildAutoDeploy 时，再补充修订和 commitID。
 	// 历史记录只有 buildBranch，按分支还原
 	o.DeploySource = appmodeldeploy.DeploySourceDirectDeploy
-	if record.Extras[appmodeldeploy.ExtraKeyDeploySource] == appmodeldeploy.DeploySourceBuildAutoDeploy {
+	switch record.Extras[appmodeldeploy.ExtraKeyDeploySource] {
+	case appmodeldeploy.DeploySourceCrossEnvDeploy:
+		o.DeploySource = appmodeldeploy.DeploySourceCrossEnvDeploy
+	case appmodeldeploy.DeploySourceBuildAutoDeploy:
 		o.IsBuildAutoDeploy = true
 		o.DeploySource = appmodeldeploy.DeploySourceBuildAutoDeploy
 		rev := revision.Presented(
@@ -236,7 +245,8 @@ func (o *AppModelDeployRecordOutputObj) FromModel(record appmodeldeploy.Record) 
 	}
 	o.Replicas = record.Replicas
 	o.ReleaseMode = string(record.GetReleaseMode())
-	o.ReleaseStrategyName = lo.FromPtr(record.ReleaseStrategy).Name
+	strategy := lo.FromPtr(record.ReleaseStrategy)
+	o.ReleaseStrategyName = releasestrategyserializer.StrategyDisplayName(ctx, strategy.ID, strategy.Name)
 	kind, _ := record.MainWorkload()
 	o.WorkloadKind = kind
 	o.Message = record.Message
@@ -376,7 +386,10 @@ type BatchReleaseProgressOutputObj struct {
 
 // FromModel converts a batch release deploy record to progress output.
 // 记录尚无进度（轮询任务未写入）时，批次状态视为 pending，新镜像取部署记录的镜像
-func (o *BatchReleaseProgressOutputObj) FromModel(record *appmodeldeploy.Record) *BatchReleaseProgressOutputObj {
+func (o *BatchReleaseProgressOutputObj) FromModel(
+	ctx context.Context,
+	record *appmodeldeploy.Record,
+) *BatchReleaseProgressOutputObj {
 	progress := lo.FromPtrOr(record.BatchProgress, appmodeldeploy.BatchProgress{
 		BatchPhase:  batchrelease.BatchPhasePending,
 		Replicas:    record.Replicas,
@@ -387,7 +400,7 @@ func (o *BatchReleaseProgressOutputObj) FromModel(record *appmodeldeploy.Record)
 		DeployID:                record.ID.Hex(),
 		Status:                  string(record.Status),
 		StrategyID:              strategy.ID,
-		StrategyName:            strategy.Name,
+		StrategyName:            releasestrategyserializer.StrategyDisplayName(ctx, strategy.ID, strategy.Name),
 		Batches:                 releasestrategyserializer.NewBatchOutputObjs(strategy.Batches),
 		CurrentBatchIndex:       progress.CurrentBatchIndex,
 		BatchPhase:              string(progress.BatchPhase),

@@ -50,11 +50,11 @@
       >
         <Select.Option
           id="single"
-          :name="$t('环境')"
+          :name="singleModeName"
         />
         <Select.Option
           id="multi"
-          :name="$t('多环境')"
+          :name="multiModeName"
         />
       </Select>
       <div
@@ -92,13 +92,6 @@
                   >
                     {{ getEnvTypeConfig(selectedMultiEnvItems[index])?.name || '' }}
                   </Tag>
-                  <Tag
-                    v-if="isFeatureEnv(selectedMultiEnvItems[index])"
-                    class="bg-bkms-cyan-6 text-bkms-cyan-2"
-                    size="small"
-                  >
-                    {{ $t('特性') }}
-                  </Tag>
                 </span>
               </Tag>
             </template>
@@ -123,13 +116,6 @@
               size="small"
             >
               {{ envTypeMap[selectedEnvItem.type]?.name || '' }}
-            </Tag>
-            <Tag
-              v-if="isFeatureEnv(selectedEnvItem)"
-              class="bg-bkms-cyan-6 text-bkms-cyan-2 shrink-0 pointer-events-none"
-              size="small"
-            >
-              {{ $t('特性') }}
             </Tag>
           </span>
           <span
@@ -268,13 +254,6 @@
                     />
                   </span>
                   <span class="truncate">{{ env.displayName }}</span>
-                  <Tag
-                    v-if="isFeatureEnv(env)"
-                    class="bg-bkms-cyan-6 text-bkms-cyan-2 ml-[4px] shrink-0"
-                    size="small"
-                  >
-                    {{ $t('特性') }}
-                  </Tag>
                 </div>
                 <Done
                   v-if="mode === 'multi' && isSelected(env)"
@@ -373,7 +352,7 @@
   import { useDeployEnvStore } from '~/stores/deploy-env';
 
   import type { AppDeployedEnvOutputObj } from '~/@types/v1/app';
-  import type { EnvOutput } from '~/@types/v1/env';
+  import type { EnvOutput, ListAppEnvsRequest } from '~/@types/v1/env';
 
   interface Emits {
     (e: 'update:modelValue', value: string): void;
@@ -421,6 +400,8 @@
     modelValues?: string[];
     /** 是否允许切换单选/多选模式 */
     multiSelectable?: boolean;
+    /** 权限过滤：view 仅返回部署管理可查看环境，deploy 仅返回可部署环境；不传返回全部可用环境 */
+    perm?: ListAppEnvsRequest['perm'];
     /** 下拉面板宽度，默认 4 列为 800、2 列为 560 */
     popoverWidth?: number;
     /** 单选值暂未出现在环境列表时，是否保留外部传入值 */
@@ -449,7 +430,11 @@
 
   const envStore = useDeployEnvStore();
   const appDetailStore = useAppDetail();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isEnglish = computed(() => locale.value.startsWith('en'));
+  // 模式切换宽度只够放下中文「环境 / 多环境」，英文用缩写避免被截成 Envir...
+  const singleModeName = computed(() => (isEnglish.value ? 'env' : t('环境')));
+  const multiModeName = computed(() => (isEnglish.value ? 'Multi' : t('多环境')));
   const { getDeployStatusInfo } = useDeployStatusMap();
   const { isEnvVisible, isRestricted, visibleEnvNames } = useAppVisibleEnvs();
   const isEditingVisibleEnvs = ref(false);
@@ -746,6 +731,7 @@
     }
     const list = await EnvService.listAppEnvs({
       appID,
+      ...(props.perm ? { perm: props.perm } : {}),
     }).catch(() => []);
     if (request !== envListRequest || appID !== appDetailStore.appID) return false;
     envList.value = sortEnvList(list);
@@ -817,11 +803,11 @@
       if (fallbackName) handleEnvChange(fallbackName);
       return;
     }
-    const exists = selectableEnvList.value.some(env => env.name === envName);
-    if (!exists && props.preserveMissingModelValue && !kindEnvList.value.some(env => env.name === envName)) {
-      emits('update:modelValue', envName);
+    if (!kindEnvList.value.some(env => env.name === envName)) {
+      handleEnvChange(getFallbackEnvName());
       return;
     }
+    const exists = selectableEnvList.value.some(env => env.name === envName);
     const preserveCurrent = exists || props.preserveMissingModelValue || !props.filterVisibleEnvs;
     handleEnvChange(preserveCurrent ? envName : getFallbackEnvName());
   }
@@ -830,6 +816,14 @@
   async function refresh() {
     await Promise.all([getDeployStatuses(), handleGetEnvList()]);
   }
+
+  /** 权限过滤参数变化时重新拉取环境列表 */
+  watch(
+    () => props.perm,
+    () => {
+      if (appDetailStore.appID) void handleGetEnvList();
+    },
+  );
 
   /** 监听 appID 变化，重新拉取该应用在各环境的部署状态 */
   watch(

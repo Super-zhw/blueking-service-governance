@@ -30,7 +30,6 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/app/appcfg"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/clusteraddon"
 	envmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/env/model"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/core/workspace"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy"
 	deployappmodel "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/appmodel"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/deploy/releasestrategy"
@@ -42,7 +41,6 @@ import (
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/store"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/appmodel"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/appmodelcore/workload"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/image/registry"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/workload/image/snapshot"
 )
 
@@ -51,12 +49,25 @@ type DeployParams struct {
 	EnvName         string
 	TrafficLaneName string
 	ImageTag        string
+	ConfigOnly      bool
 	UpdateStrategy  string
 	// Replicas 副本数，为 nil 时保持当前副本数
 	Replicas            *int32
 	BuildAutoDeployInfo *deployappmodel.BuildAutoDeployInfo
+	// DeploySource 部署来源，写入部署记录 Extras；为空时按直接部署展示，有 BuildAutoDeployInfo 时固定为构建+部署
+	DeploySource string
 	// ReleaseStrategy 按该发布策略分批更新；为 nil 时一次更新全部实例
 	ReleaseStrategy *releasestrategy.ReleaseStrategy
+}
+
+// InstancesUpdateParams 更新全部实例镜像所需参数
+type InstancesUpdateParams struct {
+	EnvName         string
+	TrafficLaneName string
+	ImageTag        string
+	UpdateStrategy  string
+	// DeploySource 部署来源，写入部署记录 Extras；为空时按直接部署展示
+	DeploySource string
 }
 
 // Service 负责 appmodel 部署相关编排，不负责权限校验与任务投递
@@ -121,52 +132,33 @@ func (s *Service) Deploy(ctx context.Context, app *bkmsapp.Application, params D
 		return "", errors.Wrap(err, "get env")
 	}
 
+	updateStrategy := params.UpdateStrategy
+	if updateStrategy == "" {
+		updateStrategy = string(tkex.RollingGameDeploymentUpdateStrategyType)
+	}
+	deployer := s.newDeployer(app)
+	image, err := deployer.ResolveImage(ctx, params.ImageTag, params.ConfigOnly, params.BuildAutoDeployInfo)
+	if err != nil {
+		return "", errors.Wrapf(err, "prepare deployment image for app %s", app.ID)
+	}
+
 	if err = s.runPreDeployChecks(ctx, app, env, params); err != nil {
-		return "", err
+		return "", errors.Wrapf(err, "run pre-deploy checks for app %s", app.ID)
 	}
 
 	appModel, err := store.Of(s.db, appmodel.AppModelMeta).Get(ctx, appmodel.ByApp(app.ID))
 	if err != nil {
 		return "", errors.Wrapf(err, "get app %s model", app.ID)
 	}
-	ws, err := store.Of(s.db, workspace.Meta).Get(ctx, workspace.ByWorkspaceID(app.WorkspaceID))
-	if err != nil {
-		return "", errors.Wrap(err, "get workspace")
-	}
-	imageRegistry, err := store.Of(s.db, registry.ImageRegistryMeta).Get(
-		ctx, registry.ByWorkspaceAndType(ws.ID, ws.ImageRegistryType),
-	)
-	if err != nil {
-		return "", errors.Wrap(err, "get image registry")
-	}
-
-	updateStrategy := params.UpdateStrategy
-	if updateStrategy == "" {
-		updateStrategy = string(tkex.RollingGameDeploymentUpdateStrategyType)
-	}
-	builderService := workload.NewBuilderService(
-		s.appDepsVarReader,
-		s.polarisVarReader,
-		s.db,
-		appcfg.NewMountableFileProvider(s.db),
-	)
-	deployer := deployappmodel.NewDeployer(
-		builderService,
-		s.db,
-		polaris.NewPolarisEnvStateManager(s.db),
-		hostport.NewEnvStateManager(s.db),
-		app,
-	)
 	deployID, err := deployer.Deploy(
 		ctx,
+		image,
 		appModel,
 		env,
-		imageRegistry,
 		params.TrafficLaneName,
-		params.ImageTag,
 		updateStrategy,
 		params.Replicas,
-		params.BuildAutoDeployInfo,
+		deployappmodel.NewDeployExtras(params.DeploySource, params.BuildAutoDeployInfo),
 		params.ReleaseStrategy,
 	)
 	if err != nil {
@@ -174,6 +166,65 @@ func (s *Service) Deploy(ctx context.Context, app *bkmsapp.Application, params D
 	}
 
 	return deployID, nil
+}
+
+// DeployByAppID 通过 appID 装载应用后执行部署
+func (s *Service) DeployByAppID(ctx context.Context, appID string, params DeployParams) (string, error) {
+	app, err := s.appStore.Get(ctx, bkmsapp.ByID(appID))
+	if err != nil {
+		return "", errors.Wrapf(err, "get app %s", appID)
+	}
+	return s.Deploy(ctx, app, params)
+}
+
+// UpdateAllInstances 按更新策略更新环境全部实例的镜像，其余配置沿用当前部署；视为一次部署，返回新部署记录的 ID。
+// 下发前执行与重新部署相同的部署前检查（含生产环境镜像晋级）。
+// 最新部署记录不是已部署状态时返回 deployappmodel.ErrEnvNotDeployed，
+// 主工作负载不支持原地更新时返回 deployappmodel.ErrWorkloadNotSupportInplace
+func (s *Service) UpdateAllInstances(
+	ctx context.Context,
+	app *bkmsapp.Application,
+	params InstancesUpdateParams,
+) (string, error) {
+	env, err := s.envStore.Get(ctx, envmodel.AppEnvByName(app.WorkspaceID, app.ID, params.EnvName))
+	if err != nil {
+		return "", errors.Wrap(err, "get env")
+	}
+	if err = s.runPreDeployChecks(ctx, app, env, DeployParams{
+		EnvName:         params.EnvName,
+		TrafficLaneName: params.TrafficLaneName,
+		ImageTag:        params.ImageTag,
+	}); err != nil {
+		return "", err
+	}
+	deployID, err := s.newDeployer(app).UpdateInstances(
+		ctx,
+		params.EnvName,
+		params.TrafficLaneName,
+		params.ImageTag,
+		params.UpdateStrategy,
+		params.DeploySource,
+		nil,
+	)
+	if err != nil {
+		return "", errors.Wrap(err, "update appmodel instances")
+	}
+	return deployID, nil
+}
+
+func (s *Service) newDeployer(app *bkmsapp.Application) *deployappmodel.Deployer {
+	return deployappmodel.NewDeployer(
+		workload.NewBuilderService(
+			s.appDepsVarReader,
+			s.polarisVarReader,
+			s.db,
+			appcfg.NewMountableFileProvider(s.db),
+		),
+		s.db,
+		polaris.NewPolarisEnvStateManager(s.db),
+		hostport.NewEnvStateManager(s.db),
+		app,
+	)
 }
 
 func (s *Service) runPreDeployChecks(
@@ -217,13 +268,4 @@ func (s *Service) checkRequiredClusterAddons(
 		return &clusteraddon.RequiredAddonsNotInstalledError{Missing: missing}
 	}
 	return nil
-}
-
-// DeployByAppID 通过 appID 装载应用后执行部署
-func (s *Service) DeployByAppID(ctx context.Context, appID string, params DeployParams) (string, error) {
-	app, err := s.appStore.Get(ctx, bkmsapp.ByID(appID))
-	if err != nil {
-		return "", errors.Wrapf(err, "get app %s", appID)
-	}
-	return s.Deploy(ctx, app, params)
 }

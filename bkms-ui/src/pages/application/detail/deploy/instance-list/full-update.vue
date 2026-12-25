@@ -158,32 +158,11 @@
         </Form.FormItem>
 
         <template v-if="formModel.updateContent === 'both'">
-          <Form.FormItem
-            :label="$t('镜像来源')"
-            required
-          >
-            <Button.ButtonGroup class="flex items-center">
-              <Button
-                class="flex-1"
-                :selected="imageSource === 'image'"
-                @click="handleChangeImageSource('image')"
-              >
-                {{ $t('已构建镜像') }}
-              </Button>
-              <Button
-                v-bk-tooltips="{
-                  content: $t('生产类型环境只能部署已经晋级的镜像 Tag'),
-                  disabled: !isProdEnv,
-                }"
-                class="flex-1"
-                :disabled="isProdEnv"
-                :selected="imageSource === 'code'"
-                @click="handleChangeImageSource('code')"
-              >
-                {{ $t('从源码构建') }}
-              </Button>
-            </Button.ButtonGroup>
-          </Form.FormItem>
+          <ImageSourceField
+            :is-prod-env="isProdEnv"
+            :model-value="imageSource"
+            @update:model-value="handleChangeImageSource"
+          />
           <CodeRevisionField
             v-if="imageSource === 'code'"
             ref="branchSelectRef"
@@ -249,14 +228,19 @@
       v-if="!showBuildLog"
       #footer
     >
-      <Button
+      <PermissionButton
         class="mr-[10px]"
         :loading="loading || (formModel.updateContent !== 'image' && autoScaleLoading)"
+        :permission="{
+          loading: permission.loading,
+          disabled: !permission.allowed,
+          tooltip: permission.message,
+        }"
         theme="primary"
         @click="handleDeploy"
       >
         {{ $t('部署') }}
-      </Button>
+      </PermissionButton>
       <Button
         :loading="loading"
         @click="handleClose"
@@ -274,6 +258,7 @@
   import { useI18n } from 'vue-i18n';
   import { InstanceService } from '~/api/modules/v1';
   import { RELEASE_MODE } from '~/common/enums/deploy';
+  import { PERMISSION_KEY } from '~/common/permissions';
   import { type RevisionType, revisionRequestFields } from '~/components/code-revision/revision';
   import SvgIcon from '~/components/svg-icon.vue';
   import { isAppModelAppType } from '~/composables/app-type';
@@ -283,12 +268,14 @@
   import useIsFederationEnv from '~/composables/use-is-federation-env';
   import useLeaveConfirm from '~/composables/use-leave-confirm';
   import { useRecommendTag } from '~/composables/use-recommend-tag';
+  import { useSpaceRolePermission } from '~/composables/use-space-role-permission';
   import ImageSelect from '~/pages/application/components/image-select.vue';
   import AutoScaleTag from '~/pages/application/detail/components/auto-scale-tag.vue';
   import BuildLogPanel from '~/pages/application/detail/components/view-build-log/build-log-panel.vue';
   import { useAppDetail } from '~/stores/app-detail';
   import { useTrpcDeployStore } from '~/stores/trpc-deploy';
 
+  import ImageSourceField from '../image-source-field.vue';
   import ReleasePreviewPanel from '../release-preview-panel.vue';
   import ReleaseStrategyField from '../release-strategy-field.vue';
   import { type DeployableAppType, type DeployParams, useDeployAPIs } from '../use-deploy';
@@ -319,8 +306,10 @@
   const trpcDeployStore = useTrpcDeployStore();
   const appDetailStore = useAppDetail();
   const { checkDeployEnv, getEnvDeployDisabledReason } = useAppVisibleEnvs();
+  const { getPermission } = useSpaceRolePermission();
   const deployDisabledReason = computed(() => getEnvDeployDisabledReason(trpcDeployStore.curEnvItem));
   const isFederationEnv = useIsFederationEnv(() => trpcDeployStore.curEnvItem);
+  const permission = computed(() => getPermission(PERMISSION_KEY.ENV_DEPLOY, trpcDeployStore.curEnvItem));
   /** 「仅镜像（原地重启）」不可用的原因：联邦集群不支持该操作，灰度进行中原位重启会打断本次灰度。 */
   const inplaceRestartDisabledReason = computed(() => {
     if (isFederationEnv.value) return t('联邦集群不支持原地重启');
@@ -583,12 +572,14 @@
           status,
         });
       } else {
-        // 已构建镜像 和 “仅配置”均直接部署；“仅配置”的镜像 Tag 已回填为当前部署版本。
+        // Tag 在不同仓库可以同名，仅配置更新还需要服务端核对正在运行的完整镜像
         // 已构建镜像 + 分批发布 + 已选策略时透传发布策略；构建部署接口无该字段。
         if (formModel.releaseMode === RELEASE_MODE.CANARY && formModel.releaseStrategyID) {
           params.releaseStrategyID = formModel.releaseStrategyID;
         }
-        await deployAPIs.createDeployDirectly!(params);
+        await deployAPIs.createDeployDirectly!(
+          formModel.updateContent === 'config' ? { ...params, configOnly: true } : params,
+        );
       }
       return true;
     } catch (error) {

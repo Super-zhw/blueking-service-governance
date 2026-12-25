@@ -28,6 +28,10 @@ export interface FrontendFeaturesOutput {
    */
   enableKubeInsight?: boolean;
   /**
+   * 是否启用工作空间启停时联动启停关联平台资源（蓝盾、监控），为 false 时前端隐藏关联资源启停入口
+   */
+  enableLinkedSystemResStateChange?: boolean;
+  /**
    * 是否为多租户模式。为 true 时前端需要展示租户信息、按用户所属租户选择和展示用户
    */
   enableMultiTenantMode?: boolean;
@@ -45,23 +49,4 @@ export interface FrontendFeaturesOutput {
    * 所有集群都使用平台托管接入点
    */
   polarisWorkspaceAccessPoint?: boolean;
-  /**
-   * 已启用的代码源，按配置中的顺序
-   */
-  sourceProviders?: SourceProviderOutput[];
-}
-
-export interface SourceProviderOutput {
-  /**
-   * 展示名
-   */
-  displayName?: string;
-  /**
-   * 名称，即代码库配置的 type
-   */
-  name?: string;
-  /**
-   * 托管平台类型：bare_git 任意 Git 仓库（账号密码可选）/ bkci_git 蓝盾 OAuth 授权的 Git 仓库
-   */
-  spec?: "bare_git" | "bkci_git";
 }

@@ -25,6 +25,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/pkg/errors"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/config"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/infras/account/auth"
@@ -151,7 +152,7 @@ var _ = Describe("parseRepositoryRefs", func() {
 
 var _ = Describe("StubApiClient repository refs", func() {
 	It("should return branch refs", func() {
-		client := NewStub(auth.User{ID: "tester"})
+		client := NewStub(auth.NewUserByID("tester"))
 
 		refs, err := client.ListRepositoryBranches(
 			context.Background(), "demo", "repo-1", "NAME", "release", 1, 20,
@@ -162,7 +163,7 @@ var _ = Describe("StubApiClient repository refs", func() {
 	})
 
 	It("should return tag refs", func() {
-		client := NewStub(auth.User{ID: "tester"})
+		client := NewStub(auth.NewUserByID("tester"))
 
 		refs, err := client.ListRepositoryTags(context.Background(), "demo", "repo-1", "ID", "v1", 1, 20)
 		Expect(err).NotTo(HaveOccurred())
@@ -182,7 +183,7 @@ var _ = Describe("StubApiClient repository refs", func() {
 	)
 
 	It("should return stable unique repository ids for different repositories", func() {
-		client := NewStub(auth.User{ID: "tester"})
+		client := NewStub(auth.NewUserByID("tester"))
 
 		repoID1, err := client.CreateRepository(
 			context.Background(), "demo", CreateRepositoryOptions{
@@ -352,10 +353,7 @@ var _ = Describe("ApiClient", func() {
 		config.G.BkApiStages.BkCI = "prod"
 		DeferCleanup(func() { config.G = original })
 
-		client, err := New(auth.User{
-			ID:   "7bahiycwyprugcwn",
-			Cred: auth.UserCredential{BkToken: "token"},
-		})
+		client, err := New(auth.NewUserByID("7bahiycwyprugcwn", auth.UserCredential{BkToken: "token"}))
 		Expect(err).NotTo(HaveOccurred())
 		return client
 	}
@@ -382,7 +380,103 @@ var _ = Describe("ApiClient", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(proj.ID).To(Equal("pid"))
 		Expect(proj.Code).To(Equal("system.demo"))
+		Expect(proj.Enabled).To(BeNil())
 	})
+
+	It("parses project enabled state", func() {
+		client := newClientWithServer(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"code":0,"data":{"projectCode":"demo","enabled":true}}`))
+		})
+
+		proj, err := client.GetProject(context.Background(), "demo")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(proj.Enabled).To(HaveValue(BeTrue()))
+	})
+
+	It("sets project enabled state with PUT request", func() {
+		gotReq := make(chan *http.Request, 1)
+		client := newClientWithServer(func(w http.ResponseWriter, r *http.Request) {
+			gotReq <- r
+			_, _ = w.Write([]byte(`{"status":0,"data":true}`))
+		})
+
+		Expect(client.SetProjectEnabled(context.Background(), "bkms-demo", false)).To(Succeed())
+
+		req := <-gotReq
+		Expect(req.Method).To(Equal(http.MethodPut))
+		Expect(req.URL.Path).To(HaveSuffix("/v4/apigw-user/projects/project/bkms-demo/enable"))
+		Expect(req.URL.Query().Get("enabled")).To(Equal("false"))
+	})
+
+	It("returns APIError with request id on http failure", func() {
+		client := newClientWithServer(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("X-Bkapi-Request-Id", "req-1")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"status":2119020,"message":"no permission"}`))
+		})
+
+		err := client.SetProjectEnabled(context.Background(), "bkms-demo", true)
+
+		var apiErr *APIError
+		Expect(errors.As(err, &apiErr)).To(BeTrue())
+		Expect(apiErr.HTTPStatus).To(Equal(http.StatusForbidden))
+		Expect(apiErr.Message).To(Equal("no permission"))
+		Expect(apiErr.RequestID).To(Equal("req-1"))
+	})
+
+	It("returns APIError on business failure", func() {
+		client := newClientWithServer(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"status":2119001,"message":"project not exist","requestId":"req-2"}`))
+		})
+
+		err := client.SetProjectEnabled(context.Background(), "bkms-demo", true)
+
+		var apiErr *APIError
+		Expect(errors.As(err, &apiErr)).To(BeTrue())
+		Expect(apiErr.Status).To(Equal(ProjectNotExistStatus))
+		Expect(apiErr.RequestID).To(Equal("req-2"))
+	})
+
+	DescribeTable("CredentialExists",
+		func(statusCode int, body string, expectedAccessible bool) {
+			client := newClientWithServer(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(statusCode)
+				_, _ = w.Write([]byte(body))
+			})
+
+			accessible, err := client.CredentialExists(context.Background(), "demo", "cred-1")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(accessible).To(Equal(expectedAccessible))
+		},
+		Entry("returns true when credential exists", http.StatusOK, `{"status":0,"data":null}`, true),
+		Entry("returns false when credential not found", http.StatusNotFound, `{"status":0}`, false),
+		Entry("returns false when querying is forbidden", http.StatusForbidden,
+			`{"status":2119020,"message":"no permission"}`, false),
+	)
+
+	DescribeTable("GetRepository parses hash id and type with fallbacks",
+		func(body, expectedID, expectedType string) {
+			client := newClientWithServer(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(body))
+			})
+
+			repo, err := client.GetRepository(context.Background(), "demo", "input-id")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(repo.ID).To(Equal(expectedID))
+			Expect(repo.Type).To(Equal(expectedType))
+		},
+		Entry("parses repoHashId and scmCode from repository detail",
+			`{"status":0,"data":{"repoHashId":"8Y6m","aliasName":"git:g/r",`+
+				`"url":"https://git.woa.com/g/r.git","scmCode":"CODE_TGIT"}}`,
+			"8Y6m", "CODE_TGIT"),
+		Entry("parses repositoryHashId and type for list-like responses",
+			`{"status":0,"data":{"repositoryHashId":"n12V","aliasName":"git:g/r",`+
+				`"url":"https://git.woa.com/g/r.git","type":"CODE_TGIT"}}`,
+			"n12V", "CODE_TGIT"),
+		Entry("falls back to the requested hash id when the response has none",
+			`{"status":0,"data":{"aliasName":"git:g/r","url":"https://git.woa.com/g/r.git"}}`,
+			"input-id", ""),
+	)
 
 	It("parses agent node status with agentHashId distinct from nodeHashId", func() {
 		// 状态接口的 nodeStatus 是中文文案，在线只看 agentStatus

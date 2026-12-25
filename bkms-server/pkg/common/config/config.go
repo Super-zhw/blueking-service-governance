@@ -47,6 +47,8 @@ const (
 	DefaultHTTPServerIdleTimeout = 120
 	// DefaultHTTPServerShutdownTimeout 是进程退出时等待 HTTP Server 优雅关闭的最长时间，单位：秒
 	DefaultHTTPServerShutdownTimeout = 30
+	// defaultTenantID 单租户模式下的默认租户 ID，与 infras/tenant.DefaultTenantID 保持一致（避免循环依赖）
+	defaultTenantID = "default"
 )
 
 // use a single instance of Validate, it caches struct info
@@ -78,6 +80,10 @@ func Load(ctx context.Context, cfgFile string) (*Config, error) {
 		cfg.Encrypt.Secret = string(bytes)
 	}
 
+	if err := validate.Struct(cfg.BkApp); err != nil {
+		return nil, errors.Wrap(err, "validate BkAppConfig")
+	}
+
 	if err := validate.Struct(cfg.Metrics); err != nil {
 		return nil, errors.Wrap(err, "validate MetricsConfig")
 	}
@@ -90,16 +96,16 @@ func Load(ctx context.Context, cfgFile string) (*Config, error) {
 		return nil, errors.Wrap(err, "validate HelmConfig")
 	}
 
+	if err := cfg.ImageBuild.BaseImageRegistry.normalizeAndValidate(); err != nil {
+		return nil, errors.Wrap(err, "validate imageBuild.baseImageRegistry")
+	}
+
 	// Set default values
 	cfg.Account.AuthEnvName = cmp.Or(cfg.Account.AuthEnvName, "prod")
 	cfg.Account.BackendType = cmp.Or(cfg.Account.BackendType, AuthBackendBkToken)
 
 	if err := validate.Struct(cfg.Account); err != nil {
 		return nil, errors.Wrap(err, "validate AccountConfig")
-	}
-
-	if !cfg.Account.UseSSMTokenService() && cfg.Account.AuthBaseURL == "" {
-		return nil, errors.New("account.authBaseURL is required unless backendType is bk_token and ssmBaseURL is set")
 	}
 
 	if err := validate.Struct(cfg.FeatureIntegrations); err != nil {
@@ -111,11 +117,18 @@ func Load(ctx context.Context, cfgFile string) (*Config, error) {
 		return nil, errors.Wrap(err, "validate BCSConfig")
 	}
 
+	// 先校验多租户强约束（backendType / ssmBaseURL），避免多租户缺 ssmBaseURL 时被下方的 authBaseURL 兜底校验误导
+	if err := validateTenantDependencies(&cfg); err != nil {
+		return nil, err
+	}
+	if !cfg.Account.UseSSMTokenService() && cfg.Account.AuthBaseURL == "" {
+		return nil, errors.New("account.authBaseURL is required unless backendType is bk_token and ssmBaseURL is set")
+	}
 	if err := validateBkLoginDependencies(&cfg); err != nil {
 		return nil, err
 	}
-	if err := validateTenantDependencies(&cfg); err != nil {
-		return nil, err
+	if err := validatePlatformAccount(&cfg); err != nil {
+		return nil, errors.Wrap(err, "validate PlatformAccountConfig")
 	}
 	if err := ValidateSourceProviders(cfg.SourceProviders); err != nil {
 		return nil, errors.Wrap(err, "validate sourceProviders")
@@ -186,18 +199,42 @@ func setDefaultConfigValues(vp *viper.Viper) {
 	vp.SetDefault("httpServer.shutdownTimeout", DefaultHTTPServerShutdownTimeout)
 }
 
+// validatePlatformAccount 校验平台级虚拟账号配置：启用时至少配置一个租户账号，
+// 每项必填 tenantID / username / accessToken，tenantID 不可重复；单租户模式下必须包含 default 租户。
+func validatePlatformAccount(cfg *Config) error {
+	if !cfg.PlatformAccount.Enabled {
+		return nil
+	}
+	accounts := cfg.PlatformAccount.Accounts
+	if len(accounts) == 0 {
+		return errors.New("at least one platform account is required when platformAccount.enabled is true")
+	}
+	for i, acc := range accounts {
+		if err := validate.Struct(acc); err != nil {
+			return errors.Wrapf(err, "platformAccount.accounts[%d]", i)
+		}
+	}
+	if dup := lo.FindDuplicatesBy(accounts, func(a PlatformAccountItem) string { return a.TenantID }); len(dup) > 0 {
+		return errors.Errorf("duplicated platform account tenantID %s", dup[0].TenantID)
+	}
+	if !cfg.Tenant.EnableMultiTenantMode {
+		if _, ok := cfg.PlatformAccount.AccountForTenant(defaultTenantID); !ok {
+			return errors.Errorf(
+				"platformAccount.accounts must include tenantID %q when tenant.enableMultiTenantMode is false",
+				defaultTenantID,
+			)
+		}
+	}
+	return nil
+}
+
 func validateBkLoginDependencies(cfg *Config) error {
-	if !cfg.FeatureIntegrations.EnableBkLoginUserinfoAuth || cfg.Account.BackendType != AuthBackendBkToken {
+	if cfg.FeatureIntegrations.DisableBkLoginUserinfoAuth || cfg.Account.BackendType != AuthBackendBkToken {
 		return nil
 	}
 	if cfg.BkPlatUrls.BkApiUrlTmpl == "" {
 		return errors.New(
-			"bkPlatUrls.bkApiUrlTmpl is required when featureIntegrations.enableBkLoginUserinfoAuth is enabled",
-		)
-	}
-	if cfg.BkApp.Code == "" || cfg.BkApp.Secret == "" {
-		return errors.New(
-			"bkApp.code and bkApp.secret are required when featureIntegrations.enableBkLoginUserinfoAuth is enabled",
+			"bkPlatUrls.bkApiUrlTmpl is required unless featureIntegrations.disableBkLoginUserinfoAuth is true",
 		)
 	}
 	return nil
@@ -207,10 +244,15 @@ func validateTenantDependencies(cfg *Config) error {
 	if !cfg.Tenant.EnableMultiTenantMode {
 		return nil
 	}
-	if !cfg.FeatureIntegrations.EnableBkUserTenantVerify {
-		return errors.New(
-			"featureIntegrations.enableBkUserTenantVerify is required when tenant.enableMultiTenantMode is enabled",
+	if cfg.Account.BackendType != AuthBackendBkToken {
+		return errors.Errorf(
+			"account.backendType must be %q when tenant.enableMultiTenantMode is enabled, got %q",
+			AuthBackendBkToken,
+			cfg.Account.BackendType,
 		)
+	}
+	if cfg.Account.SSMBaseURL == "" {
+		return errors.New("account.ssmBaseURL is required when tenant.enableMultiTenantMode is enabled")
 	}
 	if cfg.BkPlatUrls.BkApiUrlTmpl == "" {
 		return errors.New("bkPlatUrls.bkApiUrlTmpl is required when tenant.enableMultiTenantMode is enabled")

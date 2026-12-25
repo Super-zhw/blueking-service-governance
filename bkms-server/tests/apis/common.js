@@ -23,21 +23,13 @@ const {userInfo} = require('./helpers/tenancy');
  * Authentication headers shared by all API-test helpers. The API-test config
  * allows these headers to directly set the authenticated user.
  *
- * Helpers send requests with axios, which skips the collection pre-request
- * script, so the tenant header set there must be added here as well.
- *
  * @returns {Object<string, string>}
  */
 function authHeaders() {
-  const headers = {
+  return {
     'X-Bk-Authed-User-Info': userInfo('api-test-user'),
     'X-Bk-Authed-User-Credential': '{"bkTicket": "xxx"}'
   };
-  const tenantID = bru.getVar('apiTestTenantID');
-  if (tenantID) {
-    headers['X-Bk-Tenant-Id'] = tenantID;
-  }
-  return headers;
 }
 
 /**
@@ -958,8 +950,20 @@ async function createBKMSApp(options = {}) {
   }
 }
 
+// 空间配置只需要仓库前缀，应用使用完整路径。端口可以包含冒号，镜像名不能包含 Tag 或摘要
+function getWorkloadImageRepository() {
+  const imageRepository = bru.getProcessEnv('BKMS_APITEST_WORKLOAD_IMAGE') || '';
+  const slash = imageRepository.lastIndexOf('/');
+  const name = imageRepository.slice(slash + 1);
+  if (slash <= 0 || !name || /[:@]/.test(name)) {
+    throw new Error(`BKMS_APITEST_WORKLOAD_IMAGE must be a tag-less <registry>/<name>, got: ${imageRepository}`);
+  }
+  return {registry: imageRepository.slice(0, slash), imageRepository};
+}
+
 module.exports = {
   authHeaders,
+  getWorkloadImageRepository,
   sleep,
   createAppConfigFile,
   updateAppConfigFileContent,

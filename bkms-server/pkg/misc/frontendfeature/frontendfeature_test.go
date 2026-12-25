@@ -28,7 +28,6 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/config"
-	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/common/testutil"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/frontendfeature"
 	"github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/frontendfeature/handler"
 	slz "github.com/TencentBlueKing/blueking-service-governance/bkms-server/pkg/misc/frontendfeature/serializer"
@@ -61,11 +60,9 @@ var _ = Describe("GetFrontendFeatures", func() {
 		Expect(features.PolarisWorkspaceAccessPoint).To(BeFalse())
 	})
 
-	It("should only enable BSCP and KubeInsight with an empty config", func() {
+	It("should only enable independent BkRepo with an empty config", func() {
 		Expect(getFeatures(config.Config{})).To(Equal(&slz.FrontendFeaturesOutput{
-			EnableBSCP:        true,
-			EnableKubeInsight: true,
-			SourceProviders:   []*slz.SourceProviderOutput{},
+			EnableIndependentBkRepo: true,
 		}))
 	})
 
@@ -73,32 +70,21 @@ var _ = Describe("GetFrontendFeatures", func() {
 		features := getFeatures(config.Config{
 			Tenant: config.TenantConfig{EnableMultiTenantMode: true},
 			FeatureIntegrations: config.FeatureIntegrationsConfig{
-				EnableIndependentBkRepo:    true,
-				EnableGoProxyBuildArgsTips: true,
-				DisableBSCP:                true,
-				DisableKubeInsight:         true,
+				DisableIndependentBkRepo:         true,
+				EnableGoProxyBuildArgsTips:       true,
+				EnableBSCP:                       true,
+				EnableKubeInsight:                true,
+				EnableLinkedSystemResStateChange: true,
 			},
 			BCS: config.BCSConfig{WeTermEnvID: "env-1"},
 		})
 		Expect(features).To(Equal(&slz.FrontendFeaturesOutput{
-			EnableMultiTenantMode:      true,
-			EnableIndependentBkRepo:    true,
-			EnableWeTerm:               true,
-			EnableGoProxyBuildArgsTips: true,
-			SourceProviders:            []*slz.SourceProviderOutput{},
-		}))
-	})
-
-	It("should return enabled source providers in the configured order", func() {
-		bkciGit, bareGit := testutil.BkCIGitSourceProvider(), testutil.BareGitSourceProvider()
-		disabled := bareGit
-		disabled.Name, disabled.Enabled = "Disabled", false
-		features := getFeatures(config.Config{
-			SourceProviders: []config.SourceProviderConfig{bareGit, disabled, bkciGit},
-		})
-		Expect(features.SourceProviders).To(Equal([]*slz.SourceProviderOutput{
-			{Name: bareGit.Name, Spec: bareGit.Spec, DisplayName: bareGit.Label},
-			{Name: bkciGit.Name, Spec: bkciGit.Spec, DisplayName: bkciGit.Label},
+			EnableMultiTenantMode:            true,
+			EnableWeTerm:                     true,
+			EnableBSCP:                       true,
+			EnableKubeInsight:                true,
+			EnableLinkedSystemResStateChange: true,
+			EnableGoProxyBuildArgsTips:       true,
 		}))
 	})
 })

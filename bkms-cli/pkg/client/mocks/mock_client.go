@@ -901,7 +901,7 @@ func (_c *MockClient_CreateBKMSApp_Call) RunAndReturn(run func(ctx context.Conte
 }
 
 // CreateBKMSAppDeploy provides a mock function for the type MockClient
-func (_mock *MockClient) CreateBKMSAppDeploy(ctx context.Context, appID string, envName string, opts client.AppModelDeployOptions) error {
+func (_mock *MockClient) CreateBKMSAppDeploy(ctx context.Context, appID string, envName string, opts client.BKMSAppDeployOptions) error {
 	ret := _mock.Called(ctx, appID, envName, opts)
 
 	if len(ret) == 0 {
@@ -909,7 +909,7 @@ func (_mock *MockClient) CreateBKMSAppDeploy(ctx context.Context, appID string, 
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, client.AppModelDeployOptions) error); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, client.BKMSAppDeployOptions) error); ok {
 		r0 = returnFunc(ctx, appID, envName, opts)
 	} else {
 		r0 = ret.Error(0)
@@ -926,12 +926,12 @@ type MockClient_CreateBKMSAppDeploy_Call struct {
 //   - ctx context.Context
 //   - appID string
 //   - envName string
-//   - opts client.AppModelDeployOptions
+//   - opts client.BKMSAppDeployOptions
 func (_e *MockClient_Expecter) CreateBKMSAppDeploy(ctx any, appID any, envName any, opts any) *MockClient_CreateBKMSAppDeploy_Call {
 	return &MockClient_CreateBKMSAppDeploy_Call{Call: _e.mock.On("CreateBKMSAppDeploy", ctx, appID, envName, opts)}
 }
 
-func (_c *MockClient_CreateBKMSAppDeploy_Call) Run(run func(ctx context.Context, appID string, envName string, opts client.AppModelDeployOptions)) *MockClient_CreateBKMSAppDeploy_Call {
+func (_c *MockClient_CreateBKMSAppDeploy_Call) Run(run func(ctx context.Context, appID string, envName string, opts client.BKMSAppDeployOptions)) *MockClient_CreateBKMSAppDeploy_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
@@ -945,9 +945,9 @@ func (_c *MockClient_CreateBKMSAppDeploy_Call) Run(run func(ctx context.Context,
 		if args[2] != nil {
 			arg2 = args[2].(string)
 		}
-		var arg3 client.AppModelDeployOptions
+		var arg3 client.BKMSAppDeployOptions
 		if args[3] != nil {
-			arg3 = args[3].(client.AppModelDeployOptions)
+			arg3 = args[3].(client.BKMSAppDeployOptions)
 		}
 		run(
 			arg0,
@@ -964,7 +964,7 @@ func (_c *MockClient_CreateBKMSAppDeploy_Call) Return(err error) *MockClient_Cre
 	return _c
 }
 
-func (_c *MockClient_CreateBKMSAppDeploy_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, opts client.AppModelDeployOptions) error) *MockClient_CreateBKMSAppDeploy_Call {
+func (_c *MockClient_CreateBKMSAppDeploy_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, opts client.BKMSAppDeployOptions) error) *MockClient_CreateBKMSAppDeploy_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -1968,6 +1968,92 @@ func (_c *MockClient_DevModePublishPreflight_Call) RunAndReturn(run func(ctx con
 	return _c
 }
 
+// DownloadAppInstanceLogs provides a mock function for the type MockClient
+func (_mock *MockClient) DownloadAppInstanceLogs(ctx context.Context, appID string, envName string, instanceID string, opts client.DownloadAppInstanceLogsOptions) (*client.DownloadAppInstanceLogsOutput, error) {
+	ret := _mock.Called(ctx, appID, envName, instanceID, opts)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DownloadAppInstanceLogs")
+	}
+
+	var r0 *client.DownloadAppInstanceLogsOutput
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string, client.DownloadAppInstanceLogsOptions) (*client.DownloadAppInstanceLogsOutput, error)); ok {
+		return returnFunc(ctx, appID, envName, instanceID, opts)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string, client.DownloadAppInstanceLogsOptions) *client.DownloadAppInstanceLogsOutput); ok {
+		r0 = returnFunc(ctx, appID, envName, instanceID, opts)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*client.DownloadAppInstanceLogsOutput)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string, string, client.DownloadAppInstanceLogsOptions) error); ok {
+		r1 = returnFunc(ctx, appID, envName, instanceID, opts)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockClient_DownloadAppInstanceLogs_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DownloadAppInstanceLogs'
+type MockClient_DownloadAppInstanceLogs_Call struct {
+	*mock.Call
+}
+
+// DownloadAppInstanceLogs is a helper method to define mock.On call
+//   - ctx context.Context
+//   - appID string
+//   - envName string
+//   - instanceID string
+//   - opts client.DownloadAppInstanceLogsOptions
+func (_e *MockClient_Expecter) DownloadAppInstanceLogs(ctx any, appID any, envName any, instanceID any, opts any) *MockClient_DownloadAppInstanceLogs_Call {
+	return &MockClient_DownloadAppInstanceLogs_Call{Call: _e.mock.On("DownloadAppInstanceLogs", ctx, appID, envName, instanceID, opts)}
+}
+
+func (_c *MockClient_DownloadAppInstanceLogs_Call) Run(run func(ctx context.Context, appID string, envName string, instanceID string, opts client.DownloadAppInstanceLogsOptions)) *MockClient_DownloadAppInstanceLogs_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
+		var arg4 client.DownloadAppInstanceLogsOptions
+		if args[4] != nil {
+			arg4 = args[4].(client.DownloadAppInstanceLogsOptions)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+			arg4,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_DownloadAppInstanceLogs_Call) Return(downloadAppInstanceLogsOutput *client.DownloadAppInstanceLogsOutput, err error) *MockClient_DownloadAppInstanceLogs_Call {
+	_c.Call.Return(downloadAppInstanceLogsOutput, err)
+	return _c
+}
+
+func (_c *MockClient_DownloadAppInstanceLogs_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, instanceID string, opts client.DownloadAppInstanceLogsOptions) (*client.DownloadAppInstanceLogsOutput, error)) *MockClient_DownloadAppInstanceLogs_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ExchangeBkTicketForToken provides a mock function for the type MockClient
 func (_mock *MockClient) ExchangeBkTicketForToken(username string, bkTicket string) (string, error) {
 	ret := _mock.Called(username, bkTicket)
@@ -2682,6 +2768,80 @@ func (_c *MockClient_GetAppDetail_Call) RunAndReturn(run func(ctx context.Contex
 	return _c
 }
 
+// GetAppEnvGPAConfig provides a mock function for the type MockClient
+func (_mock *MockClient) GetAppEnvGPAConfig(ctx context.Context, appID string, envName string) (*client.GPAConfig, error) {
+	ret := _mock.Called(ctx, appID, envName)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetAppEnvGPAConfig")
+	}
+
+	var r0 *client.GPAConfig
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) (*client.GPAConfig, error)); ok {
+		return returnFunc(ctx, appID, envName)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) *client.GPAConfig); ok {
+		r0 = returnFunc(ctx, appID, envName)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*client.GPAConfig)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string) error); ok {
+		r1 = returnFunc(ctx, appID, envName)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockClient_GetAppEnvGPAConfig_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetAppEnvGPAConfig'
+type MockClient_GetAppEnvGPAConfig_Call struct {
+	*mock.Call
+}
+
+// GetAppEnvGPAConfig is a helper method to define mock.On call
+//   - ctx context.Context
+//   - appID string
+//   - envName string
+func (_e *MockClient_Expecter) GetAppEnvGPAConfig(ctx any, appID any, envName any) *MockClient_GetAppEnvGPAConfig_Call {
+	return &MockClient_GetAppEnvGPAConfig_Call{Call: _e.mock.On("GetAppEnvGPAConfig", ctx, appID, envName)}
+}
+
+func (_c *MockClient_GetAppEnvGPAConfig_Call) Run(run func(ctx context.Context, appID string, envName string)) *MockClient_GetAppEnvGPAConfig_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_GetAppEnvGPAConfig_Call) Return(gPAConfig *client.GPAConfig, err error) *MockClient_GetAppEnvGPAConfig_Call {
+	_c.Call.Return(gPAConfig, err)
+	return _c
+}
+
+func (_c *MockClient_GetAppEnvGPAConfig_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string) (*client.GPAConfig, error)) *MockClient_GetAppEnvGPAConfig_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // GetAppIDAutoSuffix provides a mock function for the type MockClient
 func (_mock *MockClient) GetAppIDAutoSuffix(ctx context.Context) (string, error) {
 	ret := _mock.Called(ctx)
@@ -3028,6 +3188,74 @@ func (_c *MockClient_GetEnv_Call) RunAndReturn(run func(ctx context.Context, env
 	return _c
 }
 
+// GetEnvApmTelemetry provides a mock function for the type MockClient
+func (_mock *MockClient) GetEnvApmTelemetry(ctx context.Context, envID string) (*client.EnvApmTelemetry, error) {
+	ret := _mock.Called(ctx, envID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetEnvApmTelemetry")
+	}
+
+	var r0 *client.EnvApmTelemetry
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) (*client.EnvApmTelemetry, error)); ok {
+		return returnFunc(ctx, envID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) *client.EnvApmTelemetry); ok {
+		r0 = returnFunc(ctx, envID)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*client.EnvApmTelemetry)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = returnFunc(ctx, envID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockClient_GetEnvApmTelemetry_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetEnvApmTelemetry'
+type MockClient_GetEnvApmTelemetry_Call struct {
+	*mock.Call
+}
+
+// GetEnvApmTelemetry is a helper method to define mock.On call
+//   - ctx context.Context
+//   - envID string
+func (_e *MockClient_Expecter) GetEnvApmTelemetry(ctx any, envID any) *MockClient_GetEnvApmTelemetry_Call {
+	return &MockClient_GetEnvApmTelemetry_Call{Call: _e.mock.On("GetEnvApmTelemetry", ctx, envID)}
+}
+
+func (_c *MockClient_GetEnvApmTelemetry_Call) Run(run func(ctx context.Context, envID string)) *MockClient_GetEnvApmTelemetry_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_GetEnvApmTelemetry_Call) Return(envApmTelemetry *client.EnvApmTelemetry, err error) *MockClient_GetEnvApmTelemetry_Call {
+	_c.Call.Return(envApmTelemetry, err)
+	return _c
+}
+
+func (_c *MockClient_GetEnvApmTelemetry_Call) RunAndReturn(run func(ctx context.Context, envID string) (*client.EnvApmTelemetry, error)) *MockClient_GetEnvApmTelemetry_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // GetEnvByName provides a mock function for the type MockClient
 func (_mock *MockClient) GetEnvByName(ctx context.Context, workspaceID string, envName string) (*client.Env, error) {
 	ret := _mock.Called(ctx, workspaceID, envName)
@@ -3166,6 +3394,160 @@ func (_c *MockClient_GetRainbowTConf_Call) Return(rainbowTConfOutput *client.Rai
 }
 
 func (_c *MockClient_GetRainbowTConf_Call) RunAndReturn(run func(ctx context.Context, appID string) (*client.RainbowTConfOutput, error)) *MockClient_GetRainbowTConf_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// GetRolloutProgress provides a mock function for the type MockClient
+func (_mock *MockClient) GetRolloutProgress(ctx context.Context, appID string, envName string, trafficLaneName string) (*client.RolloutProgress, error) {
+	ret := _mock.Called(ctx, appID, envName, trafficLaneName)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetRolloutProgress")
+	}
+
+	var r0 *client.RolloutProgress
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string) (*client.RolloutProgress, error)); ok {
+		return returnFunc(ctx, appID, envName, trafficLaneName)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string) *client.RolloutProgress); ok {
+		r0 = returnFunc(ctx, appID, envName, trafficLaneName)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*client.RolloutProgress)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string, string) error); ok {
+		r1 = returnFunc(ctx, appID, envName, trafficLaneName)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockClient_GetRolloutProgress_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetRolloutProgress'
+type MockClient_GetRolloutProgress_Call struct {
+	*mock.Call
+}
+
+// GetRolloutProgress is a helper method to define mock.On call
+//   - ctx context.Context
+//   - appID string
+//   - envName string
+//   - trafficLaneName string
+func (_e *MockClient_Expecter) GetRolloutProgress(ctx any, appID any, envName any, trafficLaneName any) *MockClient_GetRolloutProgress_Call {
+	return &MockClient_GetRolloutProgress_Call{Call: _e.mock.On("GetRolloutProgress", ctx, appID, envName, trafficLaneName)}
+}
+
+func (_c *MockClient_GetRolloutProgress_Call) Run(run func(ctx context.Context, appID string, envName string, trafficLaneName string)) *MockClient_GetRolloutProgress_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_GetRolloutProgress_Call) Return(rolloutProgress *client.RolloutProgress, err error) *MockClient_GetRolloutProgress_Call {
+	_c.Call.Return(rolloutProgress, err)
+	return _c
+}
+
+func (_c *MockClient_GetRolloutProgress_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, trafficLaneName string) (*client.RolloutProgress, error)) *MockClient_GetRolloutProgress_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// GetRolloutStrategy provides a mock function for the type MockClient
+func (_mock *MockClient) GetRolloutStrategy(ctx context.Context, workspaceID string, strategyID string) (*client.RolloutStrategy, error) {
+	ret := _mock.Called(ctx, workspaceID, strategyID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetRolloutStrategy")
+	}
+
+	var r0 *client.RolloutStrategy
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) (*client.RolloutStrategy, error)); ok {
+		return returnFunc(ctx, workspaceID, strategyID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string) *client.RolloutStrategy); ok {
+		r0 = returnFunc(ctx, workspaceID, strategyID)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*client.RolloutStrategy)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string) error); ok {
+		r1 = returnFunc(ctx, workspaceID, strategyID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockClient_GetRolloutStrategy_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetRolloutStrategy'
+type MockClient_GetRolloutStrategy_Call struct {
+	*mock.Call
+}
+
+// GetRolloutStrategy is a helper method to define mock.On call
+//   - ctx context.Context
+//   - workspaceID string
+//   - strategyID string
+func (_e *MockClient_Expecter) GetRolloutStrategy(ctx any, workspaceID any, strategyID any) *MockClient_GetRolloutStrategy_Call {
+	return &MockClient_GetRolloutStrategy_Call{Call: _e.mock.On("GetRolloutStrategy", ctx, workspaceID, strategyID)}
+}
+
+func (_c *MockClient_GetRolloutStrategy_Call) Run(run func(ctx context.Context, workspaceID string, strategyID string)) *MockClient_GetRolloutStrategy_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_GetRolloutStrategy_Call) Return(rolloutStrategy *client.RolloutStrategy, err error) *MockClient_GetRolloutStrategy_Call {
+	_c.Call.Return(rolloutStrategy, err)
+	return _c
+}
+
+func (_c *MockClient_GetRolloutStrategy_Call) RunAndReturn(run func(ctx context.Context, workspaceID string, strategyID string) (*client.RolloutStrategy, error)) *MockClient_GetRolloutStrategy_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -4041,6 +4423,92 @@ func (_c *MockClient_ListAppImages_Call) RunAndReturn(run func(ctx context.Conte
 	return _c
 }
 
+// ListAppInstanceLogs provides a mock function for the type MockClient
+func (_mock *MockClient) ListAppInstanceLogs(ctx context.Context, appID string, envName string, instanceID string, opts client.ListAppInstanceLogsOptions) ([]client.LogEntry, error) {
+	ret := _mock.Called(ctx, appID, envName, instanceID, opts)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListAppInstanceLogs")
+	}
+
+	var r0 []client.LogEntry
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string, client.ListAppInstanceLogsOptions) ([]client.LogEntry, error)); ok {
+		return returnFunc(ctx, appID, envName, instanceID, opts)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string, client.ListAppInstanceLogsOptions) []client.LogEntry); ok {
+		r0 = returnFunc(ctx, appID, envName, instanceID, opts)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]client.LogEntry)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string, string, client.ListAppInstanceLogsOptions) error); ok {
+		r1 = returnFunc(ctx, appID, envName, instanceID, opts)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockClient_ListAppInstanceLogs_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListAppInstanceLogs'
+type MockClient_ListAppInstanceLogs_Call struct {
+	*mock.Call
+}
+
+// ListAppInstanceLogs is a helper method to define mock.On call
+//   - ctx context.Context
+//   - appID string
+//   - envName string
+//   - instanceID string
+//   - opts client.ListAppInstanceLogsOptions
+func (_e *MockClient_Expecter) ListAppInstanceLogs(ctx any, appID any, envName any, instanceID any, opts any) *MockClient_ListAppInstanceLogs_Call {
+	return &MockClient_ListAppInstanceLogs_Call{Call: _e.mock.On("ListAppInstanceLogs", ctx, appID, envName, instanceID, opts)}
+}
+
+func (_c *MockClient_ListAppInstanceLogs_Call) Run(run func(ctx context.Context, appID string, envName string, instanceID string, opts client.ListAppInstanceLogsOptions)) *MockClient_ListAppInstanceLogs_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
+		var arg4 client.ListAppInstanceLogsOptions
+		if args[4] != nil {
+			arg4 = args[4].(client.ListAppInstanceLogsOptions)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+			arg4,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_ListAppInstanceLogs_Call) Return(logEntrys []client.LogEntry, err error) *MockClient_ListAppInstanceLogs_Call {
+	_c.Call.Return(logEntrys, err)
+	return _c
+}
+
+func (_c *MockClient_ListAppInstanceLogs_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, instanceID string, opts client.ListAppInstanceLogsOptions) ([]client.LogEntry, error)) *MockClient_ListAppInstanceLogs_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListAppInstances provides a mock function for the type MockClient
 func (_mock *MockClient) ListAppInstances(ctx context.Context, appID string, envName string, opts client.ListAppInstancesOptions) (*client.PaginatedInstances, error) {
 	ret := _mock.Called(ctx, appID, envName, opts)
@@ -4258,23 +4726,23 @@ func (_c *MockClient_ListApps_Call) RunAndReturn(run func(ctx context.Context, w
 }
 
 // ListBKMSAppDeployRecords provides a mock function for the type MockClient
-func (_mock *MockClient) ListBKMSAppDeployRecords(ctx context.Context, appID string, envName string, keyword string, trafficLaneName string) ([]client.AppModelDeployRecord, error) {
+func (_mock *MockClient) ListBKMSAppDeployRecords(ctx context.Context, appID string, envName string, keyword string, trafficLaneName string) ([]client.BKMSAppDeployRecord, error) {
 	ret := _mock.Called(ctx, appID, envName, keyword, trafficLaneName)
 
 	if len(ret) == 0 {
 		panic("no return value specified for ListBKMSAppDeployRecords")
 	}
 
-	var r0 []client.AppModelDeployRecord
+	var r0 []client.BKMSAppDeployRecord
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string, string) ([]client.AppModelDeployRecord, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string, string) ([]client.BKMSAppDeployRecord, error)); ok {
 		return returnFunc(ctx, appID, envName, keyword, trafficLaneName)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string, string) []client.AppModelDeployRecord); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string, string) []client.BKMSAppDeployRecord); ok {
 		r0 = returnFunc(ctx, appID, envName, keyword, trafficLaneName)
 	} else {
 		if ret.Get(0) != nil {
-			r0 = ret.Get(0).([]client.AppModelDeployRecord)
+			r0 = ret.Get(0).([]client.BKMSAppDeployRecord)
 		}
 	}
 	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string, string, string) error); ok {
@@ -4333,12 +4801,12 @@ func (_c *MockClient_ListBKMSAppDeployRecords_Call) Run(run func(ctx context.Con
 	return _c
 }
 
-func (_c *MockClient_ListBKMSAppDeployRecords_Call) Return(appModelDeployRecords []client.AppModelDeployRecord, err error) *MockClient_ListBKMSAppDeployRecords_Call {
-	_c.Call.Return(appModelDeployRecords, err)
+func (_c *MockClient_ListBKMSAppDeployRecords_Call) Return(bKMSAppDeployRecords []client.BKMSAppDeployRecord, err error) *MockClient_ListBKMSAppDeployRecords_Call {
+	_c.Call.Return(bKMSAppDeployRecords, err)
 	return _c
 }
 
-func (_c *MockClient_ListBKMSAppDeployRecords_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, keyword string, trafficLaneName string) ([]client.AppModelDeployRecord, error)) *MockClient_ListBKMSAppDeployRecords_Call {
+func (_c *MockClient_ListBKMSAppDeployRecords_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, keyword string, trafficLaneName string) ([]client.BKMSAppDeployRecord, error)) *MockClient_ListBKMSAppDeployRecords_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -4701,6 +5169,86 @@ func (_c *MockClient_ListEnvs_Call) RunAndReturn(run func(ctx context.Context, w
 	return _c
 }
 
+// ListEvents provides a mock function for the type MockClient
+func (_mock *MockClient) ListEvents(ctx context.Context, appID string, envName string, opts client.ListEventsOptions) (*client.ListEventsOutput, error) {
+	ret := _mock.Called(ctx, appID, envName, opts)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListEvents")
+	}
+
+	var r0 *client.ListEventsOutput
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, client.ListEventsOptions) (*client.ListEventsOutput, error)); ok {
+		return returnFunc(ctx, appID, envName, opts)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, client.ListEventsOptions) *client.ListEventsOutput); ok {
+		r0 = returnFunc(ctx, appID, envName, opts)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*client.ListEventsOutput)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, string, client.ListEventsOptions) error); ok {
+		r1 = returnFunc(ctx, appID, envName, opts)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockClient_ListEvents_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListEvents'
+type MockClient_ListEvents_Call struct {
+	*mock.Call
+}
+
+// ListEvents is a helper method to define mock.On call
+//   - ctx context.Context
+//   - appID string
+//   - envName string
+//   - opts client.ListEventsOptions
+func (_e *MockClient_Expecter) ListEvents(ctx any, appID any, envName any, opts any) *MockClient_ListEvents_Call {
+	return &MockClient_ListEvents_Call{Call: _e.mock.On("ListEvents", ctx, appID, envName, opts)}
+}
+
+func (_c *MockClient_ListEvents_Call) Run(run func(ctx context.Context, appID string, envName string, opts client.ListEventsOptions)) *MockClient_ListEvents_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 client.ListEventsOptions
+		if args[3] != nil {
+			arg3 = args[3].(client.ListEventsOptions)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_ListEvents_Call) Return(listEventsOutput *client.ListEventsOutput, err error) *MockClient_ListEvents_Call {
+	_c.Call.Return(listEventsOutput, err)
+	return _c
+}
+
+func (_c *MockClient_ListEvents_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, opts client.ListEventsOptions) (*client.ListEventsOutput, error)) *MockClient_ListEvents_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListHelmDeployRecords provides a mock function for the type MockClient
 func (_mock *MockClient) ListHelmDeployRecords(ctx context.Context, appID string, envName string, trafficLaneName string, keyword string) ([]client.HelmDeployRecord, error) {
 	ret := _mock.Called(ctx, appID, envName, trafficLaneName, keyword)
@@ -4855,6 +5403,74 @@ func (_c *MockClient_ListPublicEnvVars_Call) RunAndReturn(run func(ctx context.C
 	return _c
 }
 
+// ListRolloutStrategies provides a mock function for the type MockClient
+func (_mock *MockClient) ListRolloutStrategies(ctx context.Context, workspaceID string) ([]client.RolloutStrategy, error) {
+	ret := _mock.Called(ctx, workspaceID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListRolloutStrategies")
+	}
+
+	var r0 []client.RolloutStrategy
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) ([]client.RolloutStrategy, error)); ok {
+		return returnFunc(ctx, workspaceID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) []client.RolloutStrategy); ok {
+		r0 = returnFunc(ctx, workspaceID)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]client.RolloutStrategy)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = returnFunc(ctx, workspaceID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockClient_ListRolloutStrategies_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListRolloutStrategies'
+type MockClient_ListRolloutStrategies_Call struct {
+	*mock.Call
+}
+
+// ListRolloutStrategies is a helper method to define mock.On call
+//   - ctx context.Context
+//   - workspaceID string
+func (_e *MockClient_Expecter) ListRolloutStrategies(ctx any, workspaceID any) *MockClient_ListRolloutStrategies_Call {
+	return &MockClient_ListRolloutStrategies_Call{Call: _e.mock.On("ListRolloutStrategies", ctx, workspaceID)}
+}
+
+func (_c *MockClient_ListRolloutStrategies_Call) Run(run func(ctx context.Context, workspaceID string)) *MockClient_ListRolloutStrategies_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_ListRolloutStrategies_Call) Return(rolloutStrategys []client.RolloutStrategy, err error) *MockClient_ListRolloutStrategies_Call {
+	_c.Call.Return(rolloutStrategys, err)
+	return _c
+}
+
+func (_c *MockClient_ListRolloutStrategies_Call) RunAndReturn(run func(ctx context.Context, workspaceID string) ([]client.RolloutStrategy, error)) *MockClient_ListRolloutStrategies_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListTrpcAdminCmds provides a mock function for the type MockClient
 func (_mock *MockClient) ListTrpcAdminCmds(ctx context.Context, appID string, envName string, instanceIDs []string) ([]string, error) {
 	ret := _mock.Called(ctx, appID, envName, instanceIDs)
@@ -4931,6 +5547,74 @@ func (_c *MockClient_ListTrpcAdminCmds_Call) Return(strings []string, err error)
 }
 
 func (_c *MockClient_ListTrpcAdminCmds_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, instanceIDs []string) ([]string, error)) *MockClient_ListTrpcAdminCmds_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ListWorkspaceApms provides a mock function for the type MockClient
+func (_mock *MockClient) ListWorkspaceApms(ctx context.Context, workspaceID string) ([]client.WorkspaceApm, error) {
+	ret := _mock.Called(ctx, workspaceID)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListWorkspaceApms")
+	}
+
+	var r0 []client.WorkspaceApm
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) ([]client.WorkspaceApm, error)); ok {
+		return returnFunc(ctx, workspaceID)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string) []client.WorkspaceApm); ok {
+		r0 = returnFunc(ctx, workspaceID)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).([]client.WorkspaceApm)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = returnFunc(ctx, workspaceID)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockClient_ListWorkspaceApms_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListWorkspaceApms'
+type MockClient_ListWorkspaceApms_Call struct {
+	*mock.Call
+}
+
+// ListWorkspaceApms is a helper method to define mock.On call
+//   - ctx context.Context
+//   - workspaceID string
+func (_e *MockClient_Expecter) ListWorkspaceApms(ctx any, workspaceID any) *MockClient_ListWorkspaceApms_Call {
+	return &MockClient_ListWorkspaceApms_Call{Call: _e.mock.On("ListWorkspaceApms", ctx, workspaceID)}
+}
+
+func (_c *MockClient_ListWorkspaceApms_Call) Run(run func(ctx context.Context, workspaceID string)) *MockClient_ListWorkspaceApms_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_ListWorkspaceApms_Call) Return(workspaceApms []client.WorkspaceApm, err error) *MockClient_ListWorkspaceApms_Call {
+	_c.Call.Return(workspaceApms, err)
+	return _c
+}
+
+func (_c *MockClient_ListWorkspaceApms_Call) RunAndReturn(run func(ctx context.Context, workspaceID string) ([]client.WorkspaceApm, error)) *MockClient_ListWorkspaceApms_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -5147,6 +5831,81 @@ func (_c *MockClient_OpenPortForwardTunnel_Call) Return(readWriteCloser io.ReadW
 }
 
 func (_c *MockClient_OpenPortForwardTunnel_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, opts client.PortForwardTunnelOptions) (io.ReadWriteCloser, error)) *MockClient_OpenPortForwardTunnel_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// OperateRollout provides a mock function for the type MockClient
+func (_mock *MockClient) OperateRollout(ctx context.Context, appID string, envName string, trafficLaneName string, action string) error {
+	ret := _mock.Called(ctx, appID, envName, trafficLaneName, action)
+
+	if len(ret) == 0 {
+		panic("no return value specified for OperateRollout")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, string, string, string) error); ok {
+		r0 = returnFunc(ctx, appID, envName, trafficLaneName, action)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// MockClient_OperateRollout_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'OperateRollout'
+type MockClient_OperateRollout_Call struct {
+	*mock.Call
+}
+
+// OperateRollout is a helper method to define mock.On call
+//   - ctx context.Context
+//   - appID string
+//   - envName string
+//   - trafficLaneName string
+//   - action string
+func (_e *MockClient_Expecter) OperateRollout(ctx any, appID any, envName any, trafficLaneName any, action any) *MockClient_OperateRollout_Call {
+	return &MockClient_OperateRollout_Call{Call: _e.mock.On("OperateRollout", ctx, appID, envName, trafficLaneName, action)}
+}
+
+func (_c *MockClient_OperateRollout_Call) Run(run func(ctx context.Context, appID string, envName string, trafficLaneName string, action string)) *MockClient_OperateRollout_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 string
+		if args[2] != nil {
+			arg2 = args[2].(string)
+		}
+		var arg3 string
+		if args[3] != nil {
+			arg3 = args[3].(string)
+		}
+		var arg4 string
+		if args[4] != nil {
+			arg4 = args[4].(string)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+			arg3,
+			arg4,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_OperateRollout_Call) Return(err error) *MockClient_OperateRollout_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *MockClient_OperateRollout_Call) RunAndReturn(run func(ctx context.Context, appID string, envName string, trafficLaneName string, action string) error) *MockClient_OperateRollout_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -6654,6 +7413,80 @@ func (_c *MockClient_UpdateAppStartCommand_Call) Return(err error) *MockClient_U
 }
 
 func (_c *MockClient_UpdateAppStartCommand_Call) RunAndReturn(run func(ctx context.Context, appID string, appType string, body any) error) *MockClient_UpdateAppStartCommand_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// UpdateEnvApmTelemetry provides a mock function for the type MockClient
+func (_mock *MockClient) UpdateEnvApmTelemetry(ctx context.Context, envID string, body client.UpdateEnvApmTelemetryBody) (*client.UpdateEnvApmTelemetryResult, error) {
+	ret := _mock.Called(ctx, envID, body)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UpdateEnvApmTelemetry")
+	}
+
+	var r0 *client.UpdateEnvApmTelemetryResult
+	var r1 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, client.UpdateEnvApmTelemetryBody) (*client.UpdateEnvApmTelemetryResult, error)); ok {
+		return returnFunc(ctx, envID, body)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, string, client.UpdateEnvApmTelemetryBody) *client.UpdateEnvApmTelemetryResult); ok {
+		r0 = returnFunc(ctx, envID, body)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*client.UpdateEnvApmTelemetryResult)
+		}
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, string, client.UpdateEnvApmTelemetryBody) error); ok {
+		r1 = returnFunc(ctx, envID, body)
+	} else {
+		r1 = ret.Error(1)
+	}
+	return r0, r1
+}
+
+// MockClient_UpdateEnvApmTelemetry_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateEnvApmTelemetry'
+type MockClient_UpdateEnvApmTelemetry_Call struct {
+	*mock.Call
+}
+
+// UpdateEnvApmTelemetry is a helper method to define mock.On call
+//   - ctx context.Context
+//   - envID string
+//   - body client.UpdateEnvApmTelemetryBody
+func (_e *MockClient_Expecter) UpdateEnvApmTelemetry(ctx any, envID any, body any) *MockClient_UpdateEnvApmTelemetry_Call {
+	return &MockClient_UpdateEnvApmTelemetry_Call{Call: _e.mock.On("UpdateEnvApmTelemetry", ctx, envID, body)}
+}
+
+func (_c *MockClient_UpdateEnvApmTelemetry_Call) Run(run func(ctx context.Context, envID string, body client.UpdateEnvApmTelemetryBody)) *MockClient_UpdateEnvApmTelemetry_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 string
+		if args[1] != nil {
+			arg1 = args[1].(string)
+		}
+		var arg2 client.UpdateEnvApmTelemetryBody
+		if args[2] != nil {
+			arg2 = args[2].(client.UpdateEnvApmTelemetryBody)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *MockClient_UpdateEnvApmTelemetry_Call) Return(updateEnvApmTelemetryResult *client.UpdateEnvApmTelemetryResult, err error) *MockClient_UpdateEnvApmTelemetry_Call {
+	_c.Call.Return(updateEnvApmTelemetryResult, err)
+	return _c
+}
+
+func (_c *MockClient_UpdateEnvApmTelemetry_Call) RunAndReturn(run func(ctx context.Context, envID string, body client.UpdateEnvApmTelemetryBody) (*client.UpdateEnvApmTelemetryResult, error)) *MockClient_UpdateEnvApmTelemetry_Call {
 	_c.Call.Return(run)
 	return _c
 }

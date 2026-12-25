@@ -20,10 +20,10 @@
   <div class="flex flex-col h-full overflow-hidden">
     <div
       ref="wrapperRef"
-      class="min-h-0 flex-1 overflow-hidden p-[24px]"
+      class="flex min-h-0 flex-1 flex-col overflow-hidden p-[24px]"
     >
       <div
-        class="flex min-h-0 max-h-full flex-col overflow-hidden rounded-bkms-card bkms-bg-card p-[16px] shadow-[0_2px_4px_0_var(--bkms-shadow-card)]"
+        class="flex min-h-0 flex-col overflow-x-hidden overflow-y-auto rounded-bkms-card bkms-bg-card p-[16px] shadow-[0_2px_4px_0_var(--bkms-shadow-card)]"
       >
         <Skeleton
           :loading="loading"
@@ -40,12 +40,14 @@
             </FlexRow>
             <Layout.table />
           </template>
+          <!-- 操作区按内容撑开卡片，空间不足时最多收缩到内容高度与预留高度中的较小值。 -->
           <div
             ref="headerRef"
-            class="flex shrink-0 flex-col gap-[16px]"
+            class="flex basis-[content] flex-col gap-[16px]"
+            :style="{ height: `${headerBaseHeight}px` }"
           >
-            <!-- 北极星待重部署提示 -->
             <PolarisPendingRedeployAlert
+              class="min-h-0"
               :configs="originalList"
               :deploying-env-names="deployingEnvNames"
               :env-list="envList"
@@ -53,7 +55,7 @@
               @go-deploy="handleGoDeploy"
               @refresh="handleRefreshPendingRedeploy"
             />
-            <FlexRow>
+            <FlexRow class="shrink-0">
               <template #left>
                 <Button
                   v-test="'polaris-config-add-button'"
@@ -88,7 +90,7 @@
           <Table
             ref="tableRef"
             v-bkloading="{ loading, zIndex: 8 }"
-            class="bkms-bg-card mt-[16px]"
+            class="bkms-bg-card mt-[16px] shrink-0"
             :data="list"
             :filter-config="{ remote: true }"
             :max-height="tableMaxHeight"
@@ -151,6 +153,19 @@
                 <span>
                   {{ row.polarisNamespace }}
                 </span>
+              </template>
+            </TableColumn>
+            <TableColumn
+              v-if="accessPointEnabled"
+              field="polarisAccessPointID"
+              :label="$t('北极星接入点')"
+              min-width="160"
+            >
+              <template #default="{ row }">
+                {{
+                  (row as PolarisConfigOutputWithAccessPoint).accessPointName ||
+                  getAccessPointName(getConfigAccessPointID(row, envList))
+                }}
               </template>
             </TableColumn>
             <TableColumn
@@ -291,6 +306,7 @@
     <ViewCertificate
       v-model:is-show="isShowViewCertificate"
       :config-name="certificateConfig?.name || ''"
+      :console-u-r-l="certificateConsoleURL"
       :polaris-name="certificateConfig?.polarisName"
       :polaris-namespace="certificateConfig?.polarisNamespace"
       :register-mode="certificateConfig?.registerMode"
@@ -313,7 +329,7 @@
   import { Button, InfoBox, Message, SearchSelect, Tag } from 'bkui-vue';
   import { Plus, Share } from 'bkui-vue/lib/icon';
   import { useI18n } from 'vue-i18n';
-  import { useRoute, useRouter } from 'vue-router';
+  import { useRouter } from 'vue-router';
   import { PolarisConfigOutputObj } from '~/@types/v1/polaris-config';
   import { AppService, PolarisConfigService } from '~/api/modules/v1';
   import { APP_DEPLOY_STATUS } from '~/common/enums/deploy';
@@ -324,12 +340,15 @@
   import { useElementHeight } from '~/composables/use-element-height';
   import useEnvManager, { envTypeMap, envTypeTagClassMap } from '~/composables/use-env-manager';
   import { useErrorHandler } from '~/composables/use-error-handler';
+  import { useGoDeployEnv } from '~/composables/use-go-deploy-env';
+  import usePolarisAccessPoints, {
+    buildPolarisServiceURL,
+    getConfigAccessPointID,
+  } from '~/composables/use-polaris-access-points';
   import useSearchFilter from '~/composables/use-search-filter';
   import { useSearchPlaceholder } from '~/composables/use-search-placeholder';
   import useTableEmpty from '~/composables/use-table-empty';
   import { useAppDetail } from '~/stores/app-detail';
-  import { useDeployEnvStore } from '~/stores/deploy-env';
-  import { useSpaceStore } from '~/stores/space';
 
   import EditPolaris from './edit-polaris.vue';
   import PolarisEnvRedeployMoreTip from './polaris-env-redeploy-more-tip.vue';
@@ -340,6 +359,7 @@
   import ViewCertificate from './view-certificate.vue';
 
   import type { ISearchItem, ISearchValue } from 'bkui-vue/lib/search-select/utils';
+  import type { PolarisConfigOutputWithAccessPoint } from '~/@types/polaris-config-access-point';
   import type { AppDeployedEnvOutputObj } from '~/@types/v1/app';
 
   interface ApiErrorResponse {
@@ -366,15 +386,16 @@
   const POLARIS_DELETE_BLOCKING_STATUSES = ['deployed', 'pendingdelete'];
 
   const { t } = useI18n();
-  const currentRoute = useRoute();
   const router = useRouter();
   const { createPlaceholder } = useSearchPlaceholder();
   const appDetailStore = useAppDetail();
-  const deployEnvStore = useDeployEnvStore();
-  const spaceStore = useSpaceStore();
+  const { prepareDeployEnvSelection } = useGoDeployEnv();
   const { handleError } = useErrorHandler();
 
   const { envList, envNameMapping, getAppEnvList, generateEnvNameMapping } = useEnvManager();
+  const { getAccessPoint, getAccessPointName, accessPointEnabled, isSpaceMode } = usePolarisAccessPoints(
+    () => appDetailStore.appDetail?.workspaceID,
+  );
   const originalList = ref<PolarisConfigOutputObj[]>([]); // 全量数据，表格数据由它派生
 
   /** SearchSelect 数据配置 */
@@ -410,18 +431,34 @@
   const editPolarisData = ref<PolarisConfigOutputObj | undefined>(undefined); // 编辑时的数据
   const associatedEnvConfig = ref<PolarisConfigOutputObj>();
   const certificateConfig = ref<PolarisConfigOutputObj>(); // 查看凭证时的配置
+  /** 查看凭证里「前往北极星」的地址，接入点开关打开时按接入点控制台规则拼接 */
+  const certificateConsoleURL = computed(() => {
+    const config = certificateConfig.value;
+    if (!config?.polarisName || !config?.polarisNamespace) return '';
+    return buildPolarisServiceURL({
+      consoleURL:
+        getAccessPoint(getConfigAccessPointID(config, envList.value))?.consoleURL || import.meta.env.BK_POLARIS_URL,
+      useAccessPointConsole: isSpaceMode.value,
+      namespace: config.polarisNamespace,
+      serviceName: config.polarisName,
+    });
+  });
   const loading = ref(true);
-  /** 可用高度 = 外层容器高度 - 外层与白卡片上下内边距。 */
+  /** 扣除外层上下内边距 48px、卡片上下内边距 32px 和表格上间距 16px。 */
   const wrapperRef = ref<HTMLElement>();
   const { height: wrapperHeight } = useElementHeight(wrapperRef);
-  const availableHeight = computed(() => Math.max(wrapperHeight.value - 64, 0));
-  /** 表格最大高度 = 可用高度 - 操作区高度 - 操作区与表格间距。 */
+  const availableHeight = computed(() => Math.max(wrapperHeight.value - 96, 0));
+  /** 标题、操作栏和间距约 90px，明细通常预留 360px。小窗口按一半高度分配，至少能看到一行明细。 */
+  const headerBaseHeight = computed(() => Math.min(450, Math.max(200, Math.floor(availableHeight.value / 2))));
   const headerRef = ref<HTMLElement>();
   const { height: headerHeight } = useElementHeight(headerRef, {
     defaultHeight: 48,
     watchSource: loading,
   });
-  const tableMaxHeight = computed(() => Math.max(availableHeight.value - headerHeight.value - 16, 0));
+  /** 上方扩展的空间可在翻页时让回配置表，极小窗口下仍保留表头、数据行和分页栏。 */
+  const tableMaxHeight = computed(() =>
+    Math.max(availableHeight.value - Math.min(headerHeight.value, headerBaseHeight.value), 160),
+  );
   const pendingRedeployRefreshing = ref(false);
   const deployingEnvNames = ref<string[]>([]);
   const redeployChecking = ref(false);
@@ -718,18 +755,7 @@
   }
 
   function handleGoDeploy(envName?: string) {
-    const spaceParam = currentRoute.params.space;
-    const space = (Array.isArray(spaceParam) ? spaceParam[0] : spaceParam) || spaceStore.currentSpace;
-    if (envName) {
-      deployEnvStore.updateCurrentEnv(envName);
-      // 部署页会按 `${space}:${appName}` 恢复环境模式；指定环境跳转时同步写成单环境，
-      // 避免新标签页先读取历史 multi 缓存，再异步切回单环境导致闪烁。
-      const scopeKey = space && appDetailStore.app ? `${space}:${appDetailStore.app}` : '';
-      deployEnvStore.updateAppEnvSelection(scopeKey, {
-        mode: 'single',
-        selectedEnvs: [envName],
-      });
-    }
+    const space = prepareDeployEnvSelection(envName);
     isShowEditPolaris.value = false;
     const route = router.resolve({
       name: 'detail',
@@ -812,8 +838,18 @@
 
   function handleToPolarisProject(row: PolarisConfigOutputObj) {
     const { polarisNamespace, polarisName } = row;
-    const url = `${import.meta.env.BK_POLARIS_URL}/#/services/info/instance/${polarisNamespace}/${polarisName}`;
-    window.open(url);
+    window.open(
+      buildPolarisServiceURL({
+        // 后端返回所属接入点时优先用它，未返回时按生效环境推导
+        consoleURL:
+          getAccessPoint(getConfigAccessPointID(row, envList.value))?.consoleURL || import.meta.env.BK_POLARIS_URL,
+        // 打开北极星接入点开关后，控制台由接入点提供，服务详情路由与平台北极星不同
+        useAccessPointConsole: isSpaceMode.value,
+        legacyPage: 'instance',
+        namespace: polarisNamespace,
+        serviceName: polarisName,
+      }),
+    );
   }
 
   /** 部署状态为 deploying 且包含合法环境名时，收窄为可直接读取 name 的类型。 */

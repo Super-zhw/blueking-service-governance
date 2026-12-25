@@ -23,8 +23,10 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -166,14 +168,37 @@ func (c *ApiClient) GetProject(ctx context.Context, projectCode string) (*Projec
 		return nil, err
 	}
 
+	var enabled *bool
+	if v, ok := mapx.Get(result, "data.enabled", nil).(bool); ok {
+		enabled = &v
+	}
 	return &Project{
 		ID: mapx.GetStr(result, "data.projectId"),
 		// 以蓝盾返回的项目 Code 为准，多租户蓝盾的 Code 带租户前缀
-		Code:          cmp.Or(mapx.GetStr(result, "data.projectCode"), projectCode),
-		Name:          mapx.GetStr(result, "data.projectName"),
-		Creator:       mapx.GetStr(result, "data.creator"),
-		HasManagePerm: mapx.GetBool(result, "data.managePermission"),
+		Code:    cmp.Or(mapx.GetStr(result, "data.projectCode"), projectCode),
+		Name:    mapx.GetStr(result, "data.projectName"),
+		Creator: mapx.GetStr(result, "data.creator"),
+		Enabled: enabled,
 	}, nil
+}
+
+// SetProjectEnabled 启用或停用蓝盾项目（通过项目 Code）
+//
+// 蓝盾不校验项目当前状态，重复设置为同一状态不会报错。
+// 蓝盾停用项目时会同时停用同名制品库项目
+func (c *ApiClient) SetProjectEnabled(ctx context.Context, projectCode string, enabled bool) error {
+	apiOperation := c.NewOperation(
+		bkapi.OperationConfig{
+			Name:   "v4_user_project_enable",
+			Method: "PUT",
+			Path:   "/v4/apigw-user/projects/project/{projectCode}/enable",
+		},
+		bkapi.OptSetRequestPathParams(map[string]string{
+			"projectCode": projectCode,
+		}),
+	).SetQueryParams(map[string]string{"enabled": strconv.FormatBool(enabled)})
+
+	return c.handleOperationWithoutResult(ctx, apiOperation)
 }
 
 // CreateProject 创建蓝盾项目
@@ -303,7 +328,7 @@ func (c *ApiClient) CreateCredential(
 	return c.handleOperationWithoutResult(ctx, apiOperation)
 }
 
-// CredentialExists 蓝盾凭证是否存在：凭证不存在时蓝盾返回 404
+// CredentialExists 蓝盾凭证是否存在
 func (c *ApiClient) CredentialExists(ctx context.Context, projectCode, credentialID string) (bool, error) {
 	apiOperation := c.NewOperation(
 		bkapi.OperationConfig{
@@ -320,7 +345,7 @@ func (c *ApiClient) CredentialExists(ctx context.Context, projectCode, credentia
 	switch {
 	case err == nil:
 		return true, nil
-	case errors.Is(err, ObjectNotFound):
+	case errors.Is(err, ObjectNotFound), forbiddenError(err):
 		return false, nil
 	default:
 		return false, errors.Wrapf(err, "get bkci credential %s in project %s", credentialID, projectCode)
@@ -846,12 +871,19 @@ func (c *ApiClient) GetRepository(
 		return nil, err
 	}
 
-	// 解析代码库数据
+	// 解析代码库数据。
+	// 详情接口 v4_user_repository_get 返回多态 Repository VO：hash id 字段为 repoHashId、仓库类型在 scmCode
+	// （如 CODE_TGIT），没有 type / updatedTime 字段；不同蓝盾版本可能返回与列表接口同构的
+	// repositoryHashId / type，逐字段兜底，hash id 最终回退到入参
 	return &Repository{
-		ID:        mapx.GetStr(result, "data.repositoryHashId"),
+		ID: cmp.Or(
+			mapx.GetStr(result, "data.repoHashId"),
+			mapx.GetStr(result, "data.repositoryHashId"),
+			repoHashID,
+		),
 		Alias:     mapx.GetStr(result, "data.aliasName"),
 		Url:       mapx.GetStr(result, "data.url"),
-		Type:      mapx.GetStr(result, "data.type"),
+		Type:      cmp.Or(mapx.GetStr(result, "data.type"), mapx.GetStr(result, "data.scmCode")),
 		UpdatedAt: time.Unix(cast.ToInt64(mapx.Get(result, "data.updatedTime", 0)), 0),
 	}, nil
 }
@@ -1124,32 +1156,74 @@ func (c *ApiClient) handleOperation(
 		return nil, RepoAlreadyExist
 	}
 
+	requestID := cmp.Or(resp.Header.Get(bkapiRequestIDHeader), mapx.GetStr(result, "requestId"))
+
 	// 其他 HTTP 错误 -> 蓝盾 API 错误（从 result 中多字段兜底提取 message）
 	if !httpresp.IsSuccess(resp) {
-		return nil, newHTTPError(opName, resp.StatusCode, result)
+		apiErr := newHTTPError(opName, resp.StatusCode, result)
+		apiErr.RequestID = requestID
+		return nil, apiErr
 	}
 
 	// 业务错误（HTTP 200 但 code/status 非零）-> 蓝盾 API 错误
 	if code != 0 || status != 0 {
-		return nil, newBusinessError(opName, code, status, result)
+		apiErr := newBusinessError(opName, code, status, result)
+		apiErr.RequestID = requestID
+		return nil, apiErr
 	}
 	return result, nil
 }
 
-// newHTTPError 构造 HTTP 非 2xx 场景的错误
-func newHTTPError(opName string, statusCode int, result map[string]any) error {
-	return errors.Errorf(
-		"call bkci api %s failed, status code: %d, message: %s",
-		opName, statusCode, extractErrorMessage(result),
+// bkapiRequestIDHeader 蓝鲸 API 网关返回的请求 ID 响应头
+const bkapiRequestIDHeader = "X-Bkapi-Request-Id"
+
+// APIError 蓝盾 API 调用返回的错误（HTTP 非 2xx，或 HTTP 200 但业务错误码非零）
+type APIError struct {
+	// OpName 网关资源名
+	OpName string
+	// HTTPStatus HTTP 状态码
+	HTTPStatus int
+	// Code 网关错误码
+	Code int
+	// Status 蓝盾错误码
+	Status int
+	// Message 蓝盾或网关返回的原始错误信息
+	Message string
+	// RequestID 网关请求 ID
+	RequestID string
+}
+
+func (e *APIError) Error() string {
+	if e.HTTPStatus < http.StatusOK || e.HTTPStatus >= http.StatusMultipleChoices {
+		return fmt.Sprintf(
+			"call bkci api %s failed, status code: %d, message: %s", e.OpName, e.HTTPStatus, e.Message,
+		)
+	}
+	return fmt.Sprintf(
+		"call bkci api %s failed, code: %d, status: %d, message: %s", e.OpName, e.Code, e.Status, e.Message,
 	)
 }
 
+// newHTTPError 构造 HTTP 非 2xx 场景的错误
+func newHTTPError(opName string, statusCode int, result map[string]any) *APIError {
+	return &APIError{OpName: opName, HTTPStatus: statusCode, Message: extractErrorMessage(result)}
+}
+
 // newBusinessError 构造 HTTP 200 但业务错误码非零的错误
-func newBusinessError(opName string, code, status int, result map[string]any) error {
-	return errors.Errorf(
-		"call bkci api %s failed, code: %d, status: %d, message: %s",
-		opName, code, status, extractErrorMessage(result),
-	)
+func newBusinessError(opName string, code, status int, result map[string]any) *APIError {
+	return &APIError{
+		OpName:     opName,
+		HTTPStatus: http.StatusOK,
+		Code:       code,
+		Status:     status,
+		Message:    extractErrorMessage(result),
+	}
+}
+
+// forbiddenError 蓝盾 API 是否以 403（无权限）拒绝
+func forbiddenError(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.HTTPStatus == http.StatusForbidden
 }
 
 // handleStreamOperation 发起请求并返回原始响应流，适用于文件下载场景
