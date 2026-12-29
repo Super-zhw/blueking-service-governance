@@ -1108,6 +1108,10 @@ definitions:
     type: object
   github_com_TencentBlueKing_blueking-service-governance_bkms-server_pkg_core_app_serializer.AppDeployedEnvOutputObj:
     properties:
+      batchRelease:
+        allOf:
+        - $ref: '#/definitions/serializer.BatchReleaseSummaryObj'
+        description: 分批发布摘要，随后台轮询更新，无进行中的分批发布时为 null
       deployStatus:
         description: 部署状态
         type: string
@@ -1503,13 +1507,11 @@ definitions:
     - unsupported_app_type
     - unsupported_stack
     - invalid_stack
-    - incomplete_language
     type: string
     x-enum-varnames:
     - ReasonUnsupportedAppType
     - ReasonUnsupportedStack
     - ReasonInvalidStack
-    - ReasonIncompleteLanguage
   serializer.AccessPointClustersInput:
     properties:
       clusterIDs:
@@ -1952,6 +1954,10 @@ definitions:
         allOf:
         - $ref: '#/definitions/serializer.DeployOverviewAutoscalingObj'
         description: 自动扩缩容配置摘要，可选：无 GPA 配置时为 null
+      batchRelease:
+        allOf:
+        - $ref: '#/definitions/serializer.BatchReleaseSummaryObj'
+        description: 默认泳道进行中的分批发布摘要，随后台轮询更新，无进行中的分批发布时为 null
       cluster:
         allOf:
         - $ref: '#/definitions/serializer.DeployOverviewClusterObj'
@@ -2006,7 +2012,7 @@ definitions:
         description: 应用显示名称
         type: string
       framework:
-        description: 框架（兼容投影：优先 Application.Framework，否则由旧 type 推导）
+        description: 框架
         type: string
       helmSpec:
         allOf:
@@ -2016,7 +2022,7 @@ definitions:
         description: 应用 ID
         type: string
       language:
-        description: 编程语言（兼容投影：优先 Application.Language，否则 TrpcSpec）
+        description: 编程语言
         type: string
       name:
         description: 应用名称
@@ -2063,6 +2069,12 @@ definitions:
     type: object
   serializer.AppImageOutputObj:
     properties:
+      buildConfigID:
+        description: 产出该镜像的构建配置 ID；非平台构建或无法关联时为空
+        type: string
+      buildConfigName:
+        description: 产出该镜像的构建配置名称；非平台构建或无法关联时为空
+        type: string
       builtAt:
         description: 镜像构建时间
         type: string
@@ -2945,6 +2957,18 @@ definitions:
         description: 新版本：工作负载 status.updateRevision，实例 workloadRevision 与之相等即为新版本实例；尚未读到工作负载时为空
         type: string
     type: object
+  serializer.BatchReleaseSummaryObj:
+    properties:
+      batchPhase:
+        description: 当前批次状态：pending / updating / timed-paused / manual-paused / completed
+        type: string
+      currentBatchIndex:
+        description: 当前批次序号，从 0 开始，-1 表示回滚，尚未进入批次或全部批次已走完时为 null
+        type: integer
+      totalBatches:
+        description: 发起部署时的策略快照中的批次总数
+        type: integer
+    type: object
   serializer.BgEnvVarOutputObj:
     properties:
       description:
@@ -3616,6 +3640,22 @@ definitions:
       name:
         type: string
     type: object
+  serializer.ClusterBoundEnvOutput:
+    properties:
+      envDisplayName:
+        type: string
+      envID:
+        type: string
+      envName:
+        type: string
+      type:
+        description: 环境分类：development / test / staging / production
+        type: string
+      workspaceID:
+        type: string
+      workspaceName:
+        type: string
+    type: object
   serializer.ClusterCandidateListResponse:
     properties:
       data:
@@ -3649,6 +3689,32 @@ definitions:
       type:
         description: 集群类型，如 virtual（虚拟）、single（独立）
         type: string
+    type: object
+  serializer.ClusterCapacityOutput:
+    properties:
+      clusterID:
+        type: string
+      clusterName:
+        type: string
+      cpu:
+        $ref: '#/definitions/serializer.ResourceUsageOutput'
+      envs:
+        items:
+          $ref: '#/definitions/serializer.ClusterBoundEnvOutput'
+        type: array
+      memory:
+        $ref: '#/definitions/serializer.ResourceUsageOutput'
+      projectCode:
+        type: string
+      serviceIP:
+        $ref: '#/definitions/serializer.ServiceIPUsageOutput'
+      updatedAt:
+        type: string
+    type: object
+  serializer.ClusterCapacityResponse:
+    properties:
+      data:
+        $ref: '#/definitions/serializer.ClusterCapacityOutput'
     type: object
   serializer.ClusterCheckOutput:
     properties:
@@ -4416,7 +4482,8 @@ definitions:
           长度范围 1~63 个字符，以小写字母开头，可包含小写字母、数字、中划线，不能以中划线结尾
         type: string
       language:
-        description: 语言：go、cpp、nodejs、python，须为框架支持的语言（nodejs、python 仅 blank 支持）
+        description: 语言：go、cpp、nodejs、python，须为框架支持的语言（nodejs 仅 blank 支持，python 支持
+          blank 与 trpc）
         type: string
       name:
         description: 应用名称. 长度范围 1~63 个字符，以小写字母开头，可包含小写字母、数字、中划线，不能以中划线结尾
@@ -4926,7 +4993,7 @@ definitions:
         description: 是否设为创建应用时默认使用的模板
         type: boolean
       language:
-        description: 语言：go、cpp
+        description: 语言：go、cpp、python
         type: string
       name:
         description: 模板名称，同一框架、同一语言下不能重复，不能与任一语言下的平台内置模板名称相同
@@ -5339,6 +5406,12 @@ definitions:
     type: object
   serializer.DeployableImageTagOutputObj:
     properties:
+      buildConfigID:
+        description: 产出该镜像的构建配置 ID；非平台构建或无法关联时为空
+        type: string
+      buildConfigName:
+        description: 产出该镜像的构建配置名称；非平台构建或无法关联时为空
+        type: string
       builtAt:
         description: 镜像构建时间
         type: string
@@ -10372,6 +10445,18 @@ definitions:
           type: string
         type: array
     type: object
+  serializer.ResourceUsageOutput:
+    properties:
+      requests:
+        description: 资源申请量之和
+        type: number
+      total:
+        description: 可分配总量
+        type: number
+      used:
+        description: 实际使用量
+        type: number
+    type: object
   serializer.ResourcesRuleInput:
     properties:
       envTypes:
@@ -10826,6 +10911,15 @@ definitions:
       version:
         description: 格式化版本字符串（格式：major.minor.patch）
         type: string
+    type: object
+  serializer.ServiceIPUsageOutput:
+    properties:
+      total:
+        description: BCS 网络配置容量，0 表示未知，不保证是实际生效的配额
+        type: number
+      used:
+        description: 已分配 ClusterIP 的 Service 数量
+        type: number
     type: object
   serializer.ServicePortInput:
     properties:
@@ -11566,6 +11660,7 @@ definitions:
         enum:
         - go
         - cpp
+        - python
         type: string
     required:
     - language
@@ -12316,6 +12411,9 @@ definitions:
         type: string
       name:
         description: 环境名称
+        type: string
+      type:
+        description: 环境分类：development / test / staging / production
         type: string
     type: object
   serializer.WorkspaceClusterListResponse:
@@ -18595,6 +18693,10 @@ paths:
         in: query
         name: keyword
         type: string
+      - description: 按构建配置 ID 筛选
+        in: query
+        name: buildConfigID
+        type: string
       - description: 分页参数：页码，从 1 开始
         in: query
         name: page
@@ -20598,6 +20700,10 @@ paths:
       - description: 搜索关键字
         in: query
         name: keyword
+        type: string
+      - description: 按构建配置 ID 筛选
+        in: query
+        name: buildConfigID
         type: string
       - description: 分页参数：页码，从 1 开始
         in: query
@@ -25906,6 +26012,38 @@ paths:
       summary: 移除集群
       tags:
       - workspace-clusters
+  /workspaces/{workspaceID}/clusters/{clusterID}/capacity:
+    get:
+      description: 返回集群的 CPU、内存（总量 / Requests 装箱量 / 实际使用量）与 Service IP 使用情况，及本空间绑定该集群的环境列表
+      operationId: GetWorkspaceClusterCapacity
+      parameters:
+      - description: 工作空间 ID
+        in: path
+        name: workspaceID
+        required: true
+        type: string
+      - description: 集群 ID
+        in: path
+        name: clusterID
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/serializer.ClusterCapacityResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/bkerrs.GinErrorOutput'
+      security:
+      - BkUserInfo: []
+      - BkUserCredential: []
+      summary: 获取空间下指定集群的资源使用情况
+      tags:
+      - workspace-clusters
   /workspaces/{workspaceID}/clusters/{clusterID}/cluster-addons:
     get:
       description: |-
@@ -26687,7 +26825,7 @@ paths:
         in: query
         name: framework
         type: string
-      - description: 语言：go、cpp
+      - description: 语言：go、cpp、python
         in: query
         name: language
         type: string

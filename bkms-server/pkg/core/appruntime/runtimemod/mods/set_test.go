@@ -49,29 +49,34 @@ func mustResolve(framework, language string) mods.Set {
 }
 
 var _ = Describe("Of", func() {
-	It("reads the language of a legacy trpc app from TrpcSpec", func() {
+	It("resolves capabilities for a bkmsApp trpc+go app", func() {
 		set := mods.Of(&bkmsapp.Application{
-			Type:     bkmsapp.AppTypeTRPC,
-			TrpcSpec: &bkmsapp.TrpcSpec{Language: appruntime.LanguageGo},
+			Type:      bkmsapp.AppTypeBKMSApp,
+			Framework: appruntime.FrameworkTRPC,
+			Language:  appruntime.LanguageGo,
 		})
 		Expect(set.Stack.Framework).To(Equal(appruntime.FrameworkTRPC))
 		Expect(set.Stack.Language).To(Equal(appruntime.LanguageGo))
 		Expect(set.PlatformBuild.Supported).To(BeTrue())
 	})
 
-	It("keeps devmode available for a legacy taf app without a language", func() {
-		set := mods.Of(&bkmsapp.Application{Type: bkmsapp.AppTypeTAF})
-		Expect(set.Stack.Language).To(BeEmpty())
+	It("resolves capabilities for a bkmsApp taf+cpp app", func() {
+		set := mods.Of(&bkmsapp.Application{
+			Type:      bkmsapp.AppTypeBKMSApp,
+			Framework: appruntime.FrameworkTAF,
+			Language:  appruntime.LanguageCpp,
+		})
+		Expect(set.Stack.Language).To(Equal(appruntime.LanguageCpp))
 		Expect(set.DevMode.Supported).To(BeTrue())
 		Expect(set.DevMode.Props.ScriptSet).To(Equal(devmode.ScriptSetTAF))
 		Expect(set.PlatformBuild.ReasonCode).To(Equal(runtimemod.ReasonUnsupportedStack))
 	})
 
-	It("marks every capability unsupported when the stack contradicts itself", func() {
+	It("marks every capability unsupported when the stack is invalid", func() {
 		set := mods.Of(&bkmsapp.Application{
-			Type:     bkmsapp.AppTypeTRPC,
-			Language: appruntime.LanguageCpp,
-			TrpcSpec: &bkmsapp.TrpcSpec{Language: appruntime.LanguageGo},
+			Type:      bkmsapp.AppTypeBKMSApp,
+			Framework: appruntime.FrameworkTAF,
+			Language:  appruntime.LanguageGo,
 		})
 		views := set.Public().Mods
 		Expect(views).To(HaveLen(9))
@@ -96,6 +101,9 @@ var _ = Describe("Resolve", func() {
 		Entry("unknown framework", appruntime.Stack{
 			Type: appruntime.AppTypeBKMSApp, Framework: "quic", Language: appruntime.LanguageGo,
 		}, "unknown framework"),
+		Entry("missing language", appruntime.Stack{
+			Type: appruntime.AppTypeBKMSApp, Framework: appruntime.FrameworkTRPC, Language: "",
+		}, "language is required"),
 		Entry("taf with go", appruntime.Stack{
 			Type: appruntime.AppTypeBKMSApp, Framework: appruntime.FrameworkTAF, Language: appruntime.LanguageGo,
 		}, "does not support language"),
@@ -120,12 +128,24 @@ var _ = Describe("Resolve", func() {
 		Expect(set.PlatformBuild.ReasonCode).To(Equal(runtimemod.ReasonUnsupportedStack))
 	})
 
-	It("reports a missing language separately from an unsupported stack", func() {
-		trpcNoLanguage := mustResolve(appruntime.FrameworkTRPC, "")
-		Expect(trpcNoLanguage.PlatformBuild.ReasonCode).To(Equal(runtimemod.ReasonIncompleteLanguage))
-		Expect(trpcNoLanguage.AdminCommand.ReasonCode).To(Equal(runtimemod.ReasonIncompleteLanguage))
-		Expect(trpcNoLanguage.DevMode.Supported).To(BeTrue())
+	It("shares trpc+go capabilities except devMode for trpc+python", func() {
+		set := mustResolve(appruntime.FrameworkTRPC, appruntime.LanguagePython)
+		Expect(set.AdminCommand.Props.ConfigLayout).To(Equal(admincommand.TrpcLayoutNested))
+		Expect(set.DevMode.Supported).To(BeFalse())
+		Expect(set.PlatformBuild.Supported).To(BeTrue())
+		Expect(set.PlatformBuild.Props.DockerfileLanguage).To(Equal(appruntime.LanguagePython))
+		Expect(set.PlatformBuild.Props.RequiresBuilderImage).To(BeFalse())
 
+		got := set.Public().Mods
+		want := mustResolve(appruntime.FrameworkTRPC, appruntime.LanguageGo).Public().Mods
+		for _, id := range []runtimemod.ModID{runtimemod.ModDevMode, runtimemod.ModPlatformBuild} {
+			delete(got, id)
+			delete(want, id)
+		}
+		Expect(got).To(Equal(want))
+	})
+
+	It("reports platformBuild as unsupported for taf+cpp", func() {
 		taf := mustResolve(appruntime.FrameworkTAF, appruntime.LanguageCpp)
 		Expect(taf.PlatformBuild.ReasonCode).To(Equal(runtimemod.ReasonUnsupportedStack))
 	})
@@ -146,24 +166,18 @@ var _ = Describe("Resolve", func() {
 	})
 
 	It("registers admin layouts for out-of-catalog languages while keeping them unreachable", func() {
-		Expect(admincommand.Spec.Resolve(appruntime.FrameworkTRPC, appruntime.LanguagePython).Props.ConfigLayout).
-			To(Equal(admincommand.TrpcLayoutNested))
 		Expect(admincommand.Spec.Resolve(appruntime.FrameworkTRPC, appruntime.LanguageNodeJS).Props.ConfigLayout).
 			To(Equal(admincommand.TrpcLayoutFlat))
 		Expect(admincommand.Spec.Resolve(appruntime.FrameworkTRPC, appruntime.LanguageJava).Props.ConfigLayout).
 			To(Equal(admincommand.TrpcLayoutNestedPrefixed))
 
-		// java 不在语言目录中；nodejs、python 只对 blank 开放，tRPC 组合不合法
+		// java 不在语言目录中；nodejs 只对 blank 开放，tRPC 组合不合法
 		_, err := mods.Resolve(appruntime.Stack{
 			Type: appruntime.AppTypeBKMSApp, Framework: appruntime.FrameworkTRPC, Language: appruntime.LanguageJava,
 		})
 		Expect(errors.Is(err, appruntime.ErrUnknownLanguage)).To(BeTrue())
 		_, err = mods.Resolve(appruntime.Stack{
 			Type: appruntime.AppTypeBKMSApp, Framework: appruntime.FrameworkTRPC, Language: appruntime.LanguageNodeJS,
-		})
-		Expect(errors.Is(err, appruntime.ErrInvalidCombination)).To(BeTrue())
-		_, err = mods.Resolve(appruntime.Stack{
-			Type: appruntime.AppTypeBKMSApp, Framework: appruntime.FrameworkTRPC, Language: appruntime.LanguagePython,
 		})
 		Expect(errors.Is(err, appruntime.ErrInvalidCombination)).To(BeTrue())
 	})
@@ -209,7 +223,7 @@ var _ = Describe("Resolve", func() {
 			Expect(props.Strategy).To(Equal(expected))
 		},
 		Entry("trpc", appruntime.FrameworkTRPC, appruntime.LanguageGo, configfilemerge.StrategyNullPreserving),
-		Entry("taf", appruntime.FrameworkTAF, "", configfilemerge.StrategyNullPreserving),
+		Entry("taf", appruntime.FrameworkTAF, appruntime.LanguageCpp, configfilemerge.StrategyNullPreserving),
 		Entry("blank", appruntime.FrameworkBlank, appruntime.LanguageGo, configfilemerge.StrategyStrategicMerge),
 	)
 
@@ -271,12 +285,13 @@ var _ = Describe("Public", func() {
 			}`))
 	})
 
-	It("renders a taf row that never recorded a language without the language key", func() {
-		Expect(toJSON(mustResolve(appruntime.FrameworkTAF, "").Public())).
+	It("renders taf+cpp with taf capabilities", func() {
+		Expect(toJSON(mustResolve(appruntime.FrameworkTAF, appruntime.LanguageCpp).Public())).
 			To(MatchJSON(`{
 				"schemaVersion": 1,
 				"type": "bkmsApp",
 				"framework": "taf",
+				"language": "cpp",
 				"mods": {
 					"frameworkFile":         {"supported": true, "props": {"format": "taf"}},
 					"devMode":               {"supported": true, "props": {
@@ -355,7 +370,7 @@ var _ = Describe("Matrix", func() {
 			combinations = append(combinations, view.Framework+"+"+view.Language)
 		}
 		Expect(combinations).To(Equal([]string{
-			"blank+cpp", "blank+go", "blank+nodejs", "blank+python", "taf+cpp", "trpc+cpp", "trpc+go",
+			"blank+cpp", "blank+go", "blank+nodejs", "blank+python", "taf+cpp", "trpc+cpp", "trpc+go", "trpc+python",
 		}))
 	})
 

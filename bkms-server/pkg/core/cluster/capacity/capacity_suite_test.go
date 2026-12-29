@@ -16,19 +16,16 @@
  * to the current version of the project delivered to anyone in the future.
  */
 
-package appruntime
+package capacity_test
 
-// CapabilityStack 从存量快照得出用于能力查表的技术栈。
-//
-// 与 Normalize 的区别是缺少语言不算错误，其他冲突照常报错。存量 TAF 应用都未记录语言，
-// 部分 tRPC 应用的语言只记录在 workload 上，若报错，这些应用会失去现有能力。
-// BRIDGE-ONLY：存量语言回填后删除，改用 ValidateStack。
-func CapabilityStack(s Snapshot) (Stack, error) {
-	report := Inspect(s)
-	for _, issue := range report.Issues {
-		if issue.Blocking && issue.Code != IssueIncompleteLanguage {
-			return Stack{}, report.Err()
-		}
-	}
-	return report.Stack, nil
+import (
+	"testing"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+func TestCapacity(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "Cluster Capacity Suite")
 }

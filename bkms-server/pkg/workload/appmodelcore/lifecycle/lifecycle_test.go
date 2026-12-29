@@ -133,8 +133,23 @@ var _ = Describe("Lifecycle", func() {
 			},
 			Entry("trpc + go", appruntime.FrameworkTRPC, appruntime.LanguageGo, appcfg.FileFormatYAML),
 			Entry("trpc + cpp", appruntime.FrameworkTRPC, appruntime.LanguageCpp, appcfg.FileFormatYAML),
+			Entry("trpc + python", appruntime.FrameworkTRPC, appruntime.LanguagePython, appcfg.FileFormatYAML),
 			Entry("taf + cpp", appruntime.FrameworkTAF, appruntime.LanguageCpp, appcfg.FileFormatTAF),
 		)
+
+		It("keeps the trpc_python.yaml framework config file name for trpc + python", func() {
+			app := newApp(appruntime.FrameworkTRPC, appruntime.LanguagePython)
+			Expect(svc.Create(ctx, app, &lifecycle.CreateParams{
+				Command: []string{"python", "main.py"},
+				FrameworkFile: &lifecycle.FrameworkFileParams{
+					Name: "trpc_python.yaml", MountDir: "/usr/local/trpc/bin/",
+				},
+			})).To(Succeed())
+
+			defs := frameworkDefs(app.ID)
+			Expect(defs).To(HaveLen(1))
+			Expect(defs[0].Name).To(Equal("trpc_python.yaml"))
+		})
 
 		DescribeTable("creates a blank app without a framework config file",
 			func(language string) {
@@ -177,9 +192,6 @@ var _ = Describe("Lifecycle", func() {
 			}),
 			Entry("language only open to blank", func(app *bkmsapp.Application, _ *lifecycle.CreateParams) {
 				app.Language = appruntime.LanguageNodeJS
-			}),
-			Entry("python is not open to trpc", func(app *bkmsapp.Application, _ *lifecycle.CreateParams) {
-				app.Language = appruntime.LanguagePython
 			}),
 			Entry("unknown language", func(app *bkmsapp.Application, _ *lifecycle.CreateParams) {
 				app.Language = "java"
@@ -285,38 +297,6 @@ var _ = Describe("Lifecycle", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(defs).To(HaveLen(1))
 			Expect(defs[0].MountDir).To(Equal("/opt/trpc/conf"))
-		})
-
-		It("updates unmigrated legacy type=trpc apps uniformly without overwriting TrpcConfig", func() {
-			legacyApp := &bkmsapp.Application{
-				ID:          "legacy-trpc-" + stringx.Random(6),
-				WorkspaceID: workspace.ID,
-				Name:        "legacy-trpc-" + stringx.Random(6),
-				Type:        bkmsapp.AppTypeTRPC,
-				TrpcSpec:    &bkmsapp.TrpcSpec{Language: appruntime.LanguageGo},
-				Creator:     "tester",
-			}
-			Expect(store.Of(db, bkmsapp.AppMeta).Create(ctx, legacyApp)).To(Succeed())
-			Expect(appmodel.CreateAppModel(ctx, db, &appmodel.AppModel{
-				AppID: legacyApp.ID,
-				Workload: appmodel.Workload{
-					Type:    appmodel.WorkloadTypeTrpc,
-					Command: []string{"./old"},
-					TrpcConfig: appmodel.TrpcConfig{
-						Language:    appruntime.LanguageGo,
-						FileContent: "preserved-content",
-					},
-				},
-			})).To(Succeed())
-
-			_, updated, err := svc.UpdateSpecCompat(ctx, legacyApp, &lifecycle.SpecCompatParams{
-				Framework: appruntime.FrameworkTRPC,
-				Command:   []string{"./new"},
-				Language:  appruntime.LanguageGo,
-			})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(updated.Workload.Command).To(Equal([]string{"./new"}))
-			Expect(updated.Workload.TrpcConfig.FileContent).To(Equal("preserved-content"))
 		})
 
 		It("rejects language changes and framework mismatches", func() {
